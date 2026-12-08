@@ -10,6 +10,8 @@ import '../../shared/widgets/glass_panel.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
+import '../projects/data/atomic_project_storage.dart';
+import '../projects/providers/projects_provider.dart';
 import '../projects/screens/projects_screen.dart';
 import '../templates/screens/templates_screen.dart';
 import 'home_screen.dart';
@@ -24,6 +26,30 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   int _index = 0;
+  bool _checkedRestore = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _hydrateAndAutoRestore());
+  }
+
+  Future<void> _hydrateAndAutoRestore() async {
+    if (_checkedRestore) return;
+    _checkedRestore = true;
+    await ref.read(projectsProvider.notifier).hydrateFromDisk();
+    final session = await AtomicProjectStorage.loadLastSession();
+    if (!mounted || session == null) return;
+
+    // Automatically restore last active editing session if app was closed mid-edit
+    if (session.activeInEditor) {
+      ref.read(editorProvider.notifier).openProject(session.project);
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const EditorScreen()),
+      );
+    }
+  }
 
   void _openCreateSheet() {
     HapticFeedback.mediumImpact();

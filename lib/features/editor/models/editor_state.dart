@@ -5,6 +5,8 @@ import 'draw_stroke.dart';
 import 'editor_layer.dart';
 import 'effect_state.dart';
 
+enum SaveStatus { idle, saving, saved }
+
 enum EditorTool {
   none,
   canvasSize,
@@ -58,8 +60,9 @@ class EditorState {
   final double brushOpacity;
   final double brushSmoothing;
 
-  // Autosave indicator
+  // Instant debounced autosave indicator
   final DateTime? lastSavedAt;
+  final SaveStatus saveStatus;
 
   const EditorState({
     required this.projectId,
@@ -91,6 +94,7 @@ class EditorState {
     this.brushOpacity = 1.0,
     this.brushSmoothing = 0.6,
     this.lastSavedAt,
+    this.saveStatus = SaveStatus.saved,
   });
 
   EditorLayer? get selectedLayer {
@@ -149,6 +153,7 @@ class EditorState {
     double? brushOpacity,
     double? brushSmoothing,
     DateTime? lastSavedAt,
+    SaveStatus? saveStatus,
   }) {
     return EditorState(
       projectId: projectId ?? this.projectId,
@@ -183,6 +188,7 @@ class EditorState {
       brushOpacity: brushOpacity ?? this.brushOpacity,
       brushSmoothing: brushSmoothing ?? this.brushSmoothing,
       lastSavedAt: lastSavedAt ?? this.lastSavedAt,
+      saveStatus: saveStatus ?? this.saveStatus,
     );
   }
 

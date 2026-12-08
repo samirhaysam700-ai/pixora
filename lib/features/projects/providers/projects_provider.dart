@@ -16,13 +16,17 @@ class ProjectsNotifier extends StateNotifier<List<ProjectModel>> {
     state = _repo.loadAll();
   }
 
-  Future<void> upsert(ProjectModel project) async {
-    await _repo.save(project);
+  Future<void> upsert(ProjectModel project, {bool activeInEditor = true}) async {
+    await _repo.save(project, activeInEditor: activeInEditor);
     final next = [
       project,
       ...state.where((p) => p.id != project.id),
     ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     state = next;
+  }
+
+  Future<void> hydrateFromDisk() async {
+    state = await _repo.loadAllMerged();
   }
 
   Future<void> rename(String id, String newName) async {

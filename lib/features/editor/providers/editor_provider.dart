@@ -19,39 +19,40 @@ import '../models/effect_state.dart';
 enum LayerAlignment { left, centerH, right, top, centerV, bottom, fitCanvas }
 
 /// Core Riverpod state controller for warda editor.
-/// Command-Pattern Undo/Redo, 10s Hive JSON autosave, Canva-style inner photo crop,
-/// live canvas dimension resizing, and in-canvas editable collage grids.
+/// Command-Pattern Undo/Redo, instant 300ms debounced two-phase atomic autosave,
+/// Canva-style inner photo crop, live canvas resize, and in-canvas collage grids.
 class EditorNotifier extends StateNotifier<EditorState> {
   final Ref _ref;
   final List<EditorCommand> _undoStack = [];
   final List<EditorCommand> _redoStack = [];
   static const int _maxHistory = 60;
+  static const Duration _debounceDelay = Duration(milliseconds: 300);
 
-  Timer? _autosaveTimer;
-  bool _dirty = false;
+  Timer? _debounceTimer;
   EditorState? _gestureStartSnapshot;
 
   EditorNotifier(this._ref)
-      : super(EditorState(projectId: const Uuid().v4())) {
-    _startAutosaveLoop();
-  }
+      : super(EditorState(projectId: const Uuid().v4()));
 
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
 
-  void _startAutosaveLoop() {
-    _autosaveTimer?.cancel();
-    _autosaveTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_dirty) {
-        saveProjectNow();
-      }
-    });
-  }
-
   @override
   void dispose() {
-    _autosaveTimer?.cancel();
+    _debounceTimer?.cancel();
     super.dispose();
+  }
+
+  /// Schedules a crash-safe two-phase atomic save 300ms after the latest edit,
+  /// coalescing rapid consecutive slider/drag edits without blocking 60fps UI.
+  void _scheduleDebouncedSave() {
+    _debounceTimer?.cancel();
+    if (state.saveStatus != SaveStatus.saving) {
+      state = state.copyWith(saveStatus: SaveStatus.saving);
+    }
+    _debounceTimer = Timer(_debounceDelay, () {
+      saveProjectNow(activeInEditor: true);
+    });
   }
 
   void _commit(String description, EditorState next) {
@@ -65,8 +66,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
-    state = next;
-    _dirty = true;
+    state = next.copyWith(saveStatus: SaveStatus.saving);
+    _scheduleDebouncedSave();
   }
 
   void beginTransientEdit() {
@@ -75,7 +76,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   void updateTransient(EditorState next) {
     state = next;
-    _dirty = true;
+    _scheduleDebouncedSave();
   }
 
   void commitTransientEdit(String description) {
@@ -91,7 +92,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
-    _dirty = true;
+    _scheduleDebouncedSave();
   }
 
   void undo() {
@@ -99,7 +100,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     final cmd = _undoStack.removeLast();
     _redoStack.add(cmd);
     state = cmd.undo(state).copyWith(clearInnerCrop: true);
-    _dirty = true;
+    _scheduleDebouncedSave();
   }
 
   void redo() {
@@ -107,14 +108,36 @@ class EditorNotifier extends StateNotifier<EditorState> {
     final cmd = _redoStack.removeLast();
     _undoStack.add(cmd);
     state = cmd.execute(state).copyWith(clearInnerCrop: true);
-    _dirty = true;
+    _scheduleDebouncedSave();
   }
 
-  Future<void> saveProjectNow() async {
+  /// Writes project atomically (`.tmp` -> rename) and updates live Saved badge.
+  Future<void> saveProjectNow({bool activeInEditor = true}) async {
+    _debounceTimer?.cancel();
     final project = ProjectModel.fromEditorState(state);
-    await _ref.read(projectsProvider.notifier).upsert(project);
-    _dirty = false;
-    state = state.copyWith(lastSavedAt: DateTime.now());
+    await _ref
+        .read(projectsProvider.notifier)
+        .upsert(project, activeInEditor: activeInEditor);
+    if (!mounted) return;
+    state = state.copyWith(
+      lastSavedAt: DateTime.now(),
+      saveStatus: SaveStatus.saved,
+    );
+  }
+
+  /// Mandatory immediate emergency save invoked on app background / pause / close.
+  void forceSaveSyncEmergency({bool activeInEditor = true}) {
+    _debounceTimer?.cancel();
+    final project = ProjectModel.fromEditorState(state);
+    _ref
+        .read(projectRepositoryProvider)
+        .saveSyncEmergency(project, activeInEditor: activeInEditor);
+    if (mounted) {
+      state = state.copyWith(
+        lastSavedAt: DateTime.now(),
+        saveStatus: SaveStatus.saved,
+      );
+    }
   }
 
   // ---- Project initialization ----
@@ -138,8 +161,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
             solidColor: 0xFFFFFFFF,
           ),
     );
-    _dirty = true;
-    saveProjectNow();
+    saveProjectNow(activeInEditor: true);
   }
 
   void startFromPhoto({
@@ -176,8 +198,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       layers: [photoLayer],
       selectedLayerId: photoLayer.id,
     );
-    _dirty = true;
-    saveProjectNow();
+    saveProjectNow(activeInEditor: true);
   }
 
   /// Creates a new Collage design directly inside the main Editor canvas
@@ -216,8 +237,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       collageRadius: radius,
       activeTool: EditorTool.collage,
     );
-    _dirty = true;
-    saveProjectNow();
+    saveProjectNow(activeInEditor: true);
   }
 
   List<EditorLayer> _buildCollageLayers({
@@ -392,8 +412,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
           .map((l) => l.copyWith(id: const Uuid().v4()))
           .toList(),
     );
-    _dirty = true;
-    saveProjectNow();
+    saveProjectNow(activeInEditor: true);
   }
 
   void applyTemplateToCurrent(TemplateModel template) {
@@ -426,7 +445,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
         canvasHeight: project.canvasHeight,
       );
     }
-    _dirty = false;
+    saveProjectNow(activeInEditor: true);
   }
 
   // ---- UI state & Inner Crop Mode ----
@@ -490,7 +509,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   void renameProject(String name) {
     state = state.copyWith(projectName: name);
-    _dirty = true;
+    _scheduleDebouncedSave();
   }
 
   // ---- Adjustments & Filters ----

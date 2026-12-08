@@ -29,10 +29,14 @@ import 'inner_crop_panel.dart';
 /// - Sticker layer -> Size, Opacity, Shadow, Glow + Common Element
 class ContextualPropertiesPanel extends ConsumerStatefulWidget {
   final VoidCallback onEditSelectedText;
+  final int? controlledSubTab;
+  final ValueChanged<int>? onSubTabChanged;
 
   const ContextualPropertiesPanel({
     super.key,
     required this.onEditSelectedText,
+    this.controlledSubTab,
+    this.onSubTabChanged,
   });
 
   @override
@@ -56,8 +60,15 @@ class _ContextualPropertiesPanelState
     final nextCat = selected == null ? 'page' : selected.type.name;
     if (nextCat != _selectionCategory) {
       _selectionCategory = nextCat;
-      _subTab = 0;
+      _subTab = widget.controlledSubTab ?? 0;
+    } else if (widget.controlledSubTab != null && widget.controlledSubTab != _subTab) {
+      _subTab = widget.controlledSubTab!;
     }
+  }
+
+  void _selectSubTab(int index) {
+    setState(() => _subTab = index);
+    widget.onSubTabChanged?.call(index);
   }
 
   Future<void> _replaceImage(EditorLayer layer) async {
@@ -1384,7 +1395,7 @@ class _ContextualPropertiesPanelState
                         child: _smallTabChip(
                           t.$1,
                           _subTab == t.$2,
-                          () => setState(() => _subTab = t.$2),
+                          () => _selectSubTab(t.$2),
                         ),
                       ))
                   .toList(),

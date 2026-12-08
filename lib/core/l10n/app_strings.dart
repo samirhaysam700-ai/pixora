@@ -200,5 +200,5 @@ class AppStrings {
   String get darkMode => isAr ? 'الوضع الداكن' : 'Dark Mode';
   String get language => isAr ? 'اللغة (العربية / English)' : 'Language (Arabic / English)';
   String get settings => isAr ? 'الإعدادات' : 'Settings';
-  String get storageInfo => isAr ? 'حفظ تلقائي كل 10 ثوانٍ محلياً' : 'Local Hive autosave every 10s';
+  String get storageInfo => isAr ? 'حفظ تلقائي فوري آمن (300ms)' : 'Instant crash-safe atomic autosave (300ms)';
 }
