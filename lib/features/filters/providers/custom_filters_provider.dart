@@ -1,0 +1,57 @@
+import 'dart:convert';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:uuid/uuid.dart';
+import '../models/pixora_filter.dart';
+
+class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
+  static const _boxName = 'pixora_custom_filters';
+
+  CustomFiltersNotifier() : super(_load());
+
+  static List<PixoraFilter> _load() {
+    if (!Hive.isBoxOpen(_boxName)) return const [];
+    final box = Hive.box<String>(_boxName);
+    final items = <PixoraFilter>[];
+    for (final raw in box.values) {
+      try {
+        items.add(PixoraFilter.fromJson(jsonDecode(raw) as Map<String, dynamic>));
+      } catch (_) {}
+    }
+    return items;
+  }
+
+  PixoraFilter saveCustom({
+    required String name,
+    required List<double> matrix,
+    double grain = 0.0,
+    double vignette = 0.0,
+  }) {
+    final filter = PixoraFilter(
+      id: 'custom_${const Uuid().v4().substring(0, 8)}',
+      name: name.trim().isEmpty ? 'My Preset' : name.trim(),
+      category: FilterCategory.custom,
+      matrix: matrix,
+      defaultGrain: grain,
+      defaultVignette: vignette,
+      isCustom: true,
+    );
+    state = [filter, ...state];
+    if (Hive.isBoxOpen(_boxName)) {
+      Hive.box<String>(_boxName).put(filter.id, jsonEncode(filter.toJson()));
+    }
+    return filter;
+  }
+
+  void deleteCustom(String id) {
+    state = state.where((f) => f.id != id).toList();
+    if (Hive.isBoxOpen(_boxName)) {
+      Hive.box<String>(_boxName).delete(id);
+    }
+  }
+}
+
+final customFiltersProvider =
+    StateNotifierProvider<CustomFiltersNotifier, List<PixoraFilter>>((ref) {
+  return CustomFiltersNotifier();
+});

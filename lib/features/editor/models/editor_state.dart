@@ -1,0 +1,202 @@
+import 'adjustment_state.dart';
+import 'background_state.dart';
+import 'crop_state.dart';
+import 'draw_stroke.dart';
+import 'editor_layer.dart';
+import 'effect_state.dart';
+
+enum EditorTool {
+  none,
+  adjust,
+  filters,
+  crop,
+  text,
+  stickers,
+  shapes,
+  draw,
+  background,
+  layers,
+  effects,
+  aiTools,
+  templates,
+}
+
+class EditorState {
+  final String projectId;
+  final String projectName;
+  final int canvasWidth;
+  final int canvasHeight;
+  final String? baseImagePath;
+  final String? baseFullResPath;
+  final BackgroundState background;
+  final AdjustmentState adjustments;
+  final String activeFilterId;
+  final double filterIntensity; // 0..1
+  final EffectState effects;
+  final CropState crop;
+  final List<EditorLayer> layers;
+  final List<DrawStroke> strokes;
+  final String? selectedLayerId;
+  final EditorTool activeTool;
+  final bool showGrid;
+  final bool comparingOriginal;
+  final double canvasZoom;
+
+  // Drawing brush settings
+  final BrushType activeBrush;
+  final int brushColor;
+  final double brushSize;
+  final double brushOpacity;
+  final double brushSmoothing;
+
+  // Autosave indicator
+  final DateTime? lastSavedAt;
+
+  const EditorState({
+    required this.projectId,
+    this.projectName = 'Untitled Design',
+    this.canvasWidth = 1080,
+    this.canvasHeight = 1080,
+    this.baseImagePath,
+    this.baseFullResPath,
+    this.background = const BackgroundState(),
+    this.adjustments = const AdjustmentState(),
+    this.activeFilterId = 'original',
+    this.filterIntensity = 1.0,
+    this.effects = const EffectState(),
+    this.crop = const CropState(),
+    this.layers = const [],
+    this.strokes = const [],
+    this.selectedLayerId,
+    this.activeTool = EditorTool.none,
+    this.showGrid = false,
+    this.comparingOriginal = false,
+    this.canvasZoom = 1.0,
+    this.activeBrush = BrushType.pen,
+    this.brushColor = 0xFFFF5CA8,
+    this.brushSize = 10.0,
+    this.brushOpacity = 1.0,
+    this.brushSmoothing = 0.6,
+    this.lastSavedAt,
+  });
+
+  EditorLayer? get selectedLayer {
+    if (selectedLayerId == null) return null;
+    for (final l in layers) {
+      if (l.id == selectedLayerId) return l;
+    }
+    return null;
+  }
+
+  double get effectiveAspectRatio {
+    final target = crop.targetAspectRatio;
+    final raw = target ?? (canvasWidth / canvasHeight);
+    return crop.quarterTurns.isOdd ? (1 / raw) : raw;
+  }
+
+  EditorState copyWith({
+    String? projectId,
+    String? projectName,
+    int? canvasWidth,
+    int? canvasHeight,
+    String? baseImagePath,
+    bool clearBaseImage = false,
+    String? baseFullResPath,
+    BackgroundState? background,
+    AdjustmentState? adjustments,
+    String? activeFilterId,
+    double? filterIntensity,
+    EffectState? effects,
+    CropState? crop,
+    List<EditorLayer>? layers,
+    List<DrawStroke>? strokes,
+    String? selectedLayerId,
+    bool clearSelection = false,
+    EditorTool? activeTool,
+    bool? showGrid,
+    bool? comparingOriginal,
+    double? canvasZoom,
+    BrushType? activeBrush,
+    int? brushColor,
+    double? brushSize,
+    double? brushOpacity,
+    double? brushSmoothing,
+    DateTime? lastSavedAt,
+  }) {
+    return EditorState(
+      projectId: projectId ?? this.projectId,
+      projectName: projectName ?? this.projectName,
+      canvasWidth: canvasWidth ?? this.canvasWidth,
+      canvasHeight: canvasHeight ?? this.canvasHeight,
+      baseImagePath: clearBaseImage ? null : (baseImagePath ?? this.baseImagePath),
+      baseFullResPath: clearBaseImage ? null : (baseFullResPath ?? this.baseFullResPath),
+      background: background ?? this.background,
+      adjustments: adjustments ?? this.adjustments,
+      activeFilterId: activeFilterId ?? this.activeFilterId,
+      filterIntensity: filterIntensity ?? this.filterIntensity,
+      effects: effects ?? this.effects,
+      crop: crop ?? this.crop,
+      layers: layers ?? this.layers,
+      strokes: strokes ?? this.strokes,
+      selectedLayerId: clearSelection ? null : (selectedLayerId ?? this.selectedLayerId),
+      activeTool: activeTool ?? this.activeTool,
+      showGrid: showGrid ?? this.showGrid,
+      comparingOriginal: comparingOriginal ?? this.comparingOriginal,
+      canvasZoom: canvasZoom ?? this.canvasZoom,
+      activeBrush: activeBrush ?? this.activeBrush,
+      brushColor: brushColor ?? this.brushColor,
+      brushSize: brushSize ?? this.brushSize,
+      brushOpacity: brushOpacity ?? this.brushOpacity,
+      brushSmoothing: brushSmoothing ?? this.brushSmoothing,
+      lastSavedAt: lastSavedAt ?? this.lastSavedAt,
+    );
+  }
+
+  Map<String, dynamic> toDocumentJson() => {
+        'projectId': projectId,
+        'projectName': projectName,
+        'canvasWidth': canvasWidth,
+        'canvasHeight': canvasHeight,
+        'baseImagePath': baseImagePath,
+        'baseFullResPath': baseFullResPath,
+        'background': background.toJson(),
+        'adjustments': adjustments.toJson(),
+        'activeFilterId': activeFilterId,
+        'filterIntensity': filterIntensity,
+        'effects': effects.toJson(),
+        'crop': crop.toJson(),
+        'layers': layers.map((l) => l.toJson()).toList(),
+        'strokes': strokes.map((s) => s.toJson()).toList(),
+      };
+
+  factory EditorState.fromDocumentJson(Map<String, dynamic> json) {
+    return EditorState(
+      projectId: json['projectId'] as String,
+      projectName: (json['projectName'] as String?) ?? 'Untitled Design',
+      canvasWidth: (json['canvasWidth'] as int?) ?? 1080,
+      canvasHeight: (json['canvasHeight'] as int?) ?? 1080,
+      baseImagePath: json['baseImagePath'] as String?,
+      baseFullResPath: json['baseFullResPath'] as String?,
+      background: json['background'] is Map<String, dynamic>
+          ? BackgroundState.fromJson(json['background'] as Map<String, dynamic>)
+          : const BackgroundState(),
+      adjustments: json['adjustments'] is Map<String, dynamic>
+          ? AdjustmentState.fromJson(json['adjustments'] as Map<String, dynamic>)
+          : const AdjustmentState(),
+      activeFilterId: (json['activeFilterId'] as String?) ?? 'original',
+      filterIntensity: (json['filterIntensity'] as num?)?.toDouble() ?? 1.0,
+      effects: json['effects'] is Map<String, dynamic>
+          ? EffectState.fromJson(json['effects'] as Map<String, dynamic>)
+          : const EffectState(),
+      crop: json['crop'] is Map<String, dynamic>
+          ? CropState.fromJson(json['crop'] as Map<String, dynamic>)
+          : const CropState(),
+      layers: (json['layers'] as List? ?? const [])
+          .map((e) => EditorLayer.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      strokes: (json['strokes'] as List? ?? const [])
+          .map((e) => DrawStroke.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
