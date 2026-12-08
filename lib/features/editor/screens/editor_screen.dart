@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/utils/image_helper.dart';
 import '../../../shared/widgets/glass_panel.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
@@ -17,6 +18,7 @@ import '../widgets/panels/align_panel.dart';
 import '../widgets/panels/background_panel.dart';
 import '../widgets/panels/canvas_size_panel.dart';
 import '../widgets/panels/collage_panel.dart';
+import '../widgets/panels/contextual_properties_panel.dart';
 import '../widgets/panels/crop_panel.dart';
 import '../widgets/panels/draw_panel.dart';
 import '../widgets/panels/effects_panel.dart';
@@ -36,6 +38,7 @@ class EditorScreen extends ConsumerStatefulWidget {
 
 class _EditorScreenState extends ConsumerState<EditorScreen> {
   final GlobalKey _exportKey = GlobalKey();
+  bool _contextualSheetExpanded = true;
 
   Future<void> _openEditTextDialog() async {
     final s = AppStrings.of(context);
@@ -83,9 +86,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         imageQuality: 92,
       );
       if (picked == null) return;
-      ref
+      final ratio = await ImageHelper.readAspectRatio(picked.path);
+      final layer = ref
           .read(editorProvider.notifier)
           .addImageLayer(picked.path, fullResPath: picked.path);
+      ref.read(editorProvider.notifier).updateLayer(
+            layer.id,
+            (l) => l.copyWith(imageAspectRatio: ratio),
+            commit: false,
+          );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -106,29 +115,136 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
+  /// Studio overlay tools that run across the page/creation flow (kept 100% intact).
+  bool _isGlobalOverlayTool(EditorTool tool) {
+    return tool == EditorTool.collage ||
+        tool == EditorTool.draw ||
+        tool == EditorTool.filters ||
+        tool == EditorTool.adjust ||
+        tool == EditorTool.effects ||
+        tool == EditorTool.layers ||
+        tool == EditorTool.shapes ||
+        tool == EditorTool.stickers ||
+        tool == EditorTool.templates;
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
-    // 15 REAL, production-grade design tools (zero fake/placeholder items!)
-    final tools = [
-      (EditorTool.canvasSize, s.toolCanvasSize, Icons.aspect_ratio_rounded),
-      (EditorTool.collage, s.toolCollage, Icons.grid_view_rounded),
-      (EditorTool.innerCrop, s.toolInnerCrop, Icons.crop_rounded),
-      (EditorTool.text, s.toolText, Icons.title_rounded),
-      (EditorTool.background, s.toolBackground, Icons.wallpaper_rounded),
-      (EditorTool.adjust, s.toolAdjust, Icons.tune_rounded),
-      (EditorTool.filters, s.toolFilters, Icons.auto_awesome_rounded),
-      (EditorTool.align, s.toolAlign, Icons.align_horizontal_center_rounded),
-      (EditorTool.shapes, s.toolShapes, Icons.category_outlined),
-      (EditorTool.stickers, s.toolStickers, Icons.emoji_emotions_outlined),
-      (EditorTool.draw, s.toolDraw, Icons.brush_rounded),
-      (EditorTool.crop, s.toolCrop, Icons.crop_rotate_rounded),
-      (EditorTool.layers, s.toolLayers, Icons.layers_outlined),
-      (EditorTool.effects, s.toolEffects, Icons.blur_on_rounded),
-      (EditorTool.templates, s.toolTemplates, Icons.dashboard_customize_outlined),
+    // Automatically open contextual panel whenever the user selects a new element
+    ref.listen<String?>(
+      editorProvider.select((e) => e.selectedLayerId),
+      (prev, next) {
+        if (next != null && next != prev) {
+          setState(() => _contextualSheetExpanded = true);
+          if (_isGlobalOverlayTool(ref.read(editorProvider).activeTool) &&
+              ref.read(editorProvider).activeTool != EditorTool.collage) {
+            notifier.closeTool();
+          }
+        }
+      },
+    );
+
+    final selected = state.selectedLayer;
+    final showGlobalTool =
+        state.activeTool != EditorTool.none && _isGlobalOverlayTool(state.activeTool);
+    final showContextualPanel = !showGlobalTool && _contextualSheetExpanded;
+
+    // Bottom dock when NOTHING is selected: Page settings + Add elements + Global studio tools
+    final pageAndAddTools = [
+      (
+        'page_props',
+        s.isAr ? 'الصفحة' : 'Page',
+        Icons.tune_rounded,
+        !showGlobalTool && _contextualSheetExpanded,
+        () {
+          notifier.closeTool();
+          setState(() => _contextualSheetExpanded = !_contextualSheetExpanded);
+        },
+      ),
+      (
+        'add_text',
+        s.isAr ? '+ نص' : '+ Text',
+        Icons.title_rounded,
+        false,
+        () {
+          notifier.closeTool();
+          notifier.addTextLayer(
+            text: s.isAr ? 'أضف نصك هنا' : 'Your Headline',
+            fontFamily: s.isAr ? 'Cairo' : 'Inter',
+          );
+          _openEditTextDialog();
+        },
+      ),
+      (
+        'add_photo',
+        s.isAr ? '+ صورة' : '+ Photo',
+        Icons.add_photo_alternate_outlined,
+        false,
+        () {
+          notifier.closeTool();
+          _addPhotoOverlay();
+        },
+      ),
+      (
+        'add_shape',
+        s.isAr ? '+ شكل' : '+ Shape',
+        Icons.category_outlined,
+        state.activeTool == EditorTool.shapes,
+        () => notifier.setTool(EditorTool.shapes),
+      ),
+      (
+        'add_sticker',
+        s.isAr ? '+ ملصق' : '+ Sticker',
+        Icons.emoji_emotions_outlined,
+        state.activeTool == EditorTool.stickers,
+        () => notifier.setTool(EditorTool.stickers),
+      ),
+      (
+        'collage',
+        s.toolCollage,
+        Icons.grid_view_rounded,
+        state.activeTool == EditorTool.collage,
+        () => notifier.setTool(EditorTool.collage),
+      ),
+      (
+        'draw',
+        s.toolDraw,
+        Icons.brush_rounded,
+        state.activeTool == EditorTool.draw,
+        () => notifier.setTool(EditorTool.draw),
+      ),
+      (
+        'filters',
+        s.toolFilters,
+        Icons.auto_awesome_rounded,
+        state.activeTool == EditorTool.filters,
+        () => notifier.setTool(EditorTool.filters),
+      ),
+      (
+        'effects',
+        s.toolEffects,
+        Icons.blur_on_rounded,
+        state.activeTool == EditorTool.effects,
+        () => notifier.setTool(EditorTool.effects),
+      ),
+      (
+        'layers',
+        s.toolLayers,
+        Icons.layers_outlined,
+        state.activeTool == EditorTool.layers,
+        () => notifier.setTool(EditorTool.layers),
+      ),
+      (
+        'templates',
+        s.toolTemplates,
+        Icons.dashboard_customize_outlined,
+        state.activeTool == EditorTool.templates,
+        () => notifier.setTool(EditorTool.templates),
+      ),
     ];
 
     return PopScope(
@@ -175,24 +291,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                             }
                           : null,
                     ),
-                    // Clickable live design dimensions badge (tap to resize design anytime!)
+                    // Live design dimensions chip (tapping deselects & opens Page Size)
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        notifier.setTool(EditorTool.canvasSize);
+                        notifier.selectLayer(null);
+                        notifier.closeTool();
+                        setState(() => _contextualSheetExpanded = true);
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
-                          color: state.activeTool == EditorTool.canvasSize
-                              ? AppColors.primaryViolet.withValues(alpha: 0.35)
-                              : Colors.white.withValues(alpha: 0.08),
+                          color: Colors.white.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(99),
-                          border: Border.all(
-                            color: state.activeTool == EditorTool.canvasSize
-                                ? AppColors.secondaryTeal
-                                : Colors.white12,
-                          ),
+                          border: Border.all(color: Colors.white12),
                         ),
                         child: Text(
                           '${state.canvasWidth}×${state.canvasHeight}',
@@ -208,28 +320,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     const Spacer(),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      tooltip: s.toolBackground,
-                      icon: Container(
-                        width: 21,
-                        height: 21,
-                        decoration: BoxDecoration(
-                          color: Color(state.background.solidColor),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: state.activeTool == EditorTool.background
-                                ? AppColors.secondaryTeal
-                                : Colors.white70,
-                            width: 2,
-                          ),
-                        ),
-                      ),
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        notifier.setTool(EditorTool.background);
-                      },
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
                       tooltip: s.grid,
                       icon: Icon(
                         Icons.grid_4x4_rounded,
@@ -243,9 +333,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      tooltip: s.toolAddPhoto,
-                      icon: const Icon(Icons.add_photo_alternate_outlined, size: 19),
-                      onPressed: _addPhotoOverlay,
+                      tooltip: s.toolLayers,
+                      icon: Icon(
+                        Icons.layers_outlined,
+                        size: 19,
+                        color: state.activeTool == EditorTool.layers
+                            ? AppColors.secondaryTeal
+                            : Colors.white70,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        notifier.setTool(EditorTool.layers);
+                      },
                     ),
                     const SizedBox(width: 4),
                     GestureDetector(
@@ -279,13 +378,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 ),
               ),
 
-              // ---- LEVEL 2 CONTEXTUAL GLASS OPTIONS SHEET ----
+              // ---- SMART CONTEXTUAL PROPERTIES SHEET (OR ACTIVE STUDIO OVERLAY) ----
               AnimatedSize(
                 duration: AppSpacing.normalAnim,
                 curve: Curves.easeOutCubic,
-                child: state.activeTool == EditorTool.none
-                    ? const SizedBox.shrink()
-                    : GlassPanel(
+                child: (showGlobalTool || showContextualPanel)
+                    ? GlassPanel(
                         margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                         padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
                         borderRadius: 24,
@@ -304,7 +402,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                                 ),
                                 const Spacer(),
                                 GestureDetector(
-                                  onTap: notifier.closeTool,
+                                  onTap: () {
+                                    if (showGlobalTool) {
+                                      notifier.closeTool();
+                                    } else {
+                                      setState(() => _contextualSheetExpanded = false);
+                                    }
+                                  },
                                   child: const Icon(
                                     Icons.keyboard_arrow_down_rounded,
                                     size: 22,
@@ -314,71 +418,174 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                               ],
                             ),
                             const SizedBox(height: 6),
-                            _buildToolPanel(state.activeTool),
+                            if (showGlobalTool)
+                              _buildToolPanel(state.activeTool)
+                            else
+                              ContextualPropertiesPanel(
+                                onEditSelectedText: _openEditTextDialog,
+                              ),
                           ],
                         ),
-                      ),
+                      )
+                    : const SizedBox.shrink(),
               ),
 
-              // ---- LEVEL 1 SCROLLABLE MAIN TOOLBAR (15 REAL TOOLS) ----
-              GlassPanel(
-                margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                borderRadius: 22,
-                child: SizedBox(
-                  height: 58,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: tools.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 4),
-                    itemBuilder: (_, idx) {
-                      final t = tools[idx];
-                      final active = state.activeTool == t.$1;
-                      return GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          notifier.setTool(t.$1);
-                        },
-                        child: AnimatedContainer(
-                          duration: AppSpacing.fastAnim,
-                          curve: Curves.easeOutCubic,
-                          width: 66,
-                          decoration: BoxDecoration(
-                            gradient: active ? AppColors.primaryGradient : null,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                t.$3,
-                                size: 20,
-                                color: active ? Colors.white : Colors.white70,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                t.$2,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                  color: active ? Colors.white : Colors.white70,
-                                ),
-                              ),
-                            ],
+              // ---- CONTEXT-AWARE BOTTOM BAR ----
+              // When an element IS selected: clean element status bar (zero irrelevant tools!).
+              // When NO element is selected: Page settings & Add/Studio tools bar.
+              if (selected != null && !showGlobalTool)
+                GlassPanel(
+                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  borderRadius: 20,
+                  child: Row(
+                    children: [
+                      Icon(
+                        _selectedTypeIcon(selected.type),
+                        size: 18,
+                        color: AppColors.secondaryTeal,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${_selectedTypeLabel(selected.type, s.isAr)}: ${selected.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
                           ),
                         ),
-                      );
-                    },
+                      ),
+                      if (!_contextualSheetExpanded)
+                        TextButton(
+                          onPressed: () =>
+                              setState(() => _contextualSheetExpanded = true),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: Text(
+                            s.isAr ? 'الخصائص' : 'Properties',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.secondaryTeal,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          notifier.selectLayer(null);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            s.isAr ? 'تم' : 'Done',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                GlassPanel(
+                  margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                  borderRadius: 22,
+                  child: SizedBox(
+                    height: 58,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: pageAndAddTools.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 4),
+                      itemBuilder: (_, idx) {
+                        final t = pageAndAddTools[idx];
+                        final active = t.$4;
+                        return GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            t.$5();
+                          },
+                          child: AnimatedContainer(
+                            duration: AppSpacing.fastAnim,
+                            curve: Curves.easeOutCubic,
+                            width: 66,
+                            decoration: BoxDecoration(
+                              gradient: active ? AppColors.primaryGradient : null,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  t.$3,
+                                  size: 20,
+                                  color: active ? Colors.white : Colors.white70,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  t.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: active
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: active ? Colors.white : Colors.white70,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  IconData _selectedTypeIcon(LayerType type) {
+    switch (type) {
+      case LayerType.text:
+        return Icons.title_rounded;
+      case LayerType.image:
+        return Icons.image_outlined;
+      case LayerType.shape:
+        return Icons.category_outlined;
+      case LayerType.sticker:
+        return Icons.emoji_emotions_outlined;
+    }
+  }
+
+  String _selectedTypeLabel(LayerType type, bool isAr) {
+    switch (type) {
+      case LayerType.text:
+        return isAr ? 'نص' : 'Text';
+      case LayerType.image:
+        return isAr ? 'صورة' : 'Image';
+      case LayerType.shape:
+        return isAr ? 'شكل' : 'Shape';
+      case LayerType.sticker:
+        return isAr ? 'ملصق' : 'Sticker';
+    }
   }
 
   Widget _buildToolPanel(EditorTool tool) {

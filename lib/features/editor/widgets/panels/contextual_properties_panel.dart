@@ -1,0 +1,1560 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../../../core/l10n/app_strings.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/image_helper.dart';
+import '../../../../shared/widgets/color_picker_sheet.dart';
+import '../../models/editor_layer.dart';
+import '../../providers/editor_provider.dart';
+import '../layer_renderer.dart';
+import 'background_panel.dart';
+import 'canvas_size_panel.dart';
+import 'inner_crop_panel.dart';
+
+/// Smart Contextual Properties Panel for warda editor.
+/// Strictly shows ONLY the properties relevant to the current selection:
+/// - No selection  -> Page Settings ONLY (Size, Background Color, Grid)
+/// - Text layer    -> Font, Size, Weight, Italic, Underline, Color/Gradient,
+///                    Letter Spacing, Line Height, Alignment, Shadow, Stroke,
+///                    Glow, Text Background, RTL/LTR Direction + Common Element
+/// - Image layer   -> Crop, Rotate, Flip, Brightness, Contrast, Saturation,
+///                    Sharpness, Blur, Opacity, Corner Radius, Border, Shadow,
+///                    Replace Image + Common Element
+/// - Shape layer   -> Fill Color, Gradient, Stroke & Width, Corner Radius,
+///                    Shadow + Common Element
+/// - Sticker layer -> Size, Opacity, Shadow, Glow + Common Element
+class ContextualPropertiesPanel extends ConsumerStatefulWidget {
+  final VoidCallback onEditSelectedText;
+
+  const ContextualPropertiesPanel({
+    super.key,
+    required this.onEditSelectedText,
+  });
+
+  @override
+  ConsumerState<ContextualPropertiesPanel> createState() =>
+      _ContextualPropertiesPanelState();
+}
+
+class _ContextualPropertiesPanelState
+    extends ConsumerState<ContextualPropertiesPanel> {
+  String _selectionCategory = 'page';
+  int _subTab = 0;
+
+  // Text font search & language filter
+  int _fontGroup = 0; // 0: Arabic, 1: English, 2: All
+  String _fontQuery = '';
+
+  // Image tonal adjustment selected slider index
+  int _imgAdjIdx = 0;
+
+  void _syncCategory(EditorLayer? selected) {
+    final nextCat = selected == null ? 'page' : selected.type.name;
+    if (nextCat != _selectionCategory) {
+      _selectionCategory = nextCat;
+      _subTab = 0;
+    }
+  }
+
+  Future<void> _replaceImage(EditorLayer layer) async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 92,
+      );
+      if (picked == null) return;
+      final ratio = await ImageHelper.readAspectRatio(picked.path);
+      ref.read(editorProvider.notifier).updateLayer(
+            layer.id,
+            (l) => l.copyWith(
+              imagePath: picked.path,
+              fullResImagePath: picked.path,
+              imageAspectRatio: ratio,
+              imageScale: 1.0,
+              imageOffsetX: 0.0,
+              imageOffsetY: 0.0,
+            ),
+          );
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final state = ref.watch(editorProvider);
+    final selected = state.selectedLayer;
+    _syncCategory(selected);
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: KeyedSubtree(
+        key: ValueKey('ctx_$_selectionCategory'),
+        child: selected == null
+            ? _buildPageSettings(s)
+            : switch (selected.type) {
+                LayerType.text => _buildTextProperties(context, s, selected),
+                LayerType.image => _buildImageProperties(context, s, selected),
+                LayerType.shape => _buildShapeProperties(context, s, selected),
+                LayerType.sticker => _buildStickerProperties(s, selected),
+              },
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // 1. NO SELECTION -> PAGE SETTINGS ONLY (Size, Background Color, Grid)
+  // ===========================================================================
+  Widget _buildPageSettings(AppStrings s) {
+    final state = ref.watch(editorProvider);
+    final notifier = ref.read(editorProvider.notifier);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _headerRow(
+          icon: Icons.layers_clear_rounded,
+          title: s.isAr ? 'إعدادات الصفحة' : 'Page Settings',
+          tabs: [
+            (s.isAr ? 'الحجم' : 'Size', 0),
+            (s.isAr ? 'لون الخلفية' : 'Background', 1),
+            (s.grid, 2),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_subTab == 0)
+          const CanvasSizePanel()
+        else if (_subTab == 1)
+          const BackgroundPanel()
+        else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.grid_4x4_rounded, color: AppColors.secondaryTeal),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.isAr ? 'شبكة المحاذاة والمسطرة' : 'Alignment Grid & Rulers',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                      Text(
+                        s.isAr
+                            ? 'إظهار خطوط التثليث والمسطرة على السبورة'
+                            : 'Show rule-of-thirds grid and rulers on canvas',
+                        style: const TextStyle(fontSize: 11, color: Colors.white60),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: state.showGrid,
+                  onChanged: (_) {
+                    HapticFeedback.selectionClick();
+                    notifier.toggleGrid();
+                  },
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // 2. TEXT SELECTED -> TEXT PROPERTIES ONLY + COMMON ELEMENT
+  // ===========================================================================
+  Widget _buildTextProperties(
+    BuildContext context,
+    AppStrings s,
+    EditorLayer layer,
+  ) {
+    final notifier = ref.read(editorProvider.notifier);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _headerRow(
+          icon: Icons.title_rounded,
+          title: s.isAr ? 'خصائص النص' : 'Text',
+          extraAction: _pillAction(
+            Icons.edit_rounded,
+            s.editText,
+            widget.onEditSelectedText,
+          ),
+          tabs: [
+            (s.isAr ? 'الخط' : 'Font', 0),
+            (s.isAr ? 'التنسيق' : 'Style', 1),
+            (s.isAr ? 'الألوان' : 'Color', 2),
+            (s.isAr ? 'التباعد' : 'Spacing', 3),
+            (s.isAr ? 'التأثيرات' : 'Effects', 4),
+            (s.isAr ? 'العنصر' : 'Element', 5),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        if (_subTab == 0)
+          _buildTextFontsTab(notifier, layer, s)
+        else if (_subTab == 1)
+          _buildTextStyleTab(notifier, layer, s)
+        else if (_subTab == 2)
+          _buildTextColorTab(context, notifier, layer, s)
+        else if (_subTab == 3)
+          _buildTextSpacingTab(notifier, layer, s)
+        else if (_subTab == 4)
+          _buildTextEffectsTab(context, notifier, layer, s)
+        else
+          _buildCommonElementTab(notifier, layer, s),
+      ],
+    );
+  }
+
+  Widget _buildTextFontsTab(
+      EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final source = _fontGroup == 0
+        ? arabicFontCatalog
+        : _fontGroup == 1
+            ? latinFontCatalog
+            : pixoraFontCatalog;
+    final filtered = _fontQuery.trim().isEmpty
+        ? source
+        : source
+            .where((f) => f.toLowerCase().contains(_fontQuery.trim().toLowerCase()))
+            .toList();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            _smallTabChip(s.isAr ? 'عربي' : 'Arabic', _fontGroup == 0,
+                () => setState(() => _fontGroup = 0)),
+            const SizedBox(width: 4),
+            _smallTabChip(s.isAr ? 'إنجليزي' : 'Latin', _fontGroup == 1,
+                () => setState(() => _fontGroup = 1)),
+            const SizedBox(width: 4),
+            _smallTabChip(s.all, _fontGroup == 2,
+                () => setState(() => _fontGroup = 2)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SizedBox(
+                height: 30,
+                child: TextField(
+                  onChanged: (v) => setState(() => _fontQuery = v),
+                  style: const TextStyle(fontSize: 11.5),
+                  decoration: InputDecoration(
+                    hintText: s.search,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 15),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.08),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(99),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 54,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: filtered.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final family = filtered[idx];
+              final active = layer.fontFamily == family;
+              final isArFont = arabicFontCatalog.contains(family);
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                  decoration: BoxDecoration(
+                    gradient: active ? AppColors.primaryGradient : null,
+                    color: active ? null : Colors.white.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: active ? AppColors.secondaryTeal : Colors.white12,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    isArFont && s.isAr ? 'وردة • $family' : family,
+                    style: resolvePixoraFont(
+                      family,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextStyleTab(
+      EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final isRtlEffective = layer.isRtl ?? s.isAr;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Size + Weight sliders
+        Row(
+          children: [
+            Text('${s.size} ${layer.fontSize.round()}',
+                style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal)),
+            Expanded(
+              child: Slider(
+                value: layer.fontSize.clamp(12.0, 96.0),
+                min: 12.0,
+                max: 96.0,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(fontSize: v),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Text Size'),
+              ),
+            ),
+            Text('${s.isAr ? 'الوزن' : 'Weight'} ${layer.fontWeight}',
+                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Expanded(
+              child: Slider(
+                value: layer.fontWeight.toDouble().clamp(300.0, 900.0),
+                min: 300.0,
+                max: 900.0,
+                divisions: 6,
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(fontWeight: (v / 100).round() * 100),
+                ),
+              ),
+            ),
+          ],
+        ),
+        // Italic, Underline, Align, RTL/LTR Direction
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _toggleIconBtn(Icons.format_italic_rounded, s.isAr ? 'مائل' : 'Italic',
+                  layer.italic, () {
+                notifier.updateLayer(layer.id, (l) => l.copyWith(italic: !l.italic));
+              }),
+              const SizedBox(width: 6),
+              _toggleIconBtn(Icons.format_underlined_rounded,
+                  s.isAr ? 'تسطير' : 'Underline', layer.underline, () {
+                notifier.updateLayer(
+                    layer.id, (l) => l.copyWith(underline: !l.underline));
+              }),
+              const SizedBox(width: 8),
+              _toggleIconBtn(Icons.format_align_right_rounded, '',
+                  layer.textAlign == 2, () {
+                notifier.updateLayer(layer.id, (l) => l.copyWith(textAlign: 2));
+              }),
+              const SizedBox(width: 4),
+              _toggleIconBtn(Icons.format_align_center_rounded, '',
+                  layer.textAlign == 1, () {
+                notifier.updateLayer(layer.id, (l) => l.copyWith(textAlign: 1));
+              }),
+              const SizedBox(width: 4),
+              _toggleIconBtn(Icons.format_align_left_rounded, '',
+                  layer.textAlign == 0, () {
+                notifier.updateLayer(layer.id, (l) => l.copyWith(textAlign: 0));
+              }),
+              const SizedBox(width: 8),
+              _smallTabChip('RTL', isRtlEffective, () {
+                notifier.updateLayer(layer.id, (l) => l.copyWith(isRtl: true));
+              }),
+              const SizedBox(width: 4),
+              _smallTabChip('LTR', !isRtlEffective, () {
+                notifier.updateLayer(layer.id, (l) => l.copyWith(isRtl: false));
+              }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextColorTab(
+    BuildContext context,
+    EditorNotifier notifier,
+    EditorLayer layer,
+    AppStrings s,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            _pillAction(Icons.palette_outlined, s.isAr ? 'لون / تدرج' : 'Color / Gradient',
+                () {
+              showModalBottomSheet(
+                context: context,
+                backgroundColor: Colors.transparent,
+                builder: (_) => ColorPickerSheet(
+                  initialColor: Color(layer.color),
+                  allowGradient: true,
+                  onColorSelected: (c) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(color: c.toArgbInt(), clearGradient: true),
+                    commit: false,
+                  ),
+                  onGradientSelected: (colors) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(
+                      gradientColors: colors.map((c) => c.toArgbInt()).toList(),
+                    ),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(width: 8),
+            _toggleIconBtn(
+              Icons.format_color_fill_rounded,
+              s.backgroundBox,
+              layer.backgroundColor != null,
+              () {
+                if (layer.backgroundColor != null) {
+                  notifier.updateLayer(
+                      layer.id, (l) => l.copyWith(clearBackground: true));
+                } else {
+                  notifier.updateLayer(
+                      layer.id, (l) => l.copyWith(backgroundColor: 0xCC7C5CFF));
+                }
+              },
+            ),
+            if (layer.backgroundColor != null) ...[
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () {
+                  showModalBottomSheet(
+                    context: context,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => ColorPickerSheet(
+                      initialColor: Color(layer.backgroundColor!),
+                      onColorSelected: (c) => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(backgroundColor: c.toArgbInt()),
+                        commit: false,
+                      ),
+                    ),
+                  );
+                },
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: Color(layer.backgroundColor!),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+        _quickColorAndGradientStrip(
+          selectedColor: layer.gradientColors == null ? layer.color : null,
+          onColor: (c) => notifier.updateLayer(
+            layer.id,
+            (l) => l.copyWith(color: c.toArgbInt(), clearGradient: true),
+          ),
+          onGradient: (g) => notifier.updateLayer(
+            layer.id,
+            (l) => l.copyWith(
+              gradientColors: g.map((c) => c.toArgbInt()).toList(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextSpacingTab(
+      EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 84,
+              child: Text(
+                s.isAr ? 'تباعد الحروف' : 'Letter Space',
+                style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: layer.letterSpacing.clamp(-2.0, 14.0),
+                min: -2.0,
+                max: 14.0,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(letterSpacing: v),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Letter Spacing'),
+              ),
+            ),
+            Text(
+              layer.letterSpacing.toStringAsFixed(1),
+              style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            SizedBox(
+              width: 84,
+              child: Text(
+                s.isAr ? 'ارتفاع السطر' : 'Line Height',
+                style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: layer.lineHeight.clamp(0.8, 2.5),
+                min: 0.8,
+                max: 2.5,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(lineHeight: v),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Line Height'),
+              ),
+            ),
+            Text(
+              layer.lineHeight.toStringAsFixed(2),
+              style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextEffectsTab(
+    BuildContext context,
+    EditorNotifier notifier,
+    EditorLayer layer,
+    AppStrings s,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
+              notifier.updateLayer(layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
+            }),
+            _toggleIconBtn(Icons.auto_awesome_rounded, s.glow, layer.hasGlow, () {
+              notifier.updateLayer(layer.id, (l) => l.copyWith(hasGlow: !l.hasGlow));
+            }),
+            _toggleIconBtn(Icons.border_color_rounded, s.stroke, layer.strokeWidth > 0,
+                () {
+              notifier.updateLayer(
+                layer.id,
+                (l) => l.copyWith(
+                  strokeColor: l.strokeWidth > 0 ? null : 0xFF0B0B12,
+                  clearStroke: l.strokeWidth > 0,
+                  strokeWidth: l.strokeWidth > 0 ? 0.0 : 3.0,
+                ),
+              );
+            }),
+            if (layer.strokeWidth > 0)
+              GestureDetector(
+                onTap: () {
+                  showModalBottomSheet(
+                    context: context,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => ColorPickerSheet(
+                      initialColor: Color(layer.strokeColor ?? 0xFF0B0B12),
+                      onColorSelected: (c) => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(strokeColor: c.toArgbInt()),
+                        commit: false,
+                      ),
+                    ),
+                  );
+                },
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: Color(layer.strokeColor ?? 0xFF0B0B12),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (layer.strokeWidth > 0)
+          Row(
+            children: [
+              Text(s.isAr ? 'سُمك الحدود' : 'Stroke',
+                  style: const TextStyle(fontSize: 11, color: Colors.white70)),
+              Expanded(
+                child: Slider(
+                  value: layer.strokeWidth.clamp(0.5, 12.0),
+                  min: 0.5,
+                  max: 12.0,
+                  onChanged: (v) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(strokeWidth: v),
+                    commit: false,
+                  ),
+                  onChangeEnd: (_) => notifier.commitTransientEdit('Text Stroke'),
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // 3. IMAGE SELECTED -> IMAGE PROPERTIES ONLY + COMMON ELEMENT
+  // ===========================================================================
+  Widget _buildImageProperties(
+    BuildContext context,
+    AppStrings s,
+    EditorLayer layer,
+  ) {
+    final notifier = ref.read(editorProvider.notifier);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _headerRow(
+          icon: Icons.image_outlined,
+          title: s.isAr ? 'خصائص الصورة' : 'Image',
+          extraAction: _pillAction(
+            Icons.photo_library_outlined,
+            s.isAr ? 'استبدال' : 'Replace',
+            () => _replaceImage(layer),
+          ),
+          tabs: [
+            (s.isAr ? 'قص وتدوير' : 'Crop', 0),
+            (s.isAr ? 'تعديل' : 'Adjust', 1),
+            (s.isAr ? 'إطار ومظهر' : 'Style', 2),
+            (s.isAr ? 'العنصر' : 'Element', 3),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        if (_subTab == 0)
+          _buildImageCropRotateTab(notifier, layer, s)
+        else if (_subTab == 1)
+          _buildImageAdjustTab(notifier, layer, s)
+        else if (_subTab == 2)
+          _buildImageStyleTab(context, notifier, layer, s)
+        else
+          _buildCommonElementTab(notifier, layer, s),
+      ],
+    );
+  }
+
+  Widget _buildImageCropRotateTab(
+      EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final deg = ((layer.rotation * 180 / math.pi) % 360).round();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Text(
+              '${s.isAr ? 'تدوير' : 'Rotate'} $deg°',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.secondaryTeal,
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: layer.rotation.clamp(-math.pi, math.pi),
+                min: -math.pi,
+                max: math.pi,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(rotation: v),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Rotate Image'),
+              ),
+            ),
+            _toggleIconBtn(Icons.rotate_right_rounded, '90°', false, () {
+              notifier.updateLayer(
+                layer.id,
+                (l) => l.copyWith(rotation: l.rotation + math.pi / 2),
+              );
+            }),
+          ],
+        ),
+        const InnerCropPanel(),
+      ],
+    );
+  }
+
+  Widget _buildImageAdjustTab(
+      EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final controls = [
+      (
+        s.brightness,
+        Icons.wb_sunny_outlined,
+        -1.0,
+        1.0,
+        layer.imageBrightness,
+        (double v) => notifier.updateLayer(
+            layer.id, (l) => l.copyWith(imageBrightness: v),
+            commit: false),
+      ),
+      (
+        s.contrast,
+        Icons.contrast_rounded,
+        -1.0,
+        1.0,
+        layer.imageContrast,
+        (double v) => notifier.updateLayer(
+            layer.id, (l) => l.copyWith(imageContrast: v),
+            commit: false),
+      ),
+      (
+        s.saturation,
+        Icons.palette_outlined,
+        -1.0,
+        1.0,
+        layer.imageSaturation,
+        (double v) => notifier.updateLayer(
+            layer.id, (l) => l.copyWith(imageSaturation: v),
+            commit: false),
+      ),
+      (
+        s.sharpness,
+        Icons.details_rounded,
+        0.0,
+        1.0,
+        layer.imageSharpness,
+        (double v) => notifier.updateLayer(
+            layer.id, (l) => l.copyWith(imageSharpness: v),
+            commit: false),
+      ),
+      (
+        s.blur,
+        Icons.blur_on_rounded,
+        0.0,
+        1.0,
+        layer.imageBlur,
+        (double v) => notifier.updateLayer(
+            layer.id, (l) => l.copyWith(imageBlur: v),
+            commit: false),
+      ),
+    ];
+
+    final active = controls[_imgAdjIdx.clamp(0, controls.length - 1)];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Text(
+              '${active.$1}: ${(active.$5 * 100).round()}',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.secondaryTeal,
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: active.$5.clamp(active.$3, active.$4),
+                min: active.$3,
+                max: active.$4,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: active.$6,
+                onChangeEnd: (_) => notifier.commitTransientEdit('Image ${active.$1}'),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(
+                    imageBrightness: 0,
+                    imageContrast: 0,
+                    imageSaturation: 0,
+                    imageSharpness: 0,
+                    imageBlur: 0,
+                  ),
+                );
+              },
+              child: Text(s.reset, style: const TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+        SizedBox(
+          height: 54,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: controls.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final c = controls[idx];
+              final sel = idx == _imgAdjIdx;
+              final modified = c.$5.abs() > 0.01;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _imgAdjIdx = idx);
+                },
+                child: Container(
+                  width: 68,
+                  decoration: BoxDecoration(
+                    gradient: sel ? AppColors.primaryGradient : null,
+                    color: sel ? null : Colors.white.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: modified && !sel ? AppColors.secondaryTeal : Colors.white12,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(c.$2, size: 17, color: Colors.white),
+                      const SizedBox(height: 3),
+                      Text(
+                        c.$1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10.5, color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildImageStyleTab(
+    BuildContext context,
+    EditorNotifier notifier,
+    EditorLayer layer,
+    AppStrings s,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Opacity & Corner Radius
+        Row(
+          children: [
+            Text('${s.opacity} ${(layer.opacity * 100).round()}%',
+                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Expanded(
+              child: Slider(
+                value: layer.opacity.clamp(0.05, 1.0),
+                min: 0.05,
+                max: 1.0,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(opacity: v),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Image Opacity'),
+              ),
+            ),
+            Text(s.cornerRadius,
+                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Expanded(
+              child: Slider(
+                value: layer.cornerRadius.clamp(0.0, 80.0),
+                min: 0.0,
+                max: 80.0,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(cornerRadius: v, imageMask: ImageMaskShape.rect),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Image Radius'),
+              ),
+            ),
+          ],
+        ),
+        // Frame Border + Width + Shadow
+        Row(
+          children: [
+            _toggleIconBtn(
+              Icons.border_outer_rounded,
+              s.isAr ? 'إطار' : 'Border',
+              layer.strokeWidth > 0,
+              () {
+                notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(
+                    strokeColor: l.strokeWidth > 0 ? null : 0xFF7C5CFF,
+                    clearStroke: l.strokeWidth > 0,
+                    strokeWidth: l.strokeWidth > 0 ? 0.0 : 4.0,
+                  ),
+                );
+              },
+            ),
+            if (layer.strokeWidth > 0) ...[
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () {
+                  showModalBottomSheet(
+                    context: context,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => ColorPickerSheet(
+                      initialColor: Color(layer.strokeColor ?? 0xFF7C5CFF),
+                      onColorSelected: (c) => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(strokeColor: c.toArgbInt()),
+                        commit: false,
+                      ),
+                    ),
+                  );
+                },
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: Color(layer.strokeColor ?? 0xFF7C5CFF),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  value: layer.strokeWidth.clamp(1.0, 18.0),
+                  min: 1.0,
+                  max: 18.0,
+                  onChanged: (v) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(strokeWidth: v),
+                    commit: false,
+                  ),
+                  onChangeEnd: (_) => notifier.commitTransientEdit('Border Width'),
+                ),
+              ),
+            ] else
+              const Spacer(),
+            const SizedBox(width: 6),
+            _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
+              notifier.updateLayer(layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
+            }),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // 4. SHAPE SELECTED -> SHAPE PROPERTIES ONLY + COMMON ELEMENT
+  // ===========================================================================
+  Widget _buildShapeProperties(
+    BuildContext context,
+    AppStrings s,
+    EditorLayer layer,
+  ) {
+    final notifier = ref.read(editorProvider.notifier);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _headerRow(
+          icon: Icons.category_outlined,
+          title: s.isAr ? 'خصائص الشكل' : 'Shape',
+          tabs: [
+            (s.isAr ? 'التعبئة والتدرج' : 'Fill', 0),
+            (s.isAr ? 'الحدود والزوايا' : 'Stroke & Radius', 1),
+            (s.isAr ? 'العنصر' : 'Element', 2),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        if (_subTab == 0)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  _pillAction(
+                    Icons.palette_outlined,
+                    s.isAr ? 'لون / تدرج مخصص' : 'Custom Fill / Gradient',
+                    () {
+                      showModalBottomSheet(
+                        context: context,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => ColorPickerSheet(
+                          initialColor: Color(layer.color),
+                          allowGradient: true,
+                          onColorSelected: (c) => notifier.updateLayer(
+                            layer.id,
+                            (l) => l.copyWith(
+                              color: c.toArgbInt(),
+                              clearGradient: true,
+                            ),
+                            commit: false,
+                          ),
+                          onGradientSelected: (colors) => notifier.updateLayer(
+                            layer.id,
+                            (l) => l.copyWith(
+                              gradientColors:
+                                  colors.map((c) => c.toArgbInt()).toList(),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const Spacer(),
+                  _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
+                    notifier.updateLayer(
+                        layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
+                  }),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _quickColorAndGradientStrip(
+                selectedColor: layer.gradientColors == null ? layer.color : null,
+                onColor: (c) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(color: c.toArgbInt(), clearGradient: true),
+                ),
+                onGradient: (g) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(
+                    gradientColors: g.map((c) => c.toArgbInt()).toList(),
+                  ),
+                ),
+              ),
+            ],
+          )
+        else if (_subTab == 1)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  _toggleIconBtn(
+                    Icons.border_outer_rounded,
+                    s.stroke,
+                    layer.strokeWidth > 0,
+                    () {
+                      notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(
+                          strokeColor: l.strokeWidth > 0 ? null : 0xFF12121F,
+                          clearStroke: l.strokeWidth > 0,
+                          strokeWidth: l.strokeWidth > 0 ? 0.0 : 4.0,
+                        ),
+                      );
+                    },
+                  ),
+                  if (layer.strokeWidth > 0) ...[
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: () {
+                        showModalBottomSheet(
+                          context: context,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => ColorPickerSheet(
+                            initialColor: Color(layer.strokeColor ?? 0xFF12121F),
+                            onColorSelected: (c) => notifier.updateLayer(
+                              layer.id,
+                              (l) => l.copyWith(strokeColor: c.toArgbInt()),
+                              commit: false,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: Color(layer.strokeColor ?? 0xFF12121F),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: layer.strokeWidth.clamp(1.0, 18.0),
+                        min: 1.0,
+                        max: 18.0,
+                        onChanged: (v) => notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(strokeWidth: v),
+                          commit: false,
+                        ),
+                        onChangeEnd: (_) => notifier.commitTransientEdit('Shape Stroke'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              Row(
+                children: [
+                  Text(s.isAr ? 'نصف قطر الزوايا' : 'Corner Radius',
+                      style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                  Expanded(
+                    child: Slider(
+                      value: layer.cornerRadius.clamp(0.0, 80.0),
+                      min: 0.0,
+                      max: 80.0,
+                      onChangeStart: (_) => notifier.beginTransientEdit(),
+                      onChanged: (v) => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(cornerRadius: v),
+                        commit: false,
+                      ),
+                      onChangeEnd: (_) => notifier.commitTransientEdit('Corner Radius'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          )
+        else
+          _buildCommonElementTab(notifier, layer, s),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // 5. STICKER SELECTED -> STICKER PROPERTIES ONLY + COMMON ELEMENT
+  // ===========================================================================
+  Widget _buildStickerProperties(AppStrings s, EditorLayer layer) {
+    final notifier = ref.read(editorProvider.notifier);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _headerRow(
+          icon: Icons.emoji_emotions_outlined,
+          title: s.isAr ? 'خصائص الملصق' : 'Sticker',
+          tabs: [
+            (s.isAr ? 'المظهر' : 'Style', 0),
+            (s.isAr ? 'العنصر' : 'Element', 1),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_subTab == 0)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Text(s.opacity,
+                      style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                  Expanded(
+                    child: Slider(
+                      value: layer.opacity.clamp(0.1, 1.0),
+                      min: 0.1,
+                      max: 1.0,
+                      onChanged: (v) => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(opacity: v),
+                        commit: false,
+                      ),
+                      onChangeEnd: (_) => notifier.commitTransientEdit('Opacity'),
+                    ),
+                  ),
+                  _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
+                    notifier.updateLayer(
+                        layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
+                  }),
+                  const SizedBox(width: 6),
+                  _toggleIconBtn(Icons.auto_awesome_rounded, s.glow, layer.hasGlow, () {
+                    notifier.updateLayer(
+                        layer.id, (l) => l.copyWith(hasGlow: !l.hasGlow));
+                  }),
+                ],
+              ),
+            ],
+          )
+        else
+          _buildCommonElementTab(notifier, layer, s),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // COMMON ELEMENT TAB (Shared across ANY selected element!)
+  // Layer ordering, Lock, Hide, Duplicate, Delete, Align, Group
+  // ===========================================================================
+  Widget _buildCommonElementTab(
+      EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final alignItems = [
+      (Icons.align_horizontal_left_rounded, s.isAr ? 'يسار' : 'Left', LayerAlignment.left),
+      (Icons.align_horizontal_center_rounded, s.isAr ? 'وسط أفقي' : 'Center X', LayerAlignment.centerH),
+      (Icons.align_horizontal_right_rounded, s.isAr ? 'يمين' : 'Right', LayerAlignment.right),
+      (Icons.align_vertical_top_rounded, s.isAr ? 'أعلى' : 'Top', LayerAlignment.top),
+      (Icons.align_vertical_center_rounded, s.isAr ? 'وسط رأسي' : 'Center Y', LayerAlignment.centerV),
+      (Icons.align_vertical_bottom_rounded, s.isAr ? 'أسفل' : 'Bottom', LayerAlignment.bottom),
+      (Icons.fit_screen_rounded, s.isAr ? 'ملء' : 'Fit', LayerAlignment.fitCanvas),
+    ];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Row 1: Layer Z-Order + Lock + Hide + Group + Duplicate + Delete
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _toggleIconBtn(Icons.flip_to_front_rounded,
+                  s.isAr ? 'للمقدمة' : 'Front', false,
+                  () => notifier.bringLayerToFront(layer.id)),
+              const SizedBox(width: 5),
+              _toggleIconBtn(Icons.arrow_upward_rounded,
+                  s.isAr ? 'أمام' : 'Up', false,
+                  () => notifier.moveLayerForward(layer.id)),
+              const SizedBox(width: 5),
+              _toggleIconBtn(Icons.arrow_downward_rounded,
+                  s.isAr ? 'خلف' : 'Down', false,
+                  () => notifier.moveLayerBackward(layer.id)),
+              const SizedBox(width: 5),
+              _toggleIconBtn(Icons.flip_to_back_rounded,
+                  s.isAr ? 'للخلفية' : 'Back', false,
+                  () => notifier.sendLayerToBack(layer.id)),
+              const SizedBox(width: 8),
+              _toggleIconBtn(
+                layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                s.isAr ? 'قفل' : 'Lock',
+                layer.locked,
+                () => notifier.updateLayer(
+                    layer.id, (l) => l.copyWith(locked: !l.locked)),
+              ),
+              const SizedBox(width: 5),
+              _toggleIconBtn(
+                Icons.visibility_off_outlined,
+                s.isAr ? 'إخفاء' : 'Hide',
+                false,
+                () {
+                  notifier.updateLayer(layer.id, (l) => l.copyWith(visible: false));
+                  notifier.selectLayer(null);
+                },
+              ),
+              const SizedBox(width: 5),
+              _toggleIconBtn(
+                Icons.group_work_outlined,
+                layer.groupId != null
+                    ? (s.isAr ? 'فك تجميع' : 'Ungroup')
+                    : s.groupSelected,
+                layer.groupId != null,
+                () => notifier.toggleGroupLayer(layer.id),
+              ),
+              const SizedBox(width: 5),
+              _toggleIconBtn(Icons.content_copy_rounded, s.duplicate, false,
+                  () => notifier.duplicateLayer(layer.id)),
+              const SizedBox(width: 5),
+              _toggleIconBtn(
+                Icons.delete_outline_rounded,
+                s.delete,
+                false,
+                () => notifier.deleteLayer(layer.id),
+                color: AppColors.danger,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // Row 2: Quick Alignment
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: alignItems.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, idx) {
+              final a = alignItems[idx];
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  notifier.alignLayer(layer.id, a.$3);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(a.$1, size: 15, color: AppColors.secondaryTeal),
+                      const SizedBox(width: 5),
+                      Text(a.$2, style: const TextStyle(fontSize: 11, color: Colors.white)),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // SHARED MICRO-COMPONENTS
+  // ===========================================================================
+  Widget _headerRow({
+    required IconData icon,
+    required String title,
+    required List<(String, int)> tabs,
+    Widget? extraAction,
+  }) {
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: AppColors.secondaryTeal),
+        const SizedBox(width: 6),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        if (extraAction != null) ...[
+          const SizedBox(width: 8),
+          extraAction,
+        ],
+        const SizedBox(width: 8),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            reverse: true,
+            child: Row(
+              children: tabs
+                  .map((t) => Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 4),
+                        child: _smallTabChip(
+                          t.$1,
+                          _subTab == t.$2,
+                          () => setState(() => _subTab = t.$2),
+                        ),
+                      ))
+                  .toList(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _smallTabChip(String label, bool active, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          gradient: active ? AppColors.primaryGradient : null,
+          color: active ? null : Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pillAction(IconData icon, String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          gradient: AppColors.primaryGradient,
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13.5, color: Colors.white),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _toggleIconBtn(
+    IconData icon,
+    String label,
+    bool active,
+    VoidCallback onTap, {
+    Color color = Colors.white,
+  }) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: label.isEmpty ? 9 : 10,
+          vertical: 6,
+        ),
+        decoration: BoxDecoration(
+          color: active
+              ? AppColors.primaryViolet.withValues(alpha: 0.40)
+              : Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: active ? AppColors.secondaryTeal : Colors.white12,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: active ? AppColors.secondaryTeal : color),
+            if (label.isNotEmpty) ...[
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: active ? AppColors.secondaryTeal : color,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _quickColorAndGradientStrip({
+    required int? selectedColor,
+    required ValueChanged<Color> onColor,
+    required ValueChanged<List<Color>> onGradient,
+  }) {
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          ...ColorPickerSheet.palette.map((c) {
+            final sel = selectedColor == c.toArgbInt();
+            return Padding(
+              padding: const EdgeInsets.only(right: 7),
+              child: GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onColor(c);
+                },
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: c,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: sel ? AppColors.secondaryTeal : Colors.white30,
+                      width: sel ? 2.5 : 1,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+          ...ColorPickerSheet.gradients.map((grad) {
+            return Padding(
+              padding: const EdgeInsets.only(right: 7),
+              child: GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onGradient(grad);
+                },
+                child: Container(
+                  width: 40,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: grad),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}

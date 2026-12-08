@@ -695,6 +695,35 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _commit('Send to Back', state.copyWith(layers: [target, ...rest]));
   }
 
+  void moveLayerForward(String id) {
+    final idx = state.layers.indexWhere((l) => l.id == id);
+    if (idx < 0 || idx >= state.layers.length - 1) return;
+    final next = [...state.layers];
+    final item = next.removeAt(idx);
+    next.insert(idx + 1, item);
+    _commit('Move Layer Forward', state.copyWith(layers: next));
+  }
+
+  void moveLayerBackward(String id) {
+    final idx = state.layers.indexWhere((l) => l.id == id);
+    if (idx <= 0) return;
+    final next = [...state.layers];
+    final item = next.removeAt(idx);
+    next.insert(idx - 1, item);
+    _commit('Move Layer Backward', state.copyWith(layers: next));
+  }
+
+  void toggleGroupLayer(String id) {
+    final matches = state.layers.where((l) => l.id == id);
+    if (matches.isEmpty) return;
+    final target = matches.first;
+    if (target.groupId != null) {
+      updateLayer(id, (l) => l.copyWith(clearGroupId: true));
+    } else {
+      groupVisibleLayers();
+    }
+  }
+
   void deleteLayer(String id) {
     final remaining = state.layers.where((l) => l.id != id).toList();
     _commit(

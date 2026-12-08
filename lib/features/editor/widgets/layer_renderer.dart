@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../core/utils/color_matrix_utils.dart';
 import '../../../core/utils/image_helper.dart';
 import '../models/draw_stroke.dart';
 import '../models/editor_layer.dart';
@@ -194,6 +195,33 @@ class LayerContentWidget extends StatelessWidget {
     );
   }
 
+  List<double>? _composePerLayerImageMatrix() {
+    final hasPerLayer = layer.imageBrightness != 0 ||
+        layer.imageContrast != 0 ||
+        layer.imageSaturation != 0 ||
+        layer.imageSharpness != 0;
+    if (!hasPerLayer && photoColorMatrix == null) return null;
+
+    var mat = photoColorMatrix ?? ColorMatrixUtils.identity();
+    if (layer.imageBrightness != 0) {
+      mat = ColorMatrixUtils.multiply(
+          ColorMatrixUtils.brightness(layer.imageBrightness), mat);
+    }
+    if (layer.imageContrast != 0) {
+      mat = ColorMatrixUtils.multiply(
+          ColorMatrixUtils.contrast(layer.imageContrast), mat);
+    }
+    if (layer.imageSaturation != 0) {
+      mat = ColorMatrixUtils.multiply(
+          ColorMatrixUtils.saturation(layer.imageSaturation), mat);
+    }
+    if (layer.imageSharpness != 0) {
+      mat = ColorMatrixUtils.multiply(
+          ColorMatrixUtils.clarityAndSharpness(0, layer.imageSharpness), mat);
+    }
+    return mat;
+  }
+
   Widget _buildImage() {
     final path = layer.imagePath;
     final w = layer.width * canvasScale;
@@ -212,9 +240,17 @@ class LayerContentWidget extends StatelessWidget {
         flipH: layer.imageFlipH,
         flipV: layer.imageFlipV,
       );
-      if (photoColorMatrix != null) {
+      if (layer.imageBlur > 0.01) {
+        final sigma = layer.imageBlur * 14.0;
+        inner = ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: inner,
+        );
+      }
+      final combinedMat = _composePerLayerImageMatrix();
+      if (combinedMat != null) {
         inner = ColorFiltered(
-          colorFilter: ColorFilter.matrix(photoColorMatrix!),
+          colorFilter: ColorFilter.matrix(combinedMat),
           child: inner,
         );
       }
@@ -253,22 +289,55 @@ class LayerContentWidget extends StatelessWidget {
     }
 
     // Apply Frame Mask Shape (rect with cornerRadius, circle, arch, star, hexagon)
+    Widget framed;
     switch (layer.imageMask) {
       case ImageMaskShape.rect:
-        return ClipRRect(
+        framed = ClipRRect(
           borderRadius: BorderRadius.circular(layer.cornerRadius * canvasScale),
           child: inner,
         );
       case ImageMaskShape.circle:
-        return ClipOval(child: inner);
+        framed = ClipOval(child: inner);
       case ImageMaskShape.arch:
       case ImageMaskShape.star:
       case ImageMaskShape.hexagon:
-        return ClipPath(
+        framed = ClipPath(
           clipper: _ImageMaskClipper(layer.imageMask),
           child: inner,
         );
     }
+
+    // Optional frame border & drop shadow for images
+    final hasBorder = layer.strokeWidth > 0 && layer.strokeColor != null;
+    if (hasBorder || layer.hasShadow) {
+      final isCircle = layer.imageMask == ImageMaskShape.circle;
+      framed = Container(
+        decoration: BoxDecoration(
+          shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: isCircle
+              ? null
+              : BorderRadius.circular(layer.cornerRadius * canvasScale),
+          border: hasBorder
+              ? Border.all(
+                  color: Color(layer.strokeColor!),
+                  width: layer.strokeWidth * canvasScale,
+                )
+              : null,
+          boxShadow: layer.hasShadow
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.38),
+                    blurRadius: 16 * canvasScale,
+                    offset: Offset(0, 6 * canvasScale),
+                  ),
+                ]
+              : null,
+        ),
+        child: framed,
+      );
+    }
+
+    return framed;
   }
 
   Widget _buildSticker() {
@@ -351,6 +420,10 @@ class LayerContentWidget extends StatelessWidget {
           ),
     ];
 
+    final textDir = layer.isRtl == null
+        ? null
+        : (layer.isRtl! ? TextDirection.rtl : TextDirection.ltr);
+
     Widget textCore = Stack(
       alignment: Alignment.center,
       children: [
@@ -358,6 +431,7 @@ class LayerContentWidget extends StatelessWidget {
           Text(
             content,
             textAlign: layer.flutterTextAlign,
+            textDirection: textDir,
             style: resolvePixoraFont(
               layer.fontFamily,
               fontSize: scaledSize,
@@ -376,6 +450,7 @@ class LayerContentWidget extends StatelessWidget {
         Text(
           content,
           textAlign: layer.flutterTextAlign,
+          textDirection: textDir,
           style: resolvePixoraFont(
             layer.fontFamily,
             fontSize: scaledSize,

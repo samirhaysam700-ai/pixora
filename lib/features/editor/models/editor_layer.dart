@@ -62,7 +62,7 @@ class EditorLayer {
   final LayerBlendMode blendMode;
   final String? groupId;
 
-  // Image payload & Canva-style inner crop/pan/zoom/mask controls
+  // Image payload & Canva-style inner crop/pan/zoom/mask + per-image adjustments
   final String? imagePath;
   final String? fullResImagePath;
   final double imageAspectRatio; // naturalWidth / naturalHeight of the photo
@@ -73,6 +73,11 @@ class EditorLayer {
   final bool imageFlipV;
   final ImageMaskShape imageMask;
   final bool isCollageCell;
+  final double imageBrightness; // -1..1
+  final double imageContrast; // -1..1
+  final double imageSaturation; // -1..1
+  final double imageSharpness; // 0..1
+  final double imageBlur; // 0..1
 
   // Text payload
   final String? text;
@@ -84,6 +89,7 @@ class EditorLayer {
   final double letterSpacing;
   final double lineHeight;
   final int textAlign; // 0 left, 1 center, 2 right
+  final bool? isRtl; // null = auto, true = RTL, false = LTR
   final int color;
   final List<int>? gradientColors;
   final int? strokeColor;
@@ -127,6 +133,11 @@ class EditorLayer {
     this.imageFlipV = false,
     this.imageMask = ImageMaskShape.rect,
     this.isCollageCell = false,
+    this.imageBrightness = 0.0,
+    this.imageContrast = 0.0,
+    this.imageSaturation = 0.0,
+    this.imageSharpness = 0.0,
+    this.imageBlur = 0.0,
     this.text,
     this.fontFamily = 'Cairo',
     this.fontSize = 34,
@@ -136,6 +147,7 @@ class EditorLayer {
     this.letterSpacing = 0.0,
     this.lineHeight = 1.25,
     this.textAlign = 1,
+    this.isRtl,
     this.color = 0xFF12121F,
     this.gradientColors,
     this.strokeColor,
@@ -199,6 +211,11 @@ class EditorLayer {
     bool? imageFlipV,
     ImageMaskShape? imageMask,
     bool? isCollageCell,
+    double? imageBrightness,
+    double? imageContrast,
+    double? imageSaturation,
+    double? imageSharpness,
+    double? imageBlur,
     String? text,
     String? fontFamily,
     double? fontSize,
@@ -208,6 +225,8 @@ class EditorLayer {
     double? letterSpacing,
     double? lineHeight,
     int? textAlign,
+    bool? isRtl,
+    bool clearIsRtl = false,
     int? color,
     List<int>? gradientColors,
     bool clearGradient = false,
@@ -250,6 +269,11 @@ class EditorLayer {
       imageFlipV: imageFlipV ?? this.imageFlipV,
       imageMask: imageMask ?? this.imageMask,
       isCollageCell: isCollageCell ?? this.isCollageCell,
+      imageBrightness: imageBrightness ?? this.imageBrightness,
+      imageContrast: imageContrast ?? this.imageContrast,
+      imageSaturation: imageSaturation ?? this.imageSaturation,
+      imageSharpness: imageSharpness ?? this.imageSharpness,
+      imageBlur: imageBlur ?? this.imageBlur,
       text: text ?? this.text,
       fontFamily: fontFamily ?? this.fontFamily,
       fontSize: fontSize ?? this.fontSize,
@@ -259,6 +283,7 @@ class EditorLayer {
       letterSpacing: letterSpacing ?? this.letterSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
       textAlign: textAlign ?? this.textAlign,
+      isRtl: clearIsRtl ? null : (isRtl ?? this.isRtl),
       color: color ?? this.color,
       gradientColors: clearGradient ? null : (gradientColors ?? this.gradientColors),
       strokeColor: clearStroke ? null : (strokeColor ?? this.strokeColor),
@@ -300,6 +325,11 @@ class EditorLayer {
         'imageFlipV': imageFlipV,
         'imageMask': imageMask.name,
         'isCollageCell': isCollageCell,
+        'imageBrightness': imageBrightness,
+        'imageContrast': imageContrast,
+        'imageSaturation': imageSaturation,
+        'imageSharpness': imageSharpness,
+        'imageBlur': imageBlur,
         'text': text,
         'fontFamily': fontFamily,
         'fontSize': fontSize,
@@ -309,6 +339,7 @@ class EditorLayer {
         'letterSpacing': letterSpacing,
         'lineHeight': lineHeight,
         'textAlign': textAlign,
+        'isRtl': isRtl,
         'color': color,
         'gradientColors': gradientColors,
         'strokeColor': strokeColor,
@@ -359,6 +390,11 @@ class EditorLayer {
         orElse: () => ImageMaskShape.rect,
       ),
       isCollageCell: (json['isCollageCell'] as bool?) ?? false,
+      imageBrightness: (json['imageBrightness'] as num?)?.toDouble() ?? 0.0,
+      imageContrast: (json['imageContrast'] as num?)?.toDouble() ?? 0.0,
+      imageSaturation: (json['imageSaturation'] as num?)?.toDouble() ?? 0.0,
+      imageSharpness: (json['imageSharpness'] as num?)?.toDouble() ?? 0.0,
+      imageBlur: (json['imageBlur'] as num?)?.toDouble() ?? 0.0,
       text: json['text'] as String?,
       fontFamily: (json['fontFamily'] as String?) ?? 'Cairo',
       fontSize: (json['fontSize'] as num?)?.toDouble() ?? 34,
@@ -368,6 +404,7 @@ class EditorLayer {
       letterSpacing: (json['letterSpacing'] as num?)?.toDouble() ?? 0.0,
       lineHeight: (json['lineHeight'] as num?)?.toDouble() ?? 1.25,
       textAlign: (json['textAlign'] as int?) ?? 1,
+      isRtl: json['isRtl'] as bool?,
       color: (json['color'] as int?) ?? 0xFFFFFFFF,
       gradientColors: (json['gradientColors'] as List?)
           ?.map((e) => (e as num).toInt())
