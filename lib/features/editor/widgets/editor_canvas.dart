@@ -674,8 +674,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     const double barW = 196.0;
     const double barH = 40.0;
     final halfExtent = math.max(box.width, box.height) / 2;
-    final left = (cx - barW / 2).clamp(6.0, math.max(6.0, stageW - barW - 6.0));
-    final top = (cy - halfExtent - barH - 14).clamp(4.0, math.max(4.0, stageH - barH - 4.0));
+    final double left = (cx - barW / 2).clamp(6.0, math.max(6.0, stageW - barW - 6.0)).toDouble();
+    final double top = (cy - halfExtent - barH - 14).clamp(4.0, math.max(4.0, stageH - barH - 4.0)).toDouble();
 
     return Positioned(
       left: left,
