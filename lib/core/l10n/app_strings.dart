@@ -10,7 +10,7 @@ class AppStrings {
     return AppStrings(code == 'ar');
   }
 
-  String get appName => 'Pixora';
+  String get appName => 'warda editor';
   String get tagline => isAr ? 'استوديو التصميم وتعديل الصور' : 'Photo & Graphic Design Studio';
 
   // Onboarding
@@ -190,7 +190,7 @@ class AppStrings {
   // Profile & Settings
   String get darkMode => isAr ? 'الوضع الداكن' : 'Dark Mode';
   String get language => isAr ? 'اللغة (العربية / English)' : 'Language (Arabic / English)';
-  String get upgradePro => isAr ? 'الترقية إلى Pixora PRO' : 'Upgrade to Pixora PRO';
+  String get upgradePro => isAr ? 'الترقية إلى warda editor PRO' : 'Upgrade to warda editor PRO';
   String get proBenefits => isAr
       ? 'افتح جميع أدوات الذكاء الاصطناعي، التصدير بدقة 4x، وجميع القوالب الحصرية.'
       : 'Unlock all AI tools, 4x Ultra-HD export, and every premium template.';

@@ -120,13 +120,13 @@ class ExportService {
       if (!hasAccess) {
         await Gal.requestAccess(toAlbum: true);
       }
-      await Gal.putImage(file.path, album: 'Pixora');
+      await Gal.putImage(file.path, album: 'warda editor');
     }
 
     return file;
   }
 
   static Future<void> shareFile(File file, {String? subject}) async {
-    await Share.shareXFiles([XFile(file.path)], text: subject ?? 'Created with Pixora');
+    await Share.shareXFiles([XFile(file.path)], text: subject ?? 'Created with warda editor');
   }
 }

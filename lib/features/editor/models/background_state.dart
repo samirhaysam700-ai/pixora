@@ -11,7 +11,7 @@ class BackgroundState {
 
   const BackgroundState({
     this.type = BackgroundType.solid,
-    this.solidColor = 0xFF14141F,
+    this.solidColor = 0xFFFFFFFF,
     this.gradientColors = const [0xFF7C5CFF, 0xFFFF5CA8],
     this.gradientAngle = 45.0,
     this.imagePath,
@@ -55,7 +55,7 @@ class BackgroundState {
         (e) => e.name == json['type'],
         orElse: () => BackgroundType.solid,
       ),
-      solidColor: (json['solidColor'] as int?) ?? 0xFF14141F,
+      solidColor: (json['solidColor'] as int?) ?? 0xFFFFFFFF,
       gradientColors: (json['gradientColors'] as List?)
               ?.map((e) => (e as num).toInt())
               .toList() ??

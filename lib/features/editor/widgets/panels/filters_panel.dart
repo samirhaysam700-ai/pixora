@@ -10,6 +10,8 @@ import '../../../../core/utils/image_helper.dart';
 import '../../../filters/data/filter_presets.dart';
 import '../../../filters/models/pixora_filter.dart';
 import '../../../filters/providers/custom_filters_provider.dart';
+import '../../models/editor_layer.dart';
+import '../../models/editor_state.dart';
 import '../../providers/editor_provider.dart';
 
 class FiltersPanel extends ConsumerStatefulWidget {
@@ -188,14 +190,7 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
                       clipBehavior: Clip.antiAlias,
                       child: ColorFiltered(
                         colorFilter: ColorFilter.matrix(f.matrix),
-                        child: state.baseImagePath != null &&
-                                File(state.baseImagePath!).existsSync()
-                            ? Image.file(
-                                File(state.baseImagePath!),
-                                fit: BoxFit.cover,
-                                cacheWidth: 120,
-                              )
-                            : Image.memory(_fallbackThumb, fit: BoxFit.cover),
+                        child: _previewThumb(state),
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -221,6 +216,22 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
         ),
       ],
     );
+  }
+
+  Widget _previewThumb(EditorState state) {
+    String? path = state.baseImagePath;
+    if (path == null) {
+      for (final l in state.layers) {
+        if (l.type == LayerType.image && l.imagePath != null) {
+          path = l.imagePath;
+          break;
+        }
+      }
+    }
+    if (path != null && File(path).existsSync()) {
+      return Image.file(File(path), fit: BoxFit.cover, cacheWidth: 120);
+    }
+    return Image.memory(_fallbackThumb, fit: BoxFit.cover);
   }
 
   Widget _catChip(String label, bool active, VoidCallback onTap) {

@@ -137,7 +137,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       background: background ??
           const BackgroundState(
             type: BackgroundType.solid,
-            solidColor: 0xFF14141F,
+            solidColor: 0xFFFFFFFF,
           ),
     );
     _dirty = true;
@@ -151,17 +151,29 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }) {
     _undoStack.clear();
     _redoStack.clear();
+    final photoLayer = EditorLayer(
+      id: const Uuid().v4(),
+      name: name,
+      type: LayerType.image,
+      imagePath: previewPath,
+      fullResImagePath: fullResPath,
+      x: 0.5,
+      y: 0.5,
+      width: 280,
+      height: 280,
+      cornerRadius: 0,
+    );
     state = EditorState(
       projectId: const Uuid().v4(),
       projectName: name,
       canvasWidth: 1080,
       canvasHeight: 1350,
-      baseImagePath: previewPath,
-      baseFullResPath: fullResPath,
       background: const BackgroundState(
         type: BackgroundType.solid,
-        solidColor: 0xFF0B0B12,
+        solidColor: 0xFFFFFFFF,
       ),
+      layers: [photoLayer],
+      selectedLayerId: photoLayer.id,
     );
     _dirty = true;
     saveProjectNow();
@@ -304,7 +316,9 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   // ---- Layers ----
 
-  EditorLayer addTextLayer({String text = 'Pixora', String fontFamily = 'Cairo'}) {
+  EditorLayer addTextLayer({String text = 'warda editor', String fontFamily = 'Cairo'}) {
+    final isLightCanvas = state.background.type == BackgroundType.solid &&
+        state.background.solidColor == 0xFFFFFFFF;
     final layer = EditorLayer(
       id: const Uuid().v4(),
       name: text.split('\n').first,
@@ -313,8 +327,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
       fontFamily: fontFamily,
       fontSize: 38,
       fontWeight: 800,
-      color: 0xFFFFFFFF,
-      hasShadow: true,
+      color: isLightCanvas ? 0xFF12121F : 0xFFFFFFFF,
+      hasShadow: !isLightCanvas,
     );
     _commit(
       'Add Text',
@@ -375,8 +389,9 @@ class EditorNotifier extends StateNotifier<EditorState> {
       type: LayerType.image,
       imagePath: previewPath,
       fullResImagePath: fullResPath ?? previewPath,
-      width: 240,
-      height: 240,
+      width: 220,
+      height: 220,
+      cornerRadius: 8,
     );
     _commit(
       'Add Image',

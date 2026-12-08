@@ -5,7 +5,6 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/utils/image_helper.dart';
 import '../../../../shared/widgets/color_picker_sheet.dart';
 import '../../models/background_state.dart';
 import '../../providers/editor_provider.dart';
@@ -41,14 +40,20 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
   }
 
   Future<void> _pickBgImage() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    final preview = await ImageHelper.createPreviewCopy(picked.path);
-    final bg = ref.read(editorProvider).background;
-    ref.read(editorProvider.notifier).setBackground(
-          bg.copyWith(type: BackgroundType.image, imagePath: preview),
-        );
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 92,
+      );
+      if (picked == null) return;
+      final bg = ref.read(editorProvider).background;
+      ref.read(editorProvider.notifier).setBackground(
+            bg.copyWith(type: BackgroundType.image, imagePath: picked.path),
+          );
+    } catch (_) {}
   }
 
   @override
@@ -133,12 +138,39 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
         ),
         const SizedBox(height: 12),
 
-        // Quick swatches & gradients
+        // Quick solid colors FIRST (White, Black, Palette) + Gradients
         SizedBox(
           height: 44,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
+              ...ColorPickerSheet.palette.map((c) {
+                final isSelected = bg.type == BackgroundType.solid &&
+                    bg.solidColor == c.toArgbInt();
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      notifier.setBackground(
+                        bg.copyWith(type: BackgroundType.solid, solidColor: c.toArgbInt()),
+                      );
+                    },
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isSelected ? AppColors.secondaryTeal : Colors.white38,
+                          width: isSelected ? 2.8 : 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
               ...ColorPickerSheet.gradients.map((grad) {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -158,28 +190,6 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                       decoration: BoxDecoration(
                         gradient: LinearGradient(colors: grad),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white24),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-              ...ColorPickerSheet.palette.take(8).map((c) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      notifier.setBackground(
-                        bg.copyWith(type: BackgroundType.solid, solidColor: c.toArgbInt()),
-                      );
-                    },
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
                         border: Border.all(color: Colors.white24),
                       ),
                     ),

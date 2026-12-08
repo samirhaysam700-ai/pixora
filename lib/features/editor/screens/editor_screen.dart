@@ -6,7 +6,6 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/utils/image_helper.dart';
 import '../../../shared/widgets/glass_panel.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
@@ -72,13 +71,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   }
 
   Future<void> _addPhotoOverlay() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    final preview = await ImageHelper.createPreviewCopy(picked.path);
-    ref
-        .read(editorProvider.notifier)
-        .addImageLayer(preview, fullResPath: picked.path);
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 92,
+      );
+      if (picked == null) return;
+      ref
+          .read(editorProvider.notifier)
+          .addImageLayer(picked.path, fullResPath: picked.path);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not pick photo: $e')),
+        );
+      }
+    }
   }
 
   void _openExportSheet() {
@@ -169,6 +180,27 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       ),
                     ),
                     const Spacer(),
+                    IconButton(
+                      tooltip: s.toolBackground,
+                      icon: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: Color(state.background.solidColor),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: state.activeTool == EditorTool.background
+                                ? AppColors.secondaryTeal
+                                : Colors.white70,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        notifier.setTool(EditorTool.background);
+                      },
+                    ),
                     IconButton(
                       tooltip: s.grid,
                       icon: Icon(

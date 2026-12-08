@@ -13,7 +13,7 @@ class PixoraApp extends ConsumerWidget {
     final settings = ref.watch(appSettingsProvider);
 
     return MaterialApp(
-      title: 'Pixora',
+      title: 'warda editor',
       debugShowCheckedModeBanner: false,
       themeMode: settings.themeMode,
       theme: AppTheme.build(Brightness.light, settings.locale),

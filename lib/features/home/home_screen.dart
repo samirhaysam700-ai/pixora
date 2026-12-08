@@ -8,7 +8,6 @@ import '../../core/constants/canvas_presets.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
-import '../../core/utils/image_helper.dart';
 import '../../shared/widgets/glass_panel.dart';
 import '../collage/screens/collage_screen.dart';
 import '../editor/providers/editor_provider.dart';
@@ -32,11 +31,15 @@ class HomeScreen extends ConsumerWidget {
     HapticFeedback.lightImpact();
     try {
       final picker = ImagePicker();
-      final picked = await picker.pickImage(source: ImageSource.gallery);
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1800,
+        maxHeight: 1800,
+        imageQuality: 92,
+      );
       if (picked == null) return;
-      final preview = await ImageHelper.createPreviewCopy(picked.path);
       ref.read(editorProvider.notifier).startFromPhoto(
-            previewPath: preview,
+            previewPath: picked.path,
             fullResPath: picked.path,
             name: 'Photo Edit',
           );
