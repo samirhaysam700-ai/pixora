@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../core/utils/image_helper.dart';
 import '../models/draw_stroke.dart';
 import '../models/editor_layer.dart';
 import '../models/effect_state.dart';
@@ -148,17 +149,19 @@ const List<String> pixoraFontCatalog = [
   ...latinFontCatalog,
 ];
 
-/// Renders a single [EditorLayer] (Image with inner pan/zoom/mask, Text, Shape, Sticker).
+/// Renders a single [EditorLayer] (Image with true uncropped Canva pan/zoom/mask, Text, Shape, Sticker).
 class LayerContentWidget extends StatelessWidget {
   final EditorLayer layer;
   final double canvasScale;
   final bool hidePlaceholders;
+  final List<double>? photoColorMatrix;
 
   const LayerContentWidget({
     super.key,
     required this.layer,
     this.canvasScale = 1.0,
     this.hidePlaceholders = false,
+    this.photoColorMatrix,
   });
 
   @override
@@ -198,25 +201,23 @@ class LayerContentWidget extends StatelessWidget {
 
     Widget inner;
     if (path != null && File(path).existsSync()) {
-      // Canva-style inner image transform (pan + zoom + flip INSIDE clipped frame!)
-      final flipX = layer.imageFlipH ? -1.0 : 1.0;
-      final flipY = layer.imageFlipV ? -1.0 : 1.0;
-      inner = SizedBox(
-        width: w,
-        height: h,
-        child: Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..translate(layer.imageOffsetX * w, layer.imageOffsetY * h)
-            ..scale(layer.imageScale * flipX, layer.imageScale * flipY),
-          child: Image.file(
-            File(path),
-            width: w,
-            height: h,
-            fit: BoxFit.cover,
-          ),
-        ),
+      inner = _CanvaUncroppedPhoto(
+        path: path,
+        frameWidth: w,
+        frameHeight: h,
+        hintAspectRatio: layer.imageAspectRatio,
+        imageScale: layer.imageScale,
+        imageOffsetX: layer.imageOffsetX,
+        imageOffsetY: layer.imageOffsetY,
+        flipH: layer.imageFlipH,
+        flipV: layer.imageFlipV,
       );
+      if (photoColorMatrix != null) {
+        inner = ColorFiltered(
+          colorFilter: ColorFilter.matrix(photoColorMatrix!),
+          child: inner,
+        );
+      }
     } else {
       inner = Container(
         width: w,
@@ -415,6 +416,217 @@ class LayerContentWidget extends StatelessWidget {
     }
 
     return textCore;
+  }
+}
+
+/// Static cache of true natural width/height aspect ratios per image file path.
+final Map<String, double> _photoAspectCache = {};
+
+double resolvedPhotoAspect(String? path, double fallback) {
+  if (path != null && _photoAspectCache.containsKey(path)) {
+    return _photoAspectCache[path]!;
+  }
+  return fallback;
+}
+
+/// Helper computing exact uncropped Canva photo cover dimensions & max pan bounds.
+({double drawnW, double drawnH, double dx, double dy, double maxDx, double maxDy})
+    computeCanvaPhotoGeometry({
+  required double frameWidth,
+  required double frameHeight,
+  required double photoAspect,
+  required double imageScale,
+  required double imageOffsetX,
+  required double imageOffsetY,
+}) {
+  final safeW = math.max(1.0, frameWidth);
+  final safeH = math.max(1.0, frameHeight);
+  final frameAspect = safeW / safeH;
+  final pAspect = photoAspect.clamp(0.15, 6.0);
+
+  final coverW = pAspect > frameAspect ? safeH * pAspect : safeW;
+  final coverH = pAspect > frameAspect ? safeH : safeW / pAspect;
+
+  final scale = imageScale.clamp(1.0, 5.0);
+  final drawnW = coverW * scale;
+  final drawnH = coverH * scale;
+
+  final maxDx = math.max(0.0, (drawnW - safeW) / 2.0);
+  final maxDy = math.max(0.0, (drawnH - safeH) / 2.0);
+  final dx = (imageOffsetX * safeW).clamp(-maxDx, maxDx).toDouble();
+  final dy = (imageOffsetY * safeH).clamp(-maxDy, maxDy).toDouble();
+
+  return (
+    drawnW: drawnW,
+    drawnH: drawnH,
+    dx: dx,
+    dy: dy,
+    maxDx: maxDx,
+    maxDy: maxDy,
+  );
+}
+
+/// Renders the FULL uncropped photo at its true natural aspect ratio inside
+/// a frame viewport using OverflowBox, so panning reveals 100% of the hidden
+/// photo area with ZERO pre-cropping and ZERO empty white gaps!
+class _CanvaUncroppedPhoto extends StatefulWidget {
+  final String path;
+  final double frameWidth;
+  final double frameHeight;
+  final double hintAspectRatio;
+  final double imageScale;
+  final double imageOffsetX;
+  final double imageOffsetY;
+  final bool flipH;
+  final bool flipV;
+
+  const _CanvaUncroppedPhoto({
+    required this.path,
+    required this.frameWidth,
+    required this.frameHeight,
+    required this.hintAspectRatio,
+    required this.imageScale,
+    required this.imageOffsetX,
+    required this.imageOffsetY,
+    required this.flipH,
+    required this.flipV,
+  });
+
+  @override
+  State<_CanvaUncroppedPhoto> createState() => _CanvaUncroppedPhotoState();
+}
+
+class _CanvaUncroppedPhotoState extends State<_CanvaUncroppedPhoto> {
+  double? _resolvedAspect;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CanvaUncroppedPhoto oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path) {
+      _resolvedAspect = null;
+      _resolveIfNeeded();
+    }
+  }
+
+  void _resolveIfNeeded() {
+    final cached = _photoAspectCache[widget.path];
+    if (cached != null) {
+      _resolvedAspect = cached;
+      return;
+    }
+    ImageHelper.readAspectRatio(widget.path).then((ratio) {
+      _photoAspectCache[widget.path] = ratio;
+      if (mounted) {
+        setState(() => _resolvedAspect = ratio);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final aspect = _resolvedAspect ??
+        _photoAspectCache[widget.path] ??
+        widget.hintAspectRatio;
+
+    final geom = computeCanvaPhotoGeometry(
+      frameWidth: widget.frameWidth,
+      frameHeight: widget.frameHeight,
+      photoAspect: aspect,
+      imageScale: widget.imageScale,
+      imageOffsetX: widget.imageOffsetX,
+      imageOffsetY: widget.imageOffsetY,
+    );
+
+    return SizedBox(
+      width: widget.frameWidth,
+      height: widget.frameHeight,
+      child: OverflowBox(
+        minWidth: geom.drawnW,
+        maxWidth: geom.drawnW,
+        minHeight: geom.drawnH,
+        maxHeight: geom.drawnH,
+        child: Transform.translate(
+          offset: Offset(geom.dx, geom.dy),
+          child: Transform.scale(
+            scaleX: widget.flipH ? -1.0 : 1.0,
+            scaleY: widget.flipV ? -1.0 : 1.0,
+            child: Image.file(
+              File(widget.path),
+              width: geom.drawnW,
+              height: geom.drawnH,
+              fit: BoxFit.fill,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Semi-transparent ghost overflow preview shown around the teal crop frame
+/// while in Canva-style Inner Crop mode so you can see the hidden parts of the photo!
+class CanvaPhotoGhostPreview extends StatelessWidget {
+  final EditorLayer layer;
+  final double frameWidth;
+  final double frameHeight;
+
+  const CanvaPhotoGhostPreview({
+    super.key,
+    required this.layer,
+    required this.frameWidth,
+    required this.frameHeight,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final path = layer.imagePath;
+    if (path == null || !File(path).existsSync()) {
+      return const SizedBox.shrink();
+    }
+    final aspect = _photoAspectCache[path] ?? layer.imageAspectRatio;
+    final geom = computeCanvaPhotoGeometry(
+      frameWidth: frameWidth,
+      frameHeight: frameHeight,
+      photoAspect: aspect,
+      imageScale: layer.imageScale,
+      imageOffsetX: layer.imageOffsetX,
+      imageOffsetY: layer.imageOffsetY,
+    );
+
+    return IgnorePointer(
+      child: Opacity(
+        opacity: 0.34,
+        child: SizedBox(
+          width: frameWidth,
+          height: frameHeight,
+          child: OverflowBox(
+            minWidth: geom.drawnW,
+            maxWidth: geom.drawnW,
+            minHeight: geom.drawnH,
+            maxHeight: geom.drawnH,
+            child: Transform.translate(
+              offset: Offset(geom.dx, geom.dy),
+              child: Transform.scale(
+                scaleX: layer.imageFlipH ? -1.0 : 1.0,
+                scaleY: layer.imageFlipV ? -1.0 : 1.0,
+                child: Image.file(
+                  File(path),
+                  width: geom.drawnW,
+                  height: geom.drawnH,
+                  fit: BoxFit.fill,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

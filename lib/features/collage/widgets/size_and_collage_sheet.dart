@@ -241,6 +241,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                           children: [
                             Text(
                               p.$1,
+                              textDirection: TextDirection.ltr,
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800,
@@ -249,6 +250,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                             ),
                             Text(
                               '${p.$2}×${p.$3}',
+                              textDirection: TextDirection.ltr,
                               style: TextStyle(
                                 fontSize: 9.5,
                                 color: active ? Colors.white70 : Colors.grey,

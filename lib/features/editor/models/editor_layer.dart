@@ -65,9 +65,10 @@ class EditorLayer {
   // Image payload & Canva-style inner crop/pan/zoom/mask controls
   final String? imagePath;
   final String? fullResImagePath;
+  final double imageAspectRatio; // naturalWidth / naturalHeight of the photo
   final double imageScale; // 1.0 .. 5.0 zoom INSIDE the frame
-  final double imageOffsetX; // -1.5 .. 1.5 horizontal pan INSIDE the frame
-  final double imageOffsetY; // -1.5 .. 1.5 vertical pan INSIDE the frame
+  final double imageOffsetX; // pixel-normalized pan INSIDE the frame
+  final double imageOffsetY;
   final bool imageFlipH;
   final bool imageFlipV;
   final ImageMaskShape imageMask;
@@ -118,6 +119,7 @@ class EditorLayer {
     this.groupId,
     this.imagePath,
     this.fullResImagePath,
+    this.imageAspectRatio = 1.0,
     this.imageScale = 1.0,
     this.imageOffsetX = 0.0,
     this.imageOffsetY = 0.0,
@@ -189,6 +191,7 @@ class EditorLayer {
     String? imagePath,
     bool clearImagePath = false,
     String? fullResImagePath,
+    double? imageAspectRatio,
     double? imageScale,
     double? imageOffsetX,
     double? imageOffsetY,
@@ -239,6 +242,7 @@ class EditorLayer {
       groupId: clearGroupId ? null : (groupId ?? this.groupId),
       imagePath: clearImagePath ? null : (imagePath ?? this.imagePath),
       fullResImagePath: clearImagePath ? null : (fullResImagePath ?? this.fullResImagePath),
+      imageAspectRatio: imageAspectRatio ?? this.imageAspectRatio,
       imageScale: imageScale ?? this.imageScale,
       imageOffsetX: imageOffsetX ?? this.imageOffsetX,
       imageOffsetY: imageOffsetY ?? this.imageOffsetY,
@@ -288,6 +292,7 @@ class EditorLayer {
         'groupId': groupId,
         'imagePath': imagePath,
         'fullResImagePath': fullResImagePath,
+        'imageAspectRatio': imageAspectRatio,
         'imageScale': imageScale,
         'imageOffsetX': imageOffsetX,
         'imageOffsetY': imageOffsetY,
@@ -343,6 +348,7 @@ class EditorLayer {
       groupId: json['groupId'] as String?,
       imagePath: json['imagePath'] as String?,
       fullResImagePath: json['fullResImagePath'] as String?,
+      imageAspectRatio: (json['imageAspectRatio'] as num?)?.toDouble() ?? 1.0,
       imageScale: (json['imageScale'] as num?)?.toDouble() ?? 1.0,
       imageOffsetX: (json['imageOffsetX'] as num?)?.toDouble() ?? 0.0,
       imageOffsetY: (json['imageOffsetY'] as num?)?.toDouble() ?? 0.0,

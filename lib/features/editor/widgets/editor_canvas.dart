@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/color_matrix_utils.dart';
+import '../../../core/utils/image_helper.dart';
 import '../../filters/data/filter_presets.dart';
 import '../../filters/providers/custom_filters_provider.dart';
 import '../models/background_state.dart';
@@ -64,6 +65,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   double _handleStartRotation = 0.0;
   double _edgeStartWidth = 200.0;
   double _edgeStartHeight = 200.0;
+  double _edgeStartX = 0.5;
+  double _edgeStartY = 0.5;
   Offset _layerGlobalCenter = Offset.zero;
 
   @override
@@ -126,11 +129,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         imageQuality: 92,
       );
       if (picked == null) return;
+      final ratio = await ImageHelper.readAspectRatio(picked.path);
       ref.read(editorProvider.notifier).updateLayer(
             layer.id,
             (l) => l.copyWith(
               imagePath: picked.path,
               fullResImagePath: picked.path,
+              imageAspectRatio: ratio,
               imageScale: 1.0,
               imageOffsetX: 0.0,
               imageOffsetY: 0.0,
@@ -173,8 +178,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            final maxW = (constraints.maxWidth - 44).clamp(140.0, 560.0);
-            final maxH = (constraints.maxHeight - 56).clamp(140.0, 680.0);
+            const double workspacePad = 44.0;
+            final maxW = (constraints.maxWidth - workspacePad * 2 - 8)
+                .clamp(120.0, 540.0);
+            final maxH = (constraints.maxHeight - workspacePad * 2 - 16)
+                .clamp(120.0, 660.0);
             final aspect = state.effectiveAspectRatio;
 
             double canvasW = maxW;
@@ -186,7 +194,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             final canvasSize = Size(canvasW, canvasH);
             final scaleFactor = canvasW / 360.0;
 
-            const double workspacePad = 64.0;
             final stageW = canvasW + workspacePad * 2;
             final stageH = canvasH + workspacePad * 2;
 
@@ -549,18 +556,25 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   final delta = details.focalPoint - _startFocal;
 
                   if (isInnerCrop) {
-                    // Transform screen delta into layer-local space (compensating for rotation)
                     final cosA = math.cos(-layer.rotation);
                     final sinA = math.sin(-layer.rotation);
                     final localDx = delta.dx * cosA - delta.dy * sinA;
                     final localDy = delta.dx * sinA + delta.dy * cosA;
 
                     final nextScale = (_innerBaseScale * details.scale).clamp(1.0, 5.0);
-                    final maxPan = ((nextScale - 1.0) * 0.65 + 0.55).clamp(0.45, 2.2);
-                    final nextOx = (_innerBaseOffset.dx + localDx / box.width)
-                        .clamp(-maxPan, maxPan);
-                    final nextOy = (_innerBaseOffset.dy + localDy / box.height)
-                        .clamp(-maxPan, maxPan);
+                    final geom = computeCanvaPhotoGeometry(
+                      frameWidth: box.width,
+                      frameHeight: box.height,
+                      photoAspect: resolvedPhotoAspect(
+                        layer.imagePath,
+                        layer.imageAspectRatio,
+                      ),
+                      imageScale: nextScale,
+                      imageOffsetX: _innerBaseOffset.dx + localDx / box.width,
+                      imageOffsetY: _innerBaseOffset.dy + localDy / box.height,
+                    );
+                    final nextOx = box.width > 0 ? (geom.dx / box.width) : 0.0;
+                    final nextOy = box.height > 0 ? (geom.dy / box.height) : 0.0;
 
                     notifier.updateLayer(
                       layer.id,
@@ -623,21 +637,32 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     isInnerCrop ? 'Inner Photo Crop' : 'Transform Layer',
                   );
                 },
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: isInnerCrop
-                          ? AppColors.secondaryTeal
-                          : layer.locked
-                              ? AppColors.proGold
-                              : AppColors.primaryViolet,
-                      width: isInnerCrop ? 2.6 : 1.8,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (isInnerCrop && layer.type == LayerType.image)
+                      CanvaPhotoGhostPreview(
+                        layer: layer,
+                        frameWidth: box.width,
+                        frameHeight: box.height,
+                      ),
+                    Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: isInnerCrop
+                              ? AppColors.secondaryTeal
+                              : layer.locked
+                                  ? AppColors.proGold
+                                  : AppColors.primaryViolet,
+                          width: isInnerCrop ? 2.6 : 1.8,
+                        ),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: isInnerCrop
+                          ? CustomPaint(painter: _InnerCropGridPainter())
+                          : null,
                     ),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: isInnerCrop
-                      ? CustomPaint(painter: _InnerCropGridPainter())
-                      : null,
+                  ],
                 ),
               ),
             ),
@@ -666,31 +691,35 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 child: _buildCornerResizeHandle(layer, canvasSize, primary: true),
               ),
 
-              // Edge Handles (independent Width & Height frame cropping like Canva!)
+              // Edge Handles (independent Width & Height frame cropping, opposite edge anchored!)
               if (supportsEdgeResize && box.width > 74 && box.height > 74) ...[
-                // Right edge (width)
+                // Right edge (anchors left edge)
                 Positioned(
                   right: handlePadX - 14,
                   top: handlePadTop + box.height / 2 - 18,
-                  child: _buildEdgeHandle(layer, scaleFactor, horizontal: true, sign: 1),
+                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                      horizontal: true, sign: 1),
                 ),
-                // Left edge (width)
+                // Left edge (anchors right edge)
                 Positioned(
                   left: handlePadX - 14,
                   top: handlePadTop + box.height / 2 - 18,
-                  child: _buildEdgeHandle(layer, scaleFactor, horizontal: true, sign: -1),
+                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                      horizontal: true, sign: -1),
                 ),
-                // Bottom edge (height)
+                // Bottom edge (anchors top edge)
                 Positioned(
                   left: handlePadX + box.width / 2 - 18,
                   top: handlePadTop + box.height - 14,
-                  child: _buildEdgeHandle(layer, scaleFactor, horizontal: false, sign: 1),
+                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                      horizontal: false, sign: 1),
                 ),
-                // Top edge (height)
+                // Top edge (anchors bottom edge)
                 Positioned(
                   left: handlePadX + box.width / 2 - 18,
                   top: handlePadTop - 14,
-                  child: _buildEdgeHandle(layer, scaleFactor, horizontal: false, sign: -1),
+                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                      horizontal: false, sign: -1),
                 ),
               ],
 
@@ -765,6 +794,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
   Widget _buildEdgeHandle(
     EditorLayer layer,
+    Size canvasSize,
     double scaleFactor, {
     required bool horizontal,
     required double sign,
@@ -777,23 +807,33 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         notifier.beginTransientEdit();
         _edgeStartWidth = layer.width;
         _edgeStartHeight = layer.height;
+        _edgeStartX = layer.x;
+        _edgeStartY = layer.y;
       },
       onPanUpdate: (d) {
         final denom = math.max(0.25, scaleFactor * layer.scale);
         if (horizontal) {
-          _edgeStartWidth = (_edgeStartWidth + (d.delta.dx * sign * 2) / denom)
-              .clamp(48.0, 620.0);
+          final prevW = _edgeStartWidth;
+          final nextW = (prevW + (d.delta.dx * sign) / denom).clamp(48.0, 620.0);
+          final actualDeltaPx = (nextW - prevW) * denom;
+          _edgeStartWidth = nextW;
+          _edgeStartX = (_edgeStartX + (actualDeltaPx * sign * 0.5) / canvasSize.width)
+              .clamp(0.02, 0.98);
           notifier.updateLayer(
             layer.id,
-            (l) => l.copyWith(width: _edgeStartWidth),
+            (l) => l.copyWith(width: nextW, x: _edgeStartX),
             commit: false,
           );
         } else {
-          _edgeStartHeight = (_edgeStartHeight + (d.delta.dy * sign * 2) / denom)
-              .clamp(48.0, 620.0);
+          final prevH = _edgeStartHeight;
+          final nextH = (prevH + (d.delta.dy * sign) / denom).clamp(48.0, 620.0);
+          final actualDeltaPx = (nextH - prevH) * denom;
+          _edgeStartHeight = nextH;
+          _edgeStartY = (_edgeStartY + (actualDeltaPx * sign * 0.5) / canvasSize.height)
+              .clamp(0.02, 0.98);
           notifier.updateLayer(
             layer.id,
-            (l) => l.copyWith(height: _edgeStartHeight),
+            (l) => l.copyWith(height: nextH, y: _edgeStartY),
             commit: false,
           );
         }
@@ -1010,6 +1050,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required double totalGrain,
     required double totalBlurSigma,
   }) {
+    final hasPhotoLayers = state.layers.any((l) => l.type == LayerType.image);
     final matrix = state.comparingOriginal
         ? ColorMatrixUtils.identity()
         : _buildCombinedColorMatrix(state);
@@ -1019,7 +1060,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       children: [
         _buildBackground(state.background),
         if (state.baseImagePath != null && File(state.baseImagePath!).existsSync())
-          _buildBasePhoto(state),
+          ColorFiltered(
+            colorFilter: ColorFilter.matrix(matrix),
+            child: _buildBasePhoto(state),
+          ),
         for (final layer in state.layers)
           if (layer.visible)
             Positioned(
@@ -1035,6 +1079,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   child: LayerContentWidget(
                     layer: layer,
                     canvasScale: scaleFactor,
+                    photoColorMatrix:
+                        layer.type == LayerType.image ? matrix : null,
                   ),
                 ),
               ),
@@ -1072,10 +1118,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       );
     }
 
-    content = ColorFiltered(
-      colorFilter: ColorFilter.matrix(matrix),
-      child: content,
-    );
+    // Only apply canvas-wide ColorFilter if there are no photo layers (e.g. templates/shapes)
+    if (!hasPhotoLayers && state.baseImagePath == null) {
+      content = ColorFiltered(
+        colorFilter: ColorFilter.matrix(matrix),
+        child: content,
+      );
+    }
 
     final crop = state.crop;
     if (crop.flipHorizontal ||

@@ -25,7 +25,7 @@ class FilterPresets {
     // --- POPULAR ---
     PixoraFilter(
       id: 'pixora_vivid',
-      name: 'Pixora Vivid',
+      name: 'Warda Vivid',
       category: FilterCategory.popular,
       matrix: _compose([
         ColorMatrixUtils.contrast(0.18),

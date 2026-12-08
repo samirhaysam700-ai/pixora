@@ -147,14 +147,14 @@ class InnerCropPanel extends ConsumerWidget {
                   ),
                 );
               }),
-              _miniChip(Icons.flip_rounded, 'Flip H', target.imageFlipH, () {
+              _miniChip(Icons.flip_rounded, s.isAr ? 'قلب أفقي' : 'Flip H', target.imageFlipH, () {
                 notifier.updateLayer(
                   target.id,
                   (l) => l.copyWith(imageFlipH: !l.imageFlipH),
                 );
               }),
               const SizedBox(width: 6),
-              _miniChip(Icons.swap_vert_rounded, 'Flip V', target.imageFlipV, () {
+              _miniChip(Icons.swap_vert_rounded, s.isAr ? 'قلب رأسي' : 'Flip V', target.imageFlipV, () {
                 notifier.updateLayer(
                   target.id,
                   (l) => l.copyWith(imageFlipV: !l.imageFlipV),
@@ -206,7 +206,11 @@ class InnerCropPanel extends ConsumerWidget {
                 ),
               );
             }),
-            const SizedBox(width: 4),
+            const SizedBox(width: 6),
+            Text(
+              s.cornerRadius,
+              style: const TextStyle(fontSize: 11, color: Colors.white70),
+            ),
             Expanded(
               child: Slider(
                 value: target.cornerRadius.clamp(0.0, 80.0),

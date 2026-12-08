@@ -198,6 +198,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                     children: [
                       Text(
                         p.$1,
+                        textDirection: TextDirection.ltr,
                         style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
@@ -206,6 +207,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                       ),
                       Text(
                         '${p.$2}×${p.$3}',
+                        textDirection: TextDirection.ltr,
                         style: const TextStyle(
                           color: Colors.white60,
                           fontSize: 9.5,

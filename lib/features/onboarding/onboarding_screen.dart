@@ -267,7 +267,7 @@ class _IllustrationOrb extends StatelessWidget {
                 pageIndex == 0
                     ? '60 FPS'
                     : pageIndex == 1
-                        ? '50+ Fonts'
+                        ? '95+ Fonts'
                         : '4K Export',
                 style: const TextStyle(
                   fontSize: 11,

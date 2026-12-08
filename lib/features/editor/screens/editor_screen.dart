@@ -196,6 +196,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                         ),
                         child: Text(
                           '${state.canvasWidth}×${state.canvasHeight}',
+                          textDirection: TextDirection.ltr,
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,

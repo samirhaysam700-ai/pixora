@@ -427,7 +427,7 @@ class SampleTemplates {
           'id': 'l1',
           'name': 'Title',
           'type': 'text',
-          'text': 'PIXORA CREATIVE STUDIO',
+          'text': 'WARDA CREATIVE STUDIO',
           'x': 0.5,
           'y': 0.42,
           'fontFamily': 'Poppins',
