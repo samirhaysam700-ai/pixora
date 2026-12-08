@@ -109,7 +109,7 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
               ),
               const SizedBox(width: 12),
               Text(
-                '#${current.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+                '#${current.toArgbInt().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -154,7 +154,7 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
             spacing: 10,
             runSpacing: 10,
             children: ColorPickerSheet.palette.map((c) {
-              final selected = c.toARGB32() == current.toARGB32();
+              final selected = c.toArgbInt() == current.toArgbInt();
               return GestureDetector(
                 onTap: () {
                   HapticFeedback.selectionClick();

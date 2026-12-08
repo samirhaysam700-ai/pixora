@@ -113,7 +113,7 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                   builder: (_) => ColorPickerSheet(
                     initialColor: Color(bg.solidColor),
                     onColorSelected: (c) => notifier.setBackground(
-                      bg.copyWith(type: BackgroundType.solid, solidColor: c.toARGB32()),
+                      bg.copyWith(type: BackgroundType.solid, solidColor: c.toArgbInt()),
                     ),
                   ),
                 );
@@ -148,7 +148,7 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                       notifier.setBackground(
                         bg.copyWith(
                           type: BackgroundType.gradient,
-                          gradientColors: grad.map((c) => c.toARGB32()).toList(),
+                          gradientColors: grad.map((c) => c.toArgbInt()).toList(),
                         ),
                       );
                     },
@@ -171,7 +171,7 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                     onTap: () {
                       HapticFeedback.selectionClick();
                       notifier.setBackground(
-                        bg.copyWith(type: BackgroundType.solid, solidColor: c.toARGB32()),
+                        bg.copyWith(type: BackgroundType.solid, solidColor: c.toArgbInt()),
                       );
                     },
                     child: Container(

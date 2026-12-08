@@ -346,13 +346,13 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                     allowGradient: true,
                     onColorSelected: (c) => notifier.updateLayer(
                       layer.id,
-                      (l) => l.copyWith(color: c.toARGB32(), clearGradient: true),
+                      (l) => l.copyWith(color: c.toArgbInt(), clearGradient: true),
                       commit: false,
                     ),
                     onGradientSelected: (colors) => notifier.updateLayer(
                       layer.id,
                       (l) => l.copyWith(
-                        gradientColors: colors.map((c) => c.toARGB32()).toList(),
+                        gradientColors: colors.map((c) => c.toArgbInt()).toList(),
                       ),
                     ),
                   ),

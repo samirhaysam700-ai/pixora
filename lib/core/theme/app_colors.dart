@@ -63,3 +63,14 @@ class AppColors {
         ),
       ];
 }
+
+/// Non-deprecated ARGB32 packing helper compatible with Flutter 3.27+ and 3.29+.
+extension ColorArgb32X on Color {
+  int toArgbInt() {
+    final alpha = (a * 255.0).round().clamp(0, 255);
+    final red = (r * 255.0).round().clamp(0, 255);
+    final green = (g * 255.0).round().clamp(0, 255);
+    final blue = (b * 255.0).round().clamp(0, 255);
+    return (alpha << 24) | (red << 16) | (green << 8) | blue;
+  }
+}

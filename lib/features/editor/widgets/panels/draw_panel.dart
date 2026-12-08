@@ -76,7 +76,7 @@ class DrawPanel extends ConsumerWidget {
                   backgroundColor: Colors.transparent,
                   builder: (_) => ColorPickerSheet(
                     initialColor: Color(state.brushColor),
-                    onColorSelected: (c) => notifier.setBrush(color: c.toARGB32()),
+                    onColorSelected: (c) => notifier.setBrush(color: c.toArgbInt()),
                   ),
                 );
               },
