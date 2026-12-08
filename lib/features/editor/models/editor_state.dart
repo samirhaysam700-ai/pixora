@@ -7,6 +7,10 @@ import 'effect_state.dart';
 
 enum EditorTool {
   none,
+  canvasSize,
+  collage,
+  innerCrop,
+  align,
   adjust,
   filters,
   crop,
@@ -17,7 +21,6 @@ enum EditorTool {
   background,
   layers,
   effects,
-  aiTools,
   templates,
 }
 
@@ -37,10 +40,16 @@ class EditorState {
   final List<EditorLayer> layers;
   final List<DrawStroke> strokes;
   final String? selectedLayerId;
+  final String? innerCropLayerId; // Active Canva-style inner image crop mode
   final EditorTool activeTool;
   final bool showGrid;
   final bool comparingOriginal;
   final double canvasZoom;
+
+  // Collage grid studio parameters
+  final String? activeCollageLayoutId;
+  final double collageSpacing;
+  final double collageRadius;
 
   // Drawing brush settings
   final BrushType activeBrush;
@@ -68,10 +77,14 @@ class EditorState {
     this.layers = const [],
     this.strokes = const [],
     this.selectedLayerId,
+    this.innerCropLayerId,
     this.activeTool = EditorTool.none,
     this.showGrid = false,
     this.comparingOriginal = false,
     this.canvasZoom = 1.0,
+    this.activeCollageLayoutId,
+    this.collageSpacing = 8.0,
+    this.collageRadius = 10.0,
     this.activeBrush = BrushType.pen,
     this.brushColor = 0xFFFF5CA8,
     this.brushSize = 10.0,
@@ -84,6 +97,14 @@ class EditorState {
     if (selectedLayerId == null) return null;
     for (final l in layers) {
       if (l.id == selectedLayerId) return l;
+    }
+    return null;
+  }
+
+  EditorLayer? get innerCropLayer {
+    if (innerCropLayerId == null) return null;
+    for (final l in layers) {
+      if (l.id == innerCropLayerId) return l;
     }
     return null;
   }
@@ -112,10 +133,16 @@ class EditorState {
     List<DrawStroke>? strokes,
     String? selectedLayerId,
     bool clearSelection = false,
+    String? innerCropLayerId,
+    bool clearInnerCrop = false,
     EditorTool? activeTool,
     bool? showGrid,
     bool? comparingOriginal,
     double? canvasZoom,
+    String? activeCollageLayoutId,
+    bool clearCollageLayout = false,
+    double? collageSpacing,
+    double? collageRadius,
     BrushType? activeBrush,
     int? brushColor,
     double? brushSize,
@@ -139,10 +166,17 @@ class EditorState {
       layers: layers ?? this.layers,
       strokes: strokes ?? this.strokes,
       selectedLayerId: clearSelection ? null : (selectedLayerId ?? this.selectedLayerId),
+      innerCropLayerId:
+          clearInnerCrop ? null : (innerCropLayerId ?? this.innerCropLayerId),
       activeTool: activeTool ?? this.activeTool,
       showGrid: showGrid ?? this.showGrid,
       comparingOriginal: comparingOriginal ?? this.comparingOriginal,
       canvasZoom: canvasZoom ?? this.canvasZoom,
+      activeCollageLayoutId: clearCollageLayout
+          ? null
+          : (activeCollageLayoutId ?? this.activeCollageLayoutId),
+      collageSpacing: collageSpacing ?? this.collageSpacing,
+      collageRadius: collageRadius ?? this.collageRadius,
       activeBrush: activeBrush ?? this.activeBrush,
       brushColor: brushColor ?? this.brushColor,
       brushSize: brushSize ?? this.brushSize,
@@ -167,6 +201,9 @@ class EditorState {
         'crop': crop.toJson(),
         'layers': layers.map((l) => l.toJson()).toList(),
         'strokes': strokes.map((s) => s.toJson()).toList(),
+        'activeCollageLayoutId': activeCollageLayoutId,
+        'collageSpacing': collageSpacing,
+        'collageRadius': collageRadius,
       };
 
   factory EditorState.fromDocumentJson(Map<String, dynamic> json) {
@@ -197,6 +234,9 @@ class EditorState {
       strokes: (json['strokes'] as List? ?? const [])
           .map((e) => DrawStroke.fromJson(e as Map<String, dynamic>))
           .toList(),
+      activeCollageLayoutId: json['activeCollageLayoutId'] as String?,
+      collageSpacing: (json['collageSpacing'] as num?)?.toDouble() ?? 8.0,
+      collageRadius: (json['collageRadius'] as num?)?.toDouble() ?? 10.0,
     );
   }
 }

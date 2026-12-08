@@ -7,7 +7,7 @@ import '../models/draw_stroke.dart';
 import '../models/editor_layer.dart';
 import '../models/effect_state.dart';
 
-/// Resolves any of Pixora's 50+ Arabic & Latin font families safely via GoogleFonts.
+/// Resolves any of warda editor's 96 Arabic & Latin font families safely via GoogleFonts.
 TextStyle resolvePixoraFont(
   String fontFamily, {
   required double fontSize,
@@ -39,9 +39,8 @@ TextStyle resolvePixoraFont(
   }
 }
 
-/// 52 curated Arabic & Latin typography families supported by Pixora.
-const List<String> pixoraFontCatalog = [
-  // Arabic-first families
+/// 34 verified Arabic Google Fonts
+const List<String> arabicFontCatalog = [
   'Cairo',
   'Tajawal',
   'Amiri',
@@ -58,12 +57,28 @@ const List<String> pixoraFontCatalog = [
   'Mirza',
   'Noto Kufi Arabic',
   'Noto Naskh Arabic',
+  'Noto Sans Arabic',
   'Readex Pro',
   'Reem Kufi',
   'Rubik',
   'Scheherazade New',
   'Vazirmatn',
-  // Latin display, serif, sans & script
+  'Aref Ruqaa',
+  'Baloo Bhaijaan 2',
+  'Cairo Play',
+  'Gulzar',
+  'Kufam',
+  'Marhey',
+  'Qahiri',
+  'Rakkas',
+  'Ruwudu',
+  'Amiri Quran',
+  'Blaka',
+  'Alexandria',
+];
+
+/// 62 verified Latin Display, Script, Calligraphy, Modern Sans & Serif Google Fonts
+const List<String> latinFontCatalog = [
   'Inter',
   'Poppins',
   'Montserrat',
@@ -95,17 +110,55 @@ const List<String> pixoraFontCatalog = [
   'Plus Jakarta Sans',
   'DM Sans',
   'JetBrains Mono',
+  'Alex Brush',
+  'Allura',
+  'Caveat',
+  'Sacramento',
+  'Courgette',
+  'Kaushan Script',
+  'Shadows Into Light',
+  'Indie Flower',
+  'Patrick Hand',
+  'Amatic SC',
+  'Comfortaa',
+  'Fredoka',
+  'Quicksand',
+  'Nunito',
+  'Ubuntu',
+  'Manrope',
+  'Sora',
+  'Urbanist',
+  'Bricolage Grotesque',
+  'Cormorant Garamond',
+  'DM Serif Display',
+  'Bodoni Moda',
+  'Yeseva One',
+  'Ultra',
+  'Staatliches',
+  'Black Ops One',
+  'Monoton',
+  'Press Start 2P',
+  'Audiowide',
+  'Cinzel Decorative',
+  'Prata',
 ];
 
-/// Renders a single [EditorLayer] (Image, Text, Vector Shape, or Sticker).
+const List<String> pixoraFontCatalog = [
+  ...arabicFontCatalog,
+  ...latinFontCatalog,
+];
+
+/// Renders a single [EditorLayer] (Image with inner pan/zoom/mask, Text, Shape, Sticker).
 class LayerContentWidget extends StatelessWidget {
   final EditorLayer layer;
   final double canvasScale;
+  final bool hidePlaceholders;
 
   const LayerContentWidget({
     super.key,
     required this.layer,
     this.canvasScale = 1.0,
+    this.hidePlaceholders = false,
   });
 
   @override
@@ -142,26 +195,79 @@ class LayerContentWidget extends StatelessWidget {
     final path = layer.imagePath;
     final w = layer.width * canvasScale;
     final h = layer.height * canvasScale;
+
+    Widget inner;
     if (path != null && File(path).existsSync()) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(layer.cornerRadius * canvasScale),
-        child: Image.file(
-          File(path),
-          width: w,
-          height: h,
-          fit: BoxFit.cover,
+      // Canva-style inner image transform (pan + zoom + flip INSIDE clipped frame!)
+      final flipX = layer.imageFlipH ? -1.0 : 1.0;
+      final flipY = layer.imageFlipV ? -1.0 : 1.0;
+      inner = SizedBox(
+        width: w,
+        height: h,
+        child: Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..translate(layer.imageOffsetX * w, layer.imageOffsetY * h)
+            ..scale(layer.imageScale * flipX, layer.imageScale * flipY),
+          child: Image.file(
+            File(path),
+            width: w,
+            height: h,
+            fit: BoxFit.cover,
+          ),
         ),
       );
+    } else {
+      inner = Container(
+        width: w,
+        height: h,
+        color: hidePlaceholders ? Colors.transparent : const Color(0xFFEAEAF5),
+        child: hidePlaceholders
+            ? null
+            : Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.add_photo_alternate_rounded,
+                      color: const Color(0xFF7C5CFF),
+                      size: (math.min(w, h) * 0.28).clamp(20.0, 40.0),
+                    ),
+                    if (w > 78 && h > 64) ...[
+                      const SizedBox(height: 4),
+                      const Text(
+                        'اضغط لإضافة صورة',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF565672),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+      );
     }
-    return Container(
-      width: w,
-      height: h,
-      decoration: BoxDecoration(
-        color: Colors.white12,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: const Icon(Icons.image_outlined, color: Colors.white54, size: 36),
-    );
+
+    // Apply Frame Mask Shape (rect with cornerRadius, circle, arch, star, hexagon)
+    switch (layer.imageMask) {
+      case ImageMaskShape.rect:
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(layer.cornerRadius * canvasScale),
+          child: inner,
+        );
+      case ImageMaskShape.circle:
+        return ClipOval(child: inner);
+      case ImageMaskShape.arch:
+      case ImageMaskShape.star:
+      case ImageMaskShape.hexagon:
+        return ClipPath(
+          clipper: _ImageMaskClipper(layer.imageMask),
+          child: inner,
+        );
+    }
   }
 
   Widget _buildSticker() {
@@ -202,7 +308,7 @@ class LayerContentWidget extends StatelessWidget {
   }
 
   Widget _buildText() {
-    final content = layer.text ?? 'Pixora';
+    final content = layer.text ?? 'warda editor';
     final scaledSize = layer.fontSize * canvasScale;
 
     if (layer.curveAmount.abs() > 0.05) {
@@ -222,7 +328,7 @@ class LayerContentWidget extends StatelessWidget {
     final shadows = <Shadow>[
       if (layer.hasShadow)
         Shadow(
-          color: Colors.black.withValues(alpha: 0.65),
+          color: Colors.black.withValues(alpha: 0.55),
           blurRadius: 12 * canvasScale,
           offset: Offset(0, 4 * canvasScale),
         ),
@@ -308,67 +414,68 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
-    if (layer.textAnimation != null &&
-        layer.textAnimation!.isNotEmpty &&
-        layer.textAnimation != 'none') {
-      return _AnimatedTextPreset(
-        preset: layer.textAnimation!,
-        child: textCore,
-      );
-    }
-
     return textCore;
   }
 }
 
-class _AnimatedTextPreset extends StatefulWidget {
-  final String preset;
-  final Widget child;
-  const _AnimatedTextPreset({required this.preset, required this.child});
+class _ImageMaskClipper extends CustomClipper<Path> {
+  final ImageMaskShape shape;
+  const _ImageMaskClipper(this.shape);
 
   @override
-  State<_AnimatedTextPreset> createState() => _AnimatedTextPresetState();
-}
+  Path getClip(Size size) {
+    final path = Path();
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final r = math.min(cx, cy);
 
-class _AnimatedTextPresetState extends State<_AnimatedTextPreset>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, child) {
-        final v = Curves.easeInOutSine.transform(_ctrl.value);
-        switch (widget.preset) {
-          case 'pulse':
-            return Transform.scale(scale: 0.96 + 0.08 * v, child: child);
-          case 'float':
-            return Transform.translate(offset: Offset(0, -6 + 12 * v), child: child);
-          case 'glow':
-            return Opacity(opacity: 0.75 + 0.25 * v, child: child);
-          default:
-            return child!;
+    switch (shape) {
+      case ImageMaskShape.arch:
+        path.moveTo(0, size.height);
+        path.lineTo(0, size.height * 0.42);
+        path.arcToPoint(
+          Offset(size.width, size.height * 0.42),
+          radius: Radius.circular(size.width / 2),
+          clockwise: true,
+        );
+        path.lineTo(size.width, size.height);
+        path.close();
+      case ImageMaskShape.star:
+        const points = 5;
+        final inner = r * 0.46;
+        for (int i = 0; i < points * 2; i++) {
+          final rad = i.isEven ? r : inner;
+          final a = (i * math.pi / points) - math.pi / 2;
+          final x = cx + rad * math.cos(a);
+          final y = cy + rad * math.sin(a);
+          if (i == 0) {
+            path.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+          }
         }
-      },
-      child: widget.child,
-    );
+        path.close();
+      case ImageMaskShape.hexagon:
+        for (int i = 0; i < 6; i++) {
+          final a = (i * 2 * math.pi / 6) - math.pi / 2;
+          final x = cx + r * math.cos(a);
+          final y = cy + r * math.sin(a);
+          if (i == 0) {
+            path.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+          }
+        }
+        path.close();
+      case ImageMaskShape.rect:
+      case ImageMaskShape.circle:
+        path.addRect(Offset.zero & size);
+    }
+    return path;
   }
+
+  @override
+  bool shouldReclip(covariant _ImageMaskClipper oldClipper) => oldClipper.shape != shape;
 }
 
 class _CurvedTextPainter extends CustomPainter {
@@ -573,7 +680,6 @@ class _VectorShapePainter extends CustomPainter {
       oldDelegate.layer != layer || oldDelegate.scale != scale;
 }
 
-/// Paints freehand strokes across all 6 brushes (pen, marker, highlighter, spray, neon, eraser).
 class DrawingStrokesPainter extends CustomPainter {
   final List<DrawStroke> strokes;
   const DrawingStrokesPainter(this.strokes);
@@ -640,7 +746,6 @@ class DrawingStrokesPainter extends CustomPainter {
           paint.strokeWidth = stroke.size * 2.1;
           paint.blendMode = BlendMode.screen;
         case BrushType.neonGlow:
-          // Outer neon halo
           final glow = Paint()
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
@@ -666,8 +771,6 @@ class DrawingStrokesPainter extends CustomPainter {
   bool shouldRepaint(covariant DrawingStrokesPainter oldDelegate) => true;
 }
 
-/// Renders GPU GLSL FragmentShader effects (vignette, grain, glitch, light leak)
-/// plus procedural creative overlays (halftone, dust, bokeh, rain, double exposure).
 class EffectsOverlayPainter extends CustomPainter {
   final double vignette;
   final double grain;
@@ -685,7 +788,6 @@ class EffectsOverlayPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
 
-    // 1. Real GLSL Fragment Shader pass when loaded
     if (shaderProgram != null &&
         (vignette > 0.01 ||
             grain > 0.01 ||
@@ -695,7 +797,7 @@ class EffectsOverlayPainter extends CustomPainter {
         final shader = shaderProgram!.fragmentShader()
           ..setFloat(0, size.width)
           ..setFloat(1, size.height)
-          ..setFloat(2, 1.0) // uTime
+          ..setFloat(2, 1.0)
           ..setFloat(3, vignette.clamp(0.0, 1.0))
           ..setFloat(4, grain.clamp(0.0, 1.0))
           ..setFloat(5, effects.glitch.clamp(0.0, 1.0))
@@ -708,7 +810,6 @@ class EffectsOverlayPainter extends CustomPainter {
       _paintFallbackVignetteAndLeak(canvas, size);
     }
 
-    // 2. Halftone dots
     if (effects.halftone > 0.01) {
       final spacing = (14 - effects.halftone * 6).clamp(6.0, 14.0);
       final dotPaint = Paint()
@@ -720,7 +821,6 @@ class EffectsOverlayPainter extends CustomPainter {
       }
     }
 
-    // 3. Double exposure soft chromatic veil
     if (effects.doubleExposure > 0.01) {
       final veil = Paint()
         ..shader = LinearGradient(
@@ -736,7 +836,6 @@ class EffectsOverlayPainter extends CustomPainter {
       canvas.drawRect(rect, veil);
     }
 
-    // 4. Overlays (Dust, Bokeh, Rain)
     if (effects.overlayType != OverlayEffectType.none && effects.overlayOpacity > 0.01) {
       final rand = math.Random(2026);
       final op = effects.overlayOpacity;
@@ -834,7 +933,6 @@ class EffectsOverlayPainter extends CustomPainter {
       oldDelegate.shaderProgram != shaderProgram;
 }
 
-/// Paints a classic subtle checkerboard behind transparent canvases.
 class CheckerboardPainter extends CustomPainter {
   final Color light;
   final Color dark;

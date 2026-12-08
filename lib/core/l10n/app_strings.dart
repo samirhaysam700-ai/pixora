@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Complete bilingual (Arabic RTL + English) string dictionary for Pixora.
+/// Complete bilingual (Arabic RTL + English) string dictionary for warda editor.
 class AppStrings {
   final bool isAr;
   const AppStrings(this.isAr);
@@ -17,14 +17,14 @@ class AppStrings {
   String get skip => isAr ? 'تخطي' : 'Skip';
   String get next => isAr ? 'التالي' : 'Next';
   String get getStarted => isAr ? 'ابدأ الإبداع' : 'Start Creating';
-  String get onboard1Title => isAr ? 'عدّل صورك باحترافية' : 'Edit Like a Pro';
+  String get onboard1Title => isAr ? 'عدّل صورك بدقة' : 'Edit With Precision';
   String get onboard1Body => isAr
-      ? 'فلاتر سينمائية، تعديلات ضوئية دقيقة، وشيدر فائق السرعة 60 إطاراً في الثانية.'
-      : 'Cinematic filters, precision tonal sliders, and 60fps GPU shader effects.';
-  String get onboard2Title => isAr ? 'صمّم بلا حدود' : 'Design Without Limits';
+      ? 'فلاتر احترافية، تعديلات ضوئية دقيقة، وتحكم كامل بالصورة داخل أي إطار.'
+      : 'Studio filters, precision tonal sliders, and Canva-style inner photo framing.';
+  String get onboard2Title => isAr ? 'صمّم بأي مقاس' : 'Design Any Size';
   String get onboard2Body => isAr
-      ? 'طبقات ذكية، خطوط عربية ولاتينية، أشكال متجهة، وقوالب جاهزة لكل منصة.'
-      : 'Smart layers, Arabic & Latin typography, vector shapes, and ready templates.';
+      ? 'تحكم بأبعاد التصميم بالبكسل أو السنتيمتر، كولاج مباشر على السبورة، و95+ خط عربي وإنجليزي.'
+      : 'Custom px or cm canvas sizing, live in-editor collage grids, and 95+ Arabic & Latin fonts.';
   String get onboard3Title => isAr ? 'صدّر وشارك فوراً' : 'Export & Share Instantly';
   String get onboard3Body => isAr
       ? 'احفظ بدقة تصل إلى 4x بصيغة PNG أو JPG أو PDF وشارك أعمالك بلمسة واحدة.'
@@ -34,20 +34,19 @@ class AppStrings {
   String get navHome => isAr ? 'الرئيسية' : 'Home';
   String get navTemplates => isAr ? 'القوالب' : 'Templates';
   String get navProjects => isAr ? 'المشاريع' : 'Projects';
-  String get navProfile => isAr ? 'حسابي' : 'Profile';
+  String get navProfile => isAr ? 'الإعدادات' : 'Settings';
 
   // Home
-  String get greeting => isAr ? 'أهلاً بك يا مبدع ✨' : 'Welcome back, Creator ✨';
-  String get greetingSub => isAr ? 'ماذا ستصمم اليوم؟' : 'What will you create today?';
-  String get pro => 'PRO';
-  String get createNew => isAr ? 'إنشاء جديد' : 'Create New';
-  String get createNewSub => isAr ? 'ابدأ من صورة أو لوحة فارغة أو قالب' : 'Start from a photo, canvas, or template';
+  String get greeting => isAr ? 'أهلاً بك في warda editor ✨' : 'Welcome to warda editor ✨';
+  String get greetingSub => isAr ? 'ماذا ستصمم اليوم؟' : 'What will you design today?';
+  String get createNew => isAr ? 'إنشاء تصميم جديد' : 'Create New Design';
+  String get createNewSub => isAr ? 'اختر صورة أو مقاس مخصص أو كولاج مباشر' : 'Start from a photo, custom size, or live collage';
   String get editPhoto => isAr ? 'تعديل صورة' : 'Edit Photo';
-  String get blankCanvas => isAr ? 'لوحة فارغة' : 'Blank Canvas';
-  String get collage => isAr ? 'كولاج' : 'Collage';
-  String get template => isAr ? 'قالب' : 'Template';
-  String get categories => isAr ? 'مقاسات سريعة' : 'Quick Formats';
-  String get trendingTemplates => isAr ? 'قوالب رائجة' : 'Trending Templates';
+  String get blankCanvas => isAr ? 'مقاس مخصص' : 'Custom Size';
+  String get collage => isAr ? 'كولاج صور' : 'Collage';
+  String get template => isAr ? 'قالب جاهز' : 'Template';
+  String get categories => isAr ? 'مقاسات جاهزة' : 'Quick Sizes';
+  String get trendingTemplates => isAr ? 'قوالب جاهزة' : 'Ready Templates';
   String get recentProjects => isAr ? 'مشاريعك الأخيرة' : 'Recent Projects';
   String get seeAll => isAr ? 'عرض الكل' : 'See all';
   String get noProjects => isAr ? 'لا توجد مشاريع بعد — ابدأ تصميمك الأول!' : 'No projects yet — start your first design!';
@@ -65,22 +64,45 @@ class AppStrings {
   // Editor top bar & tools
   String get export => isAr ? 'تصدير' : 'Export';
   String get compare => isAr ? 'مقارنة' : 'Compare';
-  String get compareHint => isAr ? 'اضغط مطولاً لمشاهدة الأصل' : 'Hold to view original';
   String get grid => isAr ? 'الشبكة' : 'Grid';
   String get saved => isAr ? 'تم الحفظ تلقائياً' : 'Autosaved';
 
+  String get toolCanvasSize => isAr ? 'الأبعاد' : 'Size';
+  String get toolCollage => isAr ? 'كولاج' : 'Collage';
+  String get toolAddPhoto => isAr ? 'صورة' : 'Photo';
+  String get toolInnerCrop => isAr ? 'قص داخلي' : 'Frame Crop';
+  String get toolAlign => isAr ? 'محاذاة' : 'Align';
   String get toolAdjust => isAr ? 'تعديل' : 'Adjust';
   String get toolFilters => isAr ? 'فلاتر' : 'Filters';
-  String get toolCrop => isAr ? 'قص' : 'Crop';
+  String get toolCrop => isAr ? 'تدوير' : 'Transform';
   String get toolText => isAr ? 'نص' : 'Text';
   String get toolStickers => isAr ? 'ملصقات' : 'Stickers';
-  String get toolShapes => isAr ? 'عناصر' : 'Elements';
+  String get toolShapes => isAr ? 'أشكال' : 'Shapes';
   String get toolDraw => isAr ? 'رسم' : 'Draw';
   String get toolBackground => isAr ? 'خلفية' : 'Background';
   String get toolLayers => isAr ? 'طبقات' : 'Layers';
   String get toolEffects => isAr ? 'تأثيرات' : 'Effects';
-  String get toolAI => isAr ? 'ذكاء اصطناعي' : 'AI Tools';
   String get toolTemplates => isAr ? 'قوالب' : 'Templates';
+
+  // Canvas Size & Units
+  String get canvasSizeTitle => isAr ? 'أبعاد التصميم' : 'Design Dimensions';
+  String get width => isAr ? 'العرض' : 'Width';
+  String get height => isAr ? 'الارتفاع' : 'Height';
+  String get swapDimensions => isAr ? 'قلب الاتجاه' : 'Swap';
+  String get applySize => isAr ? 'تطبيق المقاس' : 'Apply Size';
+  String get chooseSizeAndGrid => isAr ? 'اختر مقاس التصميم وشكل الكولاج' : 'Choose Design Size & Collage Grid';
+  String get openStudio => isAr ? 'افتح سبورة التصميم' : 'Open Design Canvas';
+  String get fillPhotos => isAr ? 'اختيار صور للكولاج' : 'Pick Collage Photos';
+
+  // Inner Crop Mode (Canva-style)
+  String get innerCropBanner => isAr
+      ? 'وضع تعديل الصورة داخل الإطار — اسحب أو كبّر الصورة'
+      : 'Inner Frame Crop — Drag or zoom photo inside frame';
+  String get innerZoom => isAr ? 'تكبير داخلي' : 'Inner Zoom';
+  String get frameShape => isAr ? 'شكل الإطار' : 'Frame Mask';
+  String get doubleTapHint => isAr
+      ? 'اضغط مرتين على أي صورة لضبطها من الداخل'
+      : 'Double-tap any photo to adjust inside its frame';
 
   // Adjustments
   String get brightness => isAr ? 'السطوع' : 'Brightness';
@@ -107,17 +129,17 @@ class AppStrings {
   // Text
   String get addText => isAr ? 'إضافة نص' : 'Add Text';
   String get editText => isAr ? 'تعديل النص' : 'Edit Text';
-  String get font => isAr ? 'الخط' : 'Font';
+  String get font => isAr ? 'الخطوط' : 'Fonts';
   String get style => isAr ? 'النمط' : 'Style';
   String get color => isAr ? 'اللون' : 'Color';
   String get gradient => isAr ? 'تدرج' : 'Gradient';
   String get stroke => isAr ? 'حدود' : 'Stroke';
   String get shadow => isAr ? 'ظل' : 'Shadow';
-  String get glow => isAr ? 'توهج' : 'Glow';
+  String get glow => isAr ? 'تأثيرات' : 'Effects';
   String get curve => isAr ? 'انحناء' : 'Curve';
   String get extrude3d => isAr ? 'ثلاثي الأبعاد' : '3D Extrude';
   String get backgroundBox => isAr ? 'خلفية النص' : 'Text Box';
-  String get presets => isAr ? 'أنماط جاهزة' : 'Presets';
+  String get presets => isAr ? 'أنماط' : 'Presets';
 
   // Draw
   String get brushPen => isAr ? 'قلم' : 'Pen';
@@ -131,9 +153,8 @@ class AppStrings {
   String get smoothing => isAr ? 'التنعيم' : 'Smoothing';
 
   // Background
-  String get removeBg => isAr ? 'إزالة الخلفية' : 'Remove Background';
   String get solidColor => isAr ? 'لون ثابت' : 'Solid Color';
-  String get bgImage => isAr ? 'صورة' : 'Image';
+  String get bgImage => isAr ? 'صورة خلفية' : 'Photo BG';
   String get transparent => isAr ? 'شفاف' : 'Transparent';
 
   // Layers
@@ -156,18 +177,6 @@ class AppStrings {
   String get fxRain => isAr ? 'مطر' : 'Rain';
   String get fxMirror => isAr ? 'مرآة' : 'Mirror';
 
-  // AI
-  String get aiAutoEnhance => isAr ? 'تحسين تلقائي' : 'Auto Enhance';
-  String get aiRemoveObject => isAr ? 'إزالة عنصر' : 'Remove Object';
-  String get aiBgRemove => isAr ? 'عزل الخلفية' : 'BG Remover';
-  String get aiUpscale => isAr ? 'رفع الدقة 4K' : 'AI Upscale';
-  String get aiColorize => isAr ? 'تلوين أبيض وأسود' : 'Colorize B&W';
-  String get aiGenerate => isAr ? 'توليد صورة بالذكاء' : 'AI Image Gen';
-  String get aiMagicEraser => isAr ? 'الممحاة السحرية' : 'Magic Eraser';
-  String get aiApiNote => isAr
-      ? 'يعمل بالمعالجة المحلية الفورية مع جاهزية كاملة لربط API خارجي.'
-      : 'Runs instant on-device preview with plug-and-play external AI API hooks.';
-
   // Export
   String get exportTitle => isAr ? 'تصدير التصميم' : 'Export Design';
   String get format => isAr ? 'الصيغة' : 'Format';
@@ -179,21 +188,17 @@ class AppStrings {
   String get exportSuccess => isAr ? 'تم حفظ التصميم بنجاح!' : 'Design saved successfully!';
 
   // Collage
-  String get collageTitle => isAr ? 'صانع الكولاج' : 'Collage Maker';
+  String get collageTitle => isAr ? 'كولاج الصور' : 'Photo Collage';
   String get spacing => isAr ? 'المسافة' : 'Spacing';
-  String get cornerRadius => isAr ? 'استدارة الزوايا' : 'Corner Radius';
-  String get openInEditor => isAr ? 'فتح في المحرر' : 'Open in Editor';
+  String get cornerRadius => isAr ? 'الزوايا' : 'Radius';
+  String get openInEditor => isAr ? 'افتح في السبورة' : 'Open Canvas';
   String get collageTip => isAr
-      ? 'اضغط على أي خانة لإضافة صورة أو اسحبها للتبديل'
-      : 'Tap any cell to pick a photo or drag to swap cells';
+      ? 'اضغط على أي خانة لإضافة صورة أو اضغط مرتين لضبطها من الداخل'
+      : 'Tap a cell to add a photo or double-tap to pan/zoom inside';
 
   // Profile & Settings
   String get darkMode => isAr ? 'الوضع الداكن' : 'Dark Mode';
   String get language => isAr ? 'اللغة (العربية / English)' : 'Language (Arabic / English)';
-  String get upgradePro => isAr ? 'الترقية إلى warda editor PRO' : 'Upgrade to warda editor PRO';
-  String get proBenefits => isAr
-      ? 'افتح جميع أدوات الذكاء الاصطناعي، التصدير بدقة 4x، وجميع القوالب الحصرية.'
-      : 'Unlock all AI tools, 4x Ultra-HD export, and every premium template.';
   String get settings => isAr ? 'الإعدادات' : 'Settings';
-  String get storageInfo => isAr ? 'حفظ تلقائي كل 10 ثوانٍ في Hive' : 'Autosave every 10s in Hive';
+  String get storageInfo => isAr ? 'حفظ تلقائي كل 10 ثوانٍ محلياً' : 'Local Hive autosave every 10s';
 }

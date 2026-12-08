@@ -13,12 +13,15 @@ import '../providers/editor_provider.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/export_sheet.dart';
 import '../widgets/panels/adjust_panel.dart';
-import '../widgets/panels/ai_tools_panel.dart';
+import '../widgets/panels/align_panel.dart';
 import '../widgets/panels/background_panel.dart';
+import '../widgets/panels/canvas_size_panel.dart';
+import '../widgets/panels/collage_panel.dart';
 import '../widgets/panels/crop_panel.dart';
 import '../widgets/panels/draw_panel.dart';
 import '../widgets/panels/effects_panel.dart';
 import '../widgets/panels/filters_panel.dart';
+import '../widgets/panels/inner_crop_panel.dart';
 import '../widgets/panels/layers_panel.dart';
 import '../widgets/panels/stickers_shapes_panel.dart';
 import '../widgets/panels/templates_picker_panel.dart';
@@ -94,6 +97,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   void _openExportSheet() {
     HapticFeedback.lightImpact();
+    ref.read(editorProvider.notifier).exitInnerCrop();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -108,18 +112,22 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
+    // 15 REAL, production-grade design tools (zero fake/placeholder items!)
     final tools = [
+      (EditorTool.canvasSize, s.toolCanvasSize, Icons.aspect_ratio_rounded),
+      (EditorTool.collage, s.toolCollage, Icons.grid_view_rounded),
+      (EditorTool.innerCrop, s.toolInnerCrop, Icons.crop_rounded),
+      (EditorTool.text, s.toolText, Icons.title_rounded),
+      (EditorTool.background, s.toolBackground, Icons.wallpaper_rounded),
       (EditorTool.adjust, s.toolAdjust, Icons.tune_rounded),
       (EditorTool.filters, s.toolFilters, Icons.auto_awesome_rounded),
-      (EditorTool.crop, s.toolCrop, Icons.crop_rotate_rounded),
-      (EditorTool.text, s.toolText, Icons.title_rounded),
-      (EditorTool.stickers, s.toolStickers, Icons.emoji_emotions_outlined),
+      (EditorTool.align, s.toolAlign, Icons.align_horizontal_center_rounded),
       (EditorTool.shapes, s.toolShapes, Icons.category_outlined),
+      (EditorTool.stickers, s.toolStickers, Icons.emoji_emotions_outlined),
       (EditorTool.draw, s.toolDraw, Icons.brush_rounded),
-      (EditorTool.background, s.toolBackground, Icons.wallpaper_rounded),
+      (EditorTool.crop, s.toolCrop, Icons.crop_rotate_rounded),
       (EditorTool.layers, s.toolLayers, Icons.layers_outlined),
       (EditorTool.effects, s.toolEffects, Icons.blur_on_rounded),
-      (EditorTool.aiTools, s.toolAI, Icons.psychology_outlined),
       (EditorTool.templates, s.toolTemplates, Icons.dashboard_customize_outlined),
     ];
 
@@ -136,18 +144,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             children: [
               // ---- TOP BAR ----
               Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                padding: const EdgeInsets.fromLTRB(6, 6, 10, 4),
                 child: Row(
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
                       onPressed: () {
                         notifier.saveProjectNow();
                         Navigator.pop(context);
                       },
                     ),
                     IconButton(
-                      icon: const Icon(Icons.undo_rounded, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.undo_rounded, size: 19),
                       onPressed: notifier.canUndo
                           ? () {
                               HapticFeedback.selectionClick();
@@ -156,7 +166,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                           : null,
                     ),
                     IconButton(
-                      icon: const Icon(Icons.redo_rounded, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.redo_rounded, size: 19),
                       onPressed: notifier.canRedo
                           ? () {
                               HapticFeedback.selectionClick();
@@ -164,27 +175,42 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                             }
                           : null,
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        '${(state.canvasZoom * 100).round()}%',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.secondaryTeal,
+                    // Clickable live design dimensions badge (tap to resize design anytime!)
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        notifier.setTool(EditorTool.canvasSize);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: state.activeTool == EditorTool.canvasSize
+                              ? AppColors.primaryViolet.withValues(alpha: 0.35)
+                              : Colors.white.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: state.activeTool == EditorTool.canvasSize
+                                ? AppColors.secondaryTeal
+                                : Colors.white12,
+                          ),
+                        ),
+                        child: Text(
+                          '${state.canvasWidth}×${state.canvasHeight}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.secondaryTeal,
+                          ),
                         ),
                       ),
                     ),
                     const Spacer(),
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: s.toolBackground,
                       icon: Container(
-                        width: 22,
-                        height: 22,
+                        width: 21,
+                        height: 21,
                         decoration: BoxDecoration(
                           color: Color(state.background.solidColor),
                           shape: BoxShape.circle,
@@ -202,10 +228,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       },
                     ),
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: s.grid,
                       icon: Icon(
                         Icons.grid_4x4_rounded,
-                        size: 19,
+                        size: 18,
                         color: state.showGrid ? AppColors.secondaryTeal : Colors.white70,
                       ),
                       onPressed: () {
@@ -214,27 +241,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       },
                     ),
                     IconButton(
-                      icon: const Icon(Icons.add_photo_alternate_outlined, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      tooltip: s.toolAddPhoto,
+                      icon: const Icon(Icons.add_photo_alternate_outlined, size: 19),
                       onPressed: _addPhotoOverlay,
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        Icons.layers_rounded,
-                        size: 20,
-                        color: state.activeTool == EditorTool.layers
-                            ? AppColors.secondaryTeal
-                            : Colors.white,
-                      ),
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        notifier.setTool(EditorTool.layers);
-                      },
                     ),
                     const SizedBox(width: 4),
                     GestureDetector(
                       onTap: _openExportSheet,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                         decoration: BoxDecoration(
                           gradient: AppColors.primaryGradient,
                           borderRadius: BorderRadius.circular(AppSpacing.pillRadius),
@@ -245,7 +261,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
-                            fontSize: 12.5,
+                            fontSize: 12,
                           ),
                         ),
                       ),
@@ -270,7 +286,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     ? const SizedBox.shrink()
                     : GlassPanel(
                         margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
                         borderRadius: 24,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -303,7 +319,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       ),
               ),
 
-              // ---- LEVEL 1 SCROLLABLE MAIN TOOLBAR (12 TOOLS) ----
+              // ---- LEVEL 1 SCROLLABLE MAIN TOOLBAR (15 REAL TOOLS) ----
               GlassPanel(
                 margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
@@ -366,6 +382,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   Widget _buildToolPanel(EditorTool tool) {
     switch (tool) {
+      case EditorTool.canvasSize:
+        return const CanvasSizePanel();
+      case EditorTool.collage:
+        return const CollagePanel();
+      case EditorTool.innerCrop:
+        return const InnerCropPanel();
+      case EditorTool.align:
+        return const AlignPanel();
       case EditorTool.adjust:
         return const AdjustPanel();
       case EditorTool.filters:
@@ -386,8 +410,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         return const LayersPanel();
       case EditorTool.effects:
         return const EffectsPanel();
-      case EditorTool.aiTools:
-        return const AiToolsPanel();
       case EditorTool.templates:
         return const TemplatesPickerPanel();
       case EditorTool.none:

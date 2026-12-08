@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../collage/models/collage_layout.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
 import '../../templates/models/template_model.dart';
@@ -14,12 +15,12 @@ import '../models/editor_command.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../models/effect_state.dart';
-import '../services/ai_service.dart';
 
-final aiServiceProvider = Provider<AiService>((ref) => AiService());
+enum LayerAlignment { left, centerH, right, top, centerV, bottom, fitCanvas }
 
-/// Core Riverpod state controller for Pixora Editor.
-/// Implements Command-Pattern Undo/Redo and 10-second automatic Hive JSON saving.
+/// Core Riverpod state controller for warda editor.
+/// Command-Pattern Undo/Redo, 10s Hive JSON autosave, Canva-style inner photo crop,
+/// live canvas dimension resizing, and in-canvas editable collage grids.
 class EditorNotifier extends StateNotifier<EditorState> {
   final Ref _ref;
   final List<EditorCommand> _undoStack = [];
@@ -53,7 +54,6 @@ class EditorNotifier extends StateNotifier<EditorState> {
     super.dispose();
   }
 
-  /// Pushes a reversible command onto the history stack.
   void _commit(String description, EditorState next) {
     final cmd = SnapshotCommand(
       description: description,
@@ -69,8 +69,6 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _dirty = true;
   }
 
-  /// Live mutation during drags/sliders without spamming history; call
-  /// [beginTransientEdit] before and [commitTransientEdit] on end.
   void beginTransientEdit() {
     _gestureStartSnapshot ??= state;
   }
@@ -100,7 +98,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     if (_undoStack.isEmpty) return;
     final cmd = _undoStack.removeLast();
     _redoStack.add(cmd);
-    state = cmd.undo(state);
+    state = cmd.undo(state).copyWith(clearInnerCrop: true);
     _dirty = true;
   }
 
@@ -108,7 +106,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     if (_redoStack.isEmpty) return;
     final cmd = _redoStack.removeLast();
     _undoStack.add(cmd);
-    state = cmd.execute(state);
+    state = cmd.execute(state).copyWith(clearInnerCrop: true);
     _dirty = true;
   }
 
@@ -148,9 +146,12 @@ class EditorNotifier extends StateNotifier<EditorState> {
     required String previewPath,
     required String fullResPath,
     String name = 'Photo Edit',
+    int width = 1080,
+    int height = 1350,
   }) {
     _undoStack.clear();
     _redoStack.clear();
+    final refH = 360.0 * (height / width);
     final photoLayer = EditorLayer(
       id: const Uuid().v4(),
       name: name,
@@ -160,14 +161,14 @@ class EditorNotifier extends StateNotifier<EditorState> {
       x: 0.5,
       y: 0.5,
       width: 280,
-      height: 280,
+      height: (refH * 0.72).clamp(180.0, 380.0),
       cornerRadius: 0,
     );
     state = EditorState(
       projectId: const Uuid().v4(),
       projectName: name,
-      canvasWidth: 1080,
-      canvasHeight: 1350,
+      canvasWidth: width,
+      canvasHeight: height,
       background: const BackgroundState(
         type: BackgroundType.solid,
         solidColor: 0xFFFFFFFF,
@@ -177,6 +178,205 @@ class EditorNotifier extends StateNotifier<EditorState> {
     );
     _dirty = true;
     saveProjectNow();
+  }
+
+  /// Creates a new Collage design directly inside the main Editor canvas
+  /// with the user's chosen dimensions and grid layout. Every cell is a full
+  /// interactive ImageLayer supporting tap-to-pick and double-tap inner crop!
+  void startCollageProject({
+    required int width,
+    required int height,
+    required CollageLayout layout,
+    double spacing = 8.0,
+    double radius = 10.0,
+    String name = 'Collage Design',
+  }) {
+    _undoStack.clear();
+    _redoStack.clear();
+    final cells = _buildCollageLayers(
+      width: width,
+      height: height,
+      layout: layout,
+      spacing: spacing,
+      radius: radius,
+      existingImages: const [],
+    );
+    state = EditorState(
+      projectId: const Uuid().v4(),
+      projectName: name,
+      canvasWidth: width,
+      canvasHeight: height,
+      background: const BackgroundState(
+        type: BackgroundType.solid,
+        solidColor: 0xFFFFFFFF,
+      ),
+      layers: cells,
+      activeCollageLayoutId: layout.id,
+      collageSpacing: spacing,
+      collageRadius: radius,
+      activeTool: EditorTool.collage,
+    );
+    _dirty = true;
+    saveProjectNow();
+  }
+
+  List<EditorLayer> _buildCollageLayers({
+    required int width,
+    required int height,
+    required CollageLayout layout,
+    required double spacing,
+    required double radius,
+    required List<EditorLayer> existingImages,
+  }) {
+    // Reference canvas logical dimensions match EditorCanvas scaleFactor = canvasW / 360.0
+    const double refW = 360.0;
+    final double refH = refW / (width / height);
+    final double outerPad = spacing;
+
+    final result = <EditorLayer>[];
+    for (int i = 0; i < layout.cells.length; i++) {
+      final r = layout.cells[i];
+      final cellLeft = outerPad + r.left * (refW - outerPad * 2) + spacing / 2;
+      final cellTop = outerPad + r.top * (refH - outerPad * 2) + spacing / 2;
+      final cellW = (r.width * (refW - outerPad * 2) - spacing).clamp(24.0, refW);
+      final cellH = (r.height * (refH - outerPad * 2) - spacing).clamp(24.0, refH);
+
+      final cx = (cellLeft + cellW / 2) / refW;
+      final cy = (cellTop + cellH / 2) / refH;
+
+      final prev = i < existingImages.length ? existingImages[i] : null;
+      result.add(EditorLayer(
+        id: prev?.id ?? const Uuid().v4(),
+        name: 'Cell ${i + 1}',
+        type: LayerType.image,
+        x: cx,
+        y: cy,
+        scale: 1.0,
+        rotation: 0.0,
+        width: cellW,
+        height: cellH,
+        cornerRadius: radius,
+        imagePath: prev?.imagePath,
+        fullResImagePath: prev?.fullResImagePath,
+        imageScale: prev?.imageScale ?? 1.0,
+        imageOffsetX: prev?.imageOffsetX ?? 0.0,
+        imageOffsetY: prev?.imageOffsetY ?? 0.0,
+        imageFlipH: prev?.imageFlipH ?? false,
+        imageFlipV: prev?.imageFlipV ?? false,
+        imageMask: prev?.imageMask ?? ImageMaskShape.rect,
+        isCollageCell: true,
+      ));
+    }
+    return result;
+  }
+
+  /// Applies or updates a collage grid directly inside the active canvas while
+  /// keeping any photos already picked AND any text/sticker overlays on top!
+  void applyCollageLayout(
+    CollageLayout layout, {
+    double? spacing,
+    double? radius,
+    bool commit = true,
+  }) {
+    final sp = spacing ?? state.collageSpacing;
+    final rad = radius ?? state.collageRadius;
+    final existingCollageCells =
+        state.layers.where((l) => l.isCollageCell).toList();
+    final nonCollageLayers =
+        state.layers.where((l) => !l.isCollageCell).toList();
+
+    final rebuiltCells = _buildCollageLayers(
+      width: state.canvasWidth,
+      height: state.canvasHeight,
+      layout: layout,
+      spacing: sp,
+      radius: rad,
+      existingImages: existingCollageCells,
+    );
+
+    final next = state.copyWith(
+      layers: [...rebuiltCells, ...nonCollageLayers],
+      activeCollageLayoutId: layout.id,
+      collageSpacing: sp,
+      collageRadius: rad,
+    );
+    if (commit) {
+      _commit('Collage Grid', next);
+    } else {
+      updateTransient(next);
+    }
+  }
+
+  /// Fills collage cells with a list of picked image paths.
+  void fillCollageCells(List<String> imagePaths) {
+    if (imagePaths.isEmpty) return;
+    final cells = state.layers.where((l) => l.isCollageCell).toList();
+    if (cells.isEmpty) {
+      // No collage grid yet -> add picked photos as image layers
+      final added = <EditorLayer>[];
+      for (int i = 0; i < imagePaths.length; i++) {
+        added.add(EditorLayer(
+          id: const Uuid().v4(),
+          name: 'Image ${i + 1}',
+          type: LayerType.image,
+          imagePath: imagePaths[i],
+          fullResImagePath: imagePaths[i],
+          x: (0.35 + (i % 3) * 0.15).clamp(0.2, 0.8),
+          y: (0.35 + (i ~/ 3) * 0.15).clamp(0.2, 0.8),
+          width: 200,
+          height: 200,
+        ));
+      }
+      _commit('Add Photos', state.copyWith(layers: [...state.layers, ...added]));
+      return;
+    }
+
+    int pathIdx = 0;
+    final updated = state.layers.map((l) {
+      if (l.isCollageCell && pathIdx < imagePaths.length) {
+        final p = imagePaths[pathIdx++];
+        return l.copyWith(
+          imagePath: p,
+          fullResImagePath: p,
+          imageScale: 1.0,
+          imageOffsetX: 0.0,
+          imageOffsetY: 0.0,
+        );
+      }
+      return l;
+    }).toList();
+    _commit('Fill Collage Photos', state.copyWith(layers: updated));
+  }
+
+  /// Live canvas dimension resize (px or cm converted to px) at any time!
+  void resizeCanvas(int width, int height) {
+    final w = width.clamp(200, 6000);
+    final h = height.clamp(200, 6000);
+    var next = state.copyWith(
+      canvasWidth: w,
+      canvasHeight: h,
+      crop: state.crop.copyWith(ratioId: 'free'),
+    );
+
+    // If a collage grid is active, cleanly reflow collage cell boxes to the new ratio!
+    if (state.activeCollageLayoutId != null) {
+      final layout = CollageLayouts.all.firstWhere(
+        (l) => l.id == state.activeCollageLayoutId,
+        orElse: () => CollageLayouts.all[11],
+      );
+      final existingCells = state.layers.where((l) => l.isCollageCell).toList();
+      final otherLayers = state.layers.where((l) => !l.isCollageCell).toList();
+      final rebuilt = _buildCollageLayers(
+        width: w,
+        height: h,
+        layout: layout,
+        spacing: state.collageSpacing,
+        radius: state.collageRadius,
+        existingImages: existingCells,
+      );
+      next = next.copyWith(layers: [...rebuilt, ...otherLayers]);
+    }
+    _commit('Resize Canvas ${w}x$h', next);
   }
 
   void startFromTemplate(TemplateModel template, {bool isAr = false}) {
@@ -207,6 +407,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
             .map((l) => l.copyWith(id: const Uuid().v4()))
             .toList(),
         clearSelection: true,
+        clearInnerCrop: true,
+        clearCollageLayout: true,
       ),
     );
   }
@@ -227,24 +429,51 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _dirty = false;
   }
 
-  // ---- UI state ----
+  // ---- UI state & Inner Crop Mode ----
 
   void setTool(EditorTool tool) {
+    final nextTool = state.activeTool == tool ? EditorTool.none : tool;
     state = state.copyWith(
-      activeTool: state.activeTool == tool ? EditorTool.none : tool,
+      activeTool: nextTool,
+      clearInnerCrop: nextTool != EditorTool.innerCrop,
     );
   }
 
   void closeTool() {
-    state = state.copyWith(activeTool: EditorTool.none);
+    state = state.copyWith(
+      activeTool: EditorTool.none,
+      clearInnerCrop: true,
+    );
   }
 
   void selectLayer(String? id) {
     if (id == null) {
-      state = state.copyWith(clearSelection: true);
+      state = state.copyWith(clearSelection: true, clearInnerCrop: true);
     } else {
-      state = state.copyWith(selectedLayerId: id);
+      state = state.copyWith(
+        selectedLayerId: id,
+        clearInnerCrop: state.innerCropLayerId != id,
+      );
     }
+  }
+
+  /// Enters Canva-style Inner Photo Crop/Pan/Zoom mode for an ImageLayer.
+  void enterInnerCrop(String layerId) {
+    state = state.copyWith(
+      selectedLayerId: layerId,
+      innerCropLayerId: layerId,
+      activeTool: EditorTool.innerCrop,
+    );
+  }
+
+  void exitInnerCrop() {
+    commitTransientEdit('Inner Photo Crop');
+    state = state.copyWith(
+      clearInnerCrop: true,
+      activeTool: state.activeTool == EditorTool.innerCrop
+          ? EditorTool.none
+          : state.activeTool,
+    );
   }
 
   void toggleGrid() {
@@ -304,7 +533,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   void setCrop(CropState crop, {bool commit = true}) {
     if (commit) {
-      _commit('Crop & Transform', state.copyWith(crop: crop));
+      _commit('Transform', state.copyWith(crop: crop));
     } else {
       updateTransient(state.copyWith(crop: crop));
     }
@@ -335,6 +564,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       state.copyWith(
         layers: [...state.layers, layer],
         selectedLayerId: layer.id,
+        clearInnerCrop: true,
       ),
     );
     return layer;
@@ -357,6 +587,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       state.copyWith(
         layers: [...state.layers, layer],
         selectedLayerId: layer.id,
+        clearInnerCrop: true,
       ),
     );
     return layer;
@@ -377,6 +608,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       state.copyWith(
         layers: [...state.layers, layer],
         selectedLayerId: layer.id,
+        clearInnerCrop: true,
       ),
     );
     return layer;
@@ -398,6 +630,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       state.copyWith(
         layers: [...state.layers, layer],
         selectedLayerId: layer.id,
+        clearInnerCrop: true,
       ),
     );
     return layer;
@@ -413,6 +646,55 @@ class EditorNotifier extends StateNotifier<EditorState> {
     }
   }
 
+  void alignLayer(String id, LayerAlignment alignment) {
+    final matches = state.layers.where((l) => l.id == id);
+    if (matches.isEmpty) return;
+    final target = matches.first;
+    final refH = 360.0 / state.effectiveAspectRatio;
+
+    EditorLayer next;
+    switch (alignment) {
+      case LayerAlignment.left:
+        next = target.copyWith(x: 0.22);
+      case LayerAlignment.centerH:
+        next = target.copyWith(x: 0.5);
+      case LayerAlignment.right:
+        next = target.copyWith(x: 0.78);
+      case LayerAlignment.top:
+        next = target.copyWith(y: 0.22);
+      case LayerAlignment.centerV:
+        next = target.copyWith(y: 0.5);
+      case LayerAlignment.bottom:
+        next = target.copyWith(y: 0.78);
+      case LayerAlignment.fitCanvas:
+        next = target.copyWith(
+          x: 0.5,
+          y: 0.5,
+          scale: 1.0,
+          rotation: 0.0,
+          width: 360.0,
+          height: refH,
+        );
+    }
+    updateLayer(id, (_) => next);
+  }
+
+  void bringLayerToFront(String id) {
+    final matches = state.layers.where((l) => l.id == id);
+    if (matches.isEmpty) return;
+    final target = matches.first;
+    final rest = state.layers.where((l) => l.id != id).toList();
+    _commit('Bring to Front', state.copyWith(layers: [...rest, target]));
+  }
+
+  void sendLayerToBack(String id) {
+    final matches = state.layers.where((l) => l.id == id);
+    if (matches.isEmpty) return;
+    final target = matches.first;
+    final rest = state.layers.where((l) => l.id != id).toList();
+    _commit('Send to Back', state.copyWith(layers: [target, ...rest]));
+  }
+
   void deleteLayer(String id) {
     final remaining = state.layers.where((l) => l.id != id).toList();
     _commit(
@@ -420,6 +702,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
       state.copyWith(
         layers: remaining,
         clearSelection: state.selectedLayerId == id,
+        clearInnerCrop: state.innerCropLayerId == id,
       ),
     );
   }
@@ -431,6 +714,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     final copy = target.copyWith(
       id: const Uuid().v4(),
       name: '${target.name} Copy',
+      isCollageCell: false,
       x: (target.x + 0.05).clamp(0.1, 0.9),
       y: (target.y + 0.05).clamp(0.1, 0.9),
     );
@@ -439,12 +723,12 @@ class EditorNotifier extends StateNotifier<EditorState> {
       state.copyWith(
         layers: [...state.layers, copy],
         selectedLayerId: copy.id,
+        clearInnerCrop: true,
       ),
     );
   }
 
   void reorderLayers(int oldIndex, int newIndex) {
-    // UI displays top-most layer first (reversed order)
     final reversed = state.layers.reversed.toList();
     if (newIndex > oldIndex) newIndex -= 1;
     final item = reversed.removeAt(oldIndex);

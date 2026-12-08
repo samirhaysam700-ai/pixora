@@ -8,8 +8,10 @@ import '../../core/constants/canvas_presets.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_theme.dart';
 import '../../shared/widgets/glass_panel.dart';
-import '../collage/screens/collage_screen.dart';
+import '../../shared/widgets/pixora_logo.dart';
+import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
 import '../projects/models/project_model.dart';
@@ -58,12 +60,22 @@ class HomeScreen extends ConsumerWidget {
     }
   }
 
-  void _openBlankCanvas(
+  void _openSizeSheet(BuildContext context, {required bool collageMode}) {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SizeAndCollageSheet(collageMode: collageMode),
+    );
+  }
+
+  void _openPresetCanvas(
     BuildContext context,
     WidgetRef ref, {
-    int width = 1080,
-    int height = 1080,
-    String name = 'Blank Canvas',
+    required int width,
+    required int height,
+    required String name,
   }) {
     HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).startBlank(
@@ -74,29 +86,6 @@ class HomeScreen extends ConsumerWidget {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const EditorScreen()),
-    );
-  }
-
-  void _showProDialog(BuildContext context) {
-    final s = AppStrings.of(context);
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.workspace_premium_rounded, color: AppColors.proGold),
-            const SizedBox(width: 8),
-            Text(s.upgradePro),
-          ],
-        ),
-        content: Text(s.proBenefits),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(s.done),
-          ),
-        ],
-      ),
     );
   }
 
@@ -130,39 +119,31 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
     final projects = ref.watch(projectsProvider);
+    final isDark = ref.watch(appSettingsProvider).themeMode == ThemeMode.dark;
     final trending = SampleTemplates.all.take(8).toList();
 
     return Scaffold(
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
-            // ---- TOP BAR ----
+            // ---- CLEAN TOP BAR (Zero PRO clutter!) ----
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
                 child: Row(
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: AppColors.primaryGradient,
-                        shape: BoxShape.circle,
-                        boxShadow: AppColors.primaryGlow(opacity: 0.35, blur: 14),
-                      ),
-                      child: const Icon(Icons.person_rounded, color: Colors.white),
-                    ),
+                    const PixoraLogo(size: 42, showGlow: false),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            s.greeting,
+                            s.appName,
                             style: Theme.of(context)
                                 .textTheme
                                 .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w800),
+                                ?.copyWith(fontWeight: FontWeight.w900),
                           ),
                           Text(
                             s.greetingSub,
@@ -173,40 +154,17 @@ class HomeScreen extends ConsumerWidget {
                     ),
                     GestureDetector(
                       onTap: () {
-                        HapticFeedback.lightImpact();
-                        _showProDialog(context);
+                        HapticFeedback.selectionClick();
+                        ref.read(appSettingsProvider.notifier).toggleTheme();
                       },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          gradient: AppColors.proGradient,
-                          borderRadius: BorderRadius.circular(AppSpacing.pillRadius),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.proGold.withValues(alpha: 0.35),
-                              blurRadius: 16,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.workspace_premium_rounded,
-                              size: 16,
-                              color: Colors.black,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              s.pro,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontWeight: FontWeight.w900,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
+                      child: GlassPanel(
+                        borderRadius: 99,
+                        padding: const EdgeInsets.all(10),
+                        child: Icon(
+                          isDark
+                              ? Icons.light_mode_outlined
+                              : Icons.dark_mode_outlined,
+                          size: 19,
                         ),
                       ),
                     ),
@@ -255,21 +213,15 @@ class HomeScreen extends ConsumerWidget {
                           ),
                           const SizedBox(width: 8),
                           _createAction(
-                            Icons.crop_free_rounded,
+                            Icons.aspect_ratio_rounded,
                             s.blankCanvas,
-                            () => _openBlankCanvas(context, ref),
+                            () => _openSizeSheet(context, collageMode: false),
                           ),
                           const SizedBox(width: 8),
                           _createAction(
                             Icons.grid_view_rounded,
                             s.collage,
-                            () {
-                              HapticFeedback.lightImpact();
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const CollageScreen()),
-                              );
-                            },
+                            () => _openSizeSheet(context, collageMode: true),
                           ),
                           const SizedBox(width: 8),
                           _createAction(
@@ -285,7 +237,7 @@ class HomeScreen extends ConsumerWidget {
               ),
             ),
 
-            // ---- CATEGORY FORMAT CHIPS ----
+            // ---- QUICK FORMAT CHIPS ----
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
@@ -309,7 +261,7 @@ class HomeScreen extends ConsumerWidget {
                   itemBuilder: (_, idx) {
                     final preset = CanvasPresets.all[idx];
                     return GestureDetector(
-                      onTap: () => _openBlankCanvas(
+                      onTap: () => _openPresetCanvas(
                         context,
                         ref,
                         width: preset.width,
@@ -467,7 +419,7 @@ class HomeScreen extends ConsumerWidget {
               ),
             ],
 
-            // ---- TRENDING TEMPLATES MASONRY GRID ----
+            // ---- READY TEMPLATES MASONRY GRID ----
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 20, 18, 10),

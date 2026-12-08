@@ -4,6 +4,8 @@ enum LayerType { image, text, shape, sticker }
 
 enum ShapeKind { rect, circle, star, arrow, polygon, line, frame, badge }
 
+enum ImageMaskShape { rect, circle, arch, star, hexagon }
+
 enum LayerBlendMode {
   normal,
   multiply,
@@ -38,7 +40,8 @@ extension LayerBlendModeX on LayerBlendMode {
   }
 }
 
-/// Unified serializable layer model powering Pixora's multi-layer graphic design engine.
+/// Unified serializable layer model powering warda editor's multi-layer engine,
+/// including Canva-style inner image pan/zoom/flip/mask framing and collage cells.
 class EditorLayer {
   final String id;
   final String name;
@@ -49,7 +52,7 @@ class EditorLayer {
   final double y;
   final double scale;
   final double rotation; // radians
-  final double width; // base logical width on a 400px canvas reference
+  final double width; // base logical width on a 360px canvas reference
   final double height;
 
   // Layer controls
@@ -59,9 +62,16 @@ class EditorLayer {
   final LayerBlendMode blendMode;
   final String? groupId;
 
-  // Image payload
+  // Image payload & Canva-style inner crop/pan/zoom/mask controls
   final String? imagePath;
   final String? fullResImagePath;
+  final double imageScale; // 1.0 .. 5.0 zoom INSIDE the frame
+  final double imageOffsetX; // -1.5 .. 1.5 horizontal pan INSIDE the frame
+  final double imageOffsetY; // -1.5 .. 1.5 vertical pan INSIDE the frame
+  final bool imageFlipH;
+  final bool imageFlipV;
+  final ImageMaskShape imageMask;
+  final bool isCollageCell;
 
   // Text payload
   final String? text;
@@ -82,7 +92,7 @@ class EditorLayer {
   final int? backgroundColor;
   final double curveAmount; // -1..1 curved text
   final bool extrude3d;
-  final String? textAnimation; // none, pulse, shimmer, float
+  final String? textAnimation;
 
   // Shape payload
   final ShapeKind shapeKind;
@@ -108,6 +118,13 @@ class EditorLayer {
     this.groupId,
     this.imagePath,
     this.fullResImagePath,
+    this.imageScale = 1.0,
+    this.imageOffsetX = 0.0,
+    this.imageOffsetY = 0.0,
+    this.imageFlipH = false,
+    this.imageFlipV = false,
+    this.imageMask = ImageMaskShape.rect,
+    this.isCollageCell = false,
     this.text,
     this.fontFamily = 'Cairo',
     this.fontSize = 34,
@@ -117,7 +134,7 @@ class EditorLayer {
     this.letterSpacing = 0.0,
     this.lineHeight = 1.25,
     this.textAlign = 1,
-    this.color = 0xFFFFFFFF,
+    this.color = 0xFF12121F,
     this.gradientColors,
     this.strokeColor,
     this.strokeWidth = 0.0,
@@ -128,7 +145,7 @@ class EditorLayer {
     this.extrude3d = false,
     this.textAnimation,
     this.shapeKind = ShapeKind.rect,
-    this.cornerRadius = 18.0,
+    this.cornerRadius = 14.0,
     this.stickerGlyph,
   });
 
@@ -170,7 +187,15 @@ class EditorLayer {
     String? groupId,
     bool clearGroupId = false,
     String? imagePath,
+    bool clearImagePath = false,
     String? fullResImagePath,
+    double? imageScale,
+    double? imageOffsetX,
+    double? imageOffsetY,
+    bool? imageFlipH,
+    bool? imageFlipV,
+    ImageMaskShape? imageMask,
+    bool? isCollageCell,
     String? text,
     String? fontFamily,
     double? fontSize,
@@ -212,8 +237,15 @@ class EditorLayer {
       locked: locked ?? this.locked,
       blendMode: blendMode ?? this.blendMode,
       groupId: clearGroupId ? null : (groupId ?? this.groupId),
-      imagePath: imagePath ?? this.imagePath,
-      fullResImagePath: fullResImagePath ?? this.fullResImagePath,
+      imagePath: clearImagePath ? null : (imagePath ?? this.imagePath),
+      fullResImagePath: clearImagePath ? null : (fullResImagePath ?? this.fullResImagePath),
+      imageScale: imageScale ?? this.imageScale,
+      imageOffsetX: imageOffsetX ?? this.imageOffsetX,
+      imageOffsetY: imageOffsetY ?? this.imageOffsetY,
+      imageFlipH: imageFlipH ?? this.imageFlipH,
+      imageFlipV: imageFlipV ?? this.imageFlipV,
+      imageMask: imageMask ?? this.imageMask,
+      isCollageCell: isCollageCell ?? this.isCollageCell,
       text: text ?? this.text,
       fontFamily: fontFamily ?? this.fontFamily,
       fontSize: fontSize ?? this.fontSize,
@@ -256,6 +288,13 @@ class EditorLayer {
         'groupId': groupId,
         'imagePath': imagePath,
         'fullResImagePath': fullResImagePath,
+        'imageScale': imageScale,
+        'imageOffsetX': imageOffsetX,
+        'imageOffsetY': imageOffsetY,
+        'imageFlipH': imageFlipH,
+        'imageFlipV': imageFlipV,
+        'imageMask': imageMask.name,
+        'isCollageCell': isCollageCell,
         'text': text,
         'fontFamily': fontFamily,
         'fontSize': fontSize,
@@ -304,6 +343,16 @@ class EditorLayer {
       groupId: json['groupId'] as String?,
       imagePath: json['imagePath'] as String?,
       fullResImagePath: json['fullResImagePath'] as String?,
+      imageScale: (json['imageScale'] as num?)?.toDouble() ?? 1.0,
+      imageOffsetX: (json['imageOffsetX'] as num?)?.toDouble() ?? 0.0,
+      imageOffsetY: (json['imageOffsetY'] as num?)?.toDouble() ?? 0.0,
+      imageFlipH: (json['imageFlipH'] as bool?) ?? false,
+      imageFlipV: (json['imageFlipV'] as bool?) ?? false,
+      imageMask: ImageMaskShape.values.firstWhere(
+        (m) => m.name == json['imageMask'],
+        orElse: () => ImageMaskShape.rect,
+      ),
+      isCollageCell: (json['isCollageCell'] as bool?) ?? false,
       text: json['text'] as String?,
       fontFamily: (json['fontFamily'] as String?) ?? 'Cairo',
       fontSize: (json['fontSize'] as num?)?.toDouble() ?? 34,
@@ -329,7 +378,7 @@ class EditorLayer {
         (e) => e.name == json['shapeKind'],
         orElse: () => ShapeKind.rect,
       ),
-      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 18.0,
+      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 14.0,
       stickerGlyph: json['stickerGlyph'] as String?,
     );
   }

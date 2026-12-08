@@ -9,37 +9,12 @@ import '../../../../shared/widgets/color_picker_sheet.dart';
 import '../../models/background_state.dart';
 import '../../providers/editor_provider.dart';
 
-class BackgroundPanel extends ConsumerStatefulWidget {
+/// Clean, real Canvas Background Panel (White default, custom solid colors,
+/// multi-stop gradients with angle slider, photo background, transparent).
+class BackgroundPanel extends ConsumerWidget {
   const BackgroundPanel({super.key});
 
-  @override
-  ConsumerState<BackgroundPanel> createState() => _BackgroundPanelState();
-}
-
-class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
-  bool _removingBg = false;
-
-  Future<void> _runRemoveBg() async {
-    setState(() => _removingBg = true);
-    final state = ref.read(editorProvider);
-    final res = await ref
-        .read(aiServiceProvider)
-        .removeBackground(imagePath: state.baseImagePath);
-    if (!mounted) return;
-    setState(() => _removingBg = false);
-    if (res.success) {
-      ref.read(editorProvider.notifier).setBackground(
-            state.background.copyWith(
-              foregroundCutoutActive: !state.background.foregroundCutoutActive,
-            ),
-          );
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.message(AppStrings.of(context).isAr))),
-      );
-    }
-  }
-
-  Future<void> _pickBgImage() async {
+  Future<void> _pickBgImage(WidgetRef ref) async {
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
@@ -57,7 +32,7 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
     final bg = ref.watch(editorProvider.select((e) => e.background));
     final notifier = ref.read(editorProvider.notifier);
@@ -65,52 +40,11 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Top row: Remove BG button + mode chips
         SizedBox(
-          height: 40,
+          height: 38,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
-              GestureDetector(
-                onTap: _removingBg ? null : _runRemoveBg,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    gradient: AppColors.primaryGradient,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_removingBg)
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      else
-                        const Icon(Icons.auto_fix_high_rounded, size: 15, color: Colors.white),
-                      const SizedBox(width: 6),
-                      Text(
-                        s.removeBg,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _chip(s.transparent, bg.type == BackgroundType.transparent, () {
-                notifier.setBackground(bg.copyWith(type: BackgroundType.transparent));
-              }),
-              const SizedBox(width: 6),
               _chip(s.solidColor, bg.type == BackgroundType.solid, () {
                 showModalBottomSheet(
                   context: context,
@@ -128,19 +62,19 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                 notifier.setBackground(bg.copyWith(type: BackgroundType.gradient));
               }),
               const SizedBox(width: 6),
-              _chip(s.bgImage, bg.type == BackgroundType.image, _pickBgImage),
+              _chip(s.bgImage, bg.type == BackgroundType.image, () => _pickBgImage(ref)),
               const SizedBox(width: 6),
-              _chip(s.blur, bg.type == BackgroundType.blur, () {
-                notifier.setBackground(bg.copyWith(type: BackgroundType.blur));
+              _chip(s.transparent, bg.type == BackgroundType.transparent, () {
+                notifier.setBackground(bg.copyWith(type: BackgroundType.transparent));
               }),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
 
-        // Quick solid colors FIRST (White, Black, Palette) + Gradients
+        // Quick solid colors (White first!) + Gradients
         SizedBox(
-          height: 44,
+          height: 42,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
@@ -157,8 +91,8 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                       );
                     },
                     child: Container(
-                      width: 40,
-                      height: 40,
+                      width: 38,
+                      height: 38,
                       decoration: BoxDecoration(
                         color: c,
                         shape: BoxShape.circle,
@@ -185,8 +119,8 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
                       );
                     },
                     child: Container(
-                      width: 44,
-                      height: 44,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
                         gradient: LinearGradient(colors: grad),
                         borderRadius: BorderRadius.circular(12),
@@ -199,6 +133,26 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
             ],
           ),
         ),
+
+        if (bg.type == BackgroundType.gradient)
+          Row(
+            children: [
+              const Icon(Icons.rotate_right_rounded, size: 15, color: Colors.white70),
+              Expanded(
+                child: Slider(
+                  value: bg.gradientAngle.clamp(0.0, 360.0),
+                  min: 0,
+                  max: 360,
+                  onChanged: (v) =>
+                      notifier.setBackground(bg.copyWith(gradientAngle: v)),
+                ),
+              ),
+              Text(
+                '${bg.gradientAngle.round()}°',
+                style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
+              ),
+            ],
+          ),
       ],
     );
   }
@@ -210,11 +164,10 @@ class _BackgroundPanelState extends ConsumerState<BackgroundPanel> {
         onTap();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         decoration: BoxDecoration(
-          color: active
-              ? AppColors.primaryViolet.withValues(alpha: 0.35)
-              : Colors.white.withValues(alpha: 0.08),
+          gradient: active ? AppColors.primaryGradient : null,
+          color: active ? null : Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(99),
           border: Border.all(color: active ? AppColors.secondaryTeal : Colors.white12),
         ),

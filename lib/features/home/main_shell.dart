@@ -7,7 +7,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../shared/widgets/glass_panel.dart';
-import '../collage/screens/collage_screen.dart';
+import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
 import '../projects/screens/projects_screen.dart';
@@ -15,8 +15,6 @@ import '../templates/screens/templates_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 
-/// Root navigation shell with Pixora's floating pill-shaped glass bottom nav
-/// and glowing center (+) studio launcher.
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
 
@@ -91,15 +89,16 @@ class _MainShellState extends ConsumerState<MainShell> {
                 ),
                 const SizedBox(width: 10),
                 _sheetOption(
-                  Icons.crop_free_rounded,
+                  Icons.aspect_ratio_rounded,
                   s.blankCanvas,
                   AppColors.primaryPink,
                   () {
                     Navigator.pop(ctx);
-                    ref.read(editorProvider.notifier).startBlank();
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const EditorScreen()),
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const SizeAndCollageSheet(collageMode: false),
                     );
                   },
                 ),
@@ -110,9 +109,11 @@ class _MainShellState extends ConsumerState<MainShell> {
                   AppColors.secondaryTeal,
                   () {
                     Navigator.pop(ctx);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const CollageScreen()),
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const SizeAndCollageSheet(collageMode: true),
                     );
                   },
                 ),
@@ -184,7 +185,6 @@ class _MainShellState extends ConsumerState<MainShell> {
               children: [
                 _navItem(Icons.home_rounded, s.navHome, 0),
                 _navItem(Icons.dashboard_customize_outlined, s.navTemplates, 1),
-                // Center large gradient (+) CTA
                 GestureDetector(
                   onTap: _openCreateSheet,
                   child: Container(
@@ -199,7 +199,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                   ),
                 ),
                 _navItem(Icons.folder_outlined, s.navProjects, 2),
-                _navItem(Icons.person_outline_rounded, s.navProfile, 3),
+                _navItem(Icons.settings_outlined, s.navProfile, 3),
               ],
             ),
           ),

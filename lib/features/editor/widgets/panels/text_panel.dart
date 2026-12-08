@@ -18,7 +18,9 @@ class TextPanel extends ConsumerStatefulWidget {
 }
 
 class _TextPanelState extends ConsumerState<TextPanel> {
-  int _tab = 0; // 0: Presets, 1: Fonts (52), 2: Style, 3: Effects
+  int _tab = 1; // 0: Presets, 1: Fonts (96), 2: Style, 3: Effects
+  int _fontGroup = 0; // 0: Arabic (34), 1: English (62), 2: All (96)
+  String _fontQuery = '';
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +46,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                 widget.onOpenTextDialog();
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                 decoration: BoxDecoration(
                   gradient: AppColors.primaryGradient,
                   borderRadius: BorderRadius.circular(99),
@@ -67,43 +69,45 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               ),
             ),
             if (textLayer != null) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               GestureDetector(
                 onTap: widget.onOpenTextDialog,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(99),
                   ),
-                  child: Text(s.editText, style: const TextStyle(fontSize: 12)),
+                  child: Text(s.editText, style: const TextStyle(fontSize: 11.5)),
                 ),
               ),
             ],
             const Spacer(),
-            _subTab(s.presets, 0),
-            const SizedBox(width: 4),
             _subTab(s.font, 1),
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             _subTab(s.style, 2),
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             _subTab(s.glow, 3),
+            const SizedBox(width: 3),
+            _subTab(s.presets, 0),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
 
         if (textLayer == null && _tab != 0)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
+            padding: const EdgeInsets.symmetric(vertical: 14),
             child: Text(
-              s.isAr ? 'أضف نصاً أو اختر طبقة نص لتعديلها' : 'Add or tap a text layer to customize',
-              style: const TextStyle(color: Colors.white60, fontSize: 12.5),
+              s.isAr
+                  ? 'اضغط "إضافة نص" أو اختر طبقة نص لتغيير الخط واللون'
+                  : 'Tap "Add Text" or select a text layer to customize',
+              style: const TextStyle(color: Colors.white60, fontSize: 12),
             ),
           )
         else if (_tab == 0)
           _buildPresets(notifier, textLayer, s.isAr)
         else if (_tab == 1)
-          _buildFonts(notifier, textLayer!)
+          _buildFonts(notifier, textLayer!, s)
         else if (_tab == 2)
           _buildStyleControls(context, notifier, textLayer!)
         else
@@ -120,7 +124,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
         setState(() => _tab = index);
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: active
               ? AppColors.primaryViolet.withValues(alpha: 0.35)
@@ -141,55 +145,15 @@ class _TextPanelState extends ConsumerState<TextPanel> {
 
   Widget _buildPresets(EditorNotifier notifier, EditorLayer? target, bool isAr) {
     final presets = [
-      (
-        'NEON',
-        'Orbitron',
-        0xFFFFFFFF,
-        [0xFF7C5CFF, 0xFFFF5CA8],
-        true,
-        false,
-        null,
-      ),
-      (
-        isAr ? 'عنوان ذهبي' : 'LUXURY',
-        isAr ? 'Amiri' : 'Playfair Display',
-        0xFFFFD166,
-        null,
-        false,
-        false,
-        null,
-      ),
-      (
-        '3D POP',
-        'Montserrat',
-        0xFF00E0C6,
-        null,
-        false,
-        true,
-        null,
-      ),
-      (
-        isAr ? 'شارة عرض' : 'BADGE',
-        'Cairo',
-        0xFF0B0B12,
-        null,
-        false,
-        false,
-        0xFF00E0C6,
-      ),
-      (
-        'RETRO',
-        'Pacifico',
-        0xFFFF5CA8,
-        [0xFFFFC857, 0xFFFF5CA8],
-        true,
-        false,
-        null,
-      ),
+      ('NEON', 'Orbitron', 0xFFFFFFFF, [0xFF7C5CFF, 0xFFFF5CA8], true, false, null),
+      (isAr ? 'عنوان فاخر' : 'LUXURY', isAr ? 'Amiri' : 'Playfair Display', 0xFFB45309, null, false, false, null),
+      ('3D POP', 'Montserrat', 0xFF00E0C6, null, false, true, null),
+      (isAr ? 'شارة عرض' : 'BADGE', 'Cairo', 0xFFFFFFFF, null, false, false, 0xFF7C5CFF),
+      (isAr ? 'خط رقعة' : 'SCRIPT', isAr ? 'Aref Ruqaa' : 'Pacifico', 0xFFFF5CA8, null, false, false, null),
     ];
 
     return SizedBox(
-      height: 64,
+      height: 62,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: presets.length,
@@ -215,9 +179,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               );
             },
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.07),
+                color: Colors.white.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: Colors.white12),
               ),
@@ -238,42 +202,126 @@ class _TextPanelState extends ConsumerState<TextPanel> {
     );
   }
 
-  Widget _buildFonts(EditorNotifier notifier, EditorLayer layer) {
-    return SizedBox(
-      height: 68,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: pixoraFontCatalog.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (_, idx) {
-          final family = pixoraFontCatalog[idx];
-          final active = layer.fontFamily == family;
-          return GestureDetector(
-            onTap: () {
-              HapticFeedback.selectionClick();
-              notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                gradient: active ? AppColors.primaryGradient : null,
-                color: active ? null : Colors.white.withValues(alpha: 0.07),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.white12),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                family,
-                style: resolvePixoraFont(
-                  family,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
+  Widget _buildFonts(EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final source = _fontGroup == 0
+        ? arabicFontCatalog
+        : _fontGroup == 1
+            ? latinFontCatalog
+            : pixoraFontCatalog;
+    final filtered = _fontQuery.trim().isEmpty
+        ? source
+        : source
+            .where((f) => f.toLowerCase().contains(_fontQuery.trim().toLowerCase()))
+            .toList();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            _fontCatChip(s.isAr ? 'عربي (${arabicFontCatalog.length})' : 'Arabic', 0),
+            const SizedBox(width: 5),
+            _fontCatChip(s.isAr ? 'إنجليزي (${latinFontCatalog.length})' : 'English', 1),
+            const SizedBox(width: 5),
+            _fontCatChip(s.all, 2),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SizedBox(
+                height: 30,
+                child: TextField(
+                  onChanged: (v) => setState(() => _fontQuery = v),
+                  style: const TextStyle(fontSize: 11.5),
+                  decoration: InputDecoration(
+                    hintText: s.search,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 15),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.08),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(99),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
                 ),
               ),
             ),
-          );
-        },
+          ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 58,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: filtered.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final family = filtered[idx];
+              final active = layer.fontFamily == family;
+              final isArabicFont = arabicFontCatalog.contains(family);
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    gradient: active ? AppColors.primaryGradient : null,
+                    color: active ? null : Colors.white.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: active ? AppColors.secondaryTeal : Colors.white12,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        isArabicFont && s.isAr ? 'وردة • $family' : family,
+                        style: resolvePixoraFont(
+                          family,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _fontCatChip(String label, int group) {
+    final active = _fontGroup == group;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() => _fontGroup = group);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: active
+              ? AppColors.secondaryTeal.withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: active ? AppColors.secondaryTeal : Colors.white12,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            color: active ? AppColors.secondaryTeal : Colors.white70,
+          ),
+        ),
       ),
     );
   }
@@ -439,7 +487,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
             _togglePill('Glow', layer.hasGlow, () {
               notifier.updateLayer(layer.id, (l) => l.copyWith(hasGlow: !l.hasGlow));
             }),
-            _togglePill('3D Extrude', layer.extrude3d, () {
+            _togglePill('3D', layer.extrude3d, () {
               notifier.updateLayer(layer.id, (l) => l.copyWith(extrude3d: !l.extrude3d));
             }),
             _togglePill('BG Box', layer.backgroundColor != null, () {
@@ -448,14 +496,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                 (l) => l.copyWith(
                   backgroundColor: l.backgroundColor == null ? 0xCC7C5CFF : null,
                   clearBackground: l.backgroundColor != null,
-                ),
-              );
-            }),
-            _togglePill('Pulse Anim', layer.textAnimation == 'pulse', () {
-              notifier.updateLayer(
-                layer.id,
-                (l) => l.copyWith(
-                  textAnimation: l.textAnimation == 'pulse' ? 'none' : 'pulse',
                 ),
               );
             }),

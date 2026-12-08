@@ -233,28 +233,6 @@ class TemplatePreviewCard extends StatelessWidget {
               ),
             ),
 
-            // PRO crown badge
-            if (template.isPro)
-              Positioned(
-                top: 10,
-                right: 10,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    gradient: AppColors.proGradient,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: const Text(
-                    'PRO',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
-              ),
-
             // Bottom glass label strip
             Positioned(
               left: 0,
