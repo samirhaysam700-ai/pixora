@@ -886,6 +886,7 @@ Size measureTextLayerBox(
     layer.fontFamily,
     fontSize: layer.fontSize,
     fontWeight: layer.flutterFontWeight,
+    color: Color(layer.color),
     italic: layer.italic,
     underline: layer.underline,
     letterSpacing: layer.letterSpacing,
