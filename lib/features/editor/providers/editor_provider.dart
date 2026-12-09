@@ -535,7 +535,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
     required int pixelW,
     required int pixelH,
     required double aspectRatio,
-    required int batchCount,
+    double? maxLogicalW,
+    double? maxLogicalH,
   }) {
     const double logicalCanvasW = 360.0;
     final double logicalCanvasH = logicalCanvasW / state.effectiveAspectRatio;
@@ -543,26 +544,27 @@ class EditorNotifier extends StateNotifier<EditorState> {
         ? (pixelW / pixelH).clamp(0.1, 10.0)
         : aspectRatio.clamp(0.1, 10.0);
 
+    final double capW = maxLogicalW ?? (logicalCanvasW * 0.90);
+    final double capH = maxLogicalH ?? (logicalCanvasH * 0.90);
+
     // Map the photo's real pixels directly into this canvas's real pixel dimensions
     double w = pixelW > 0
         ? (pixelW / state.canvasWidth) * logicalCanvasW
-        : (batchCount == 1 ? logicalCanvasW * 0.72 : logicalCanvasW * 0.48);
+        : capW * 0.85;
     double h = w / ratio;
 
-    // If the photo is larger than the canvas, shrink strictly proportionally
-    // so 100% of its true aspect ratio is preserved!
-    final double maxW = logicalCanvasW * (batchCount == 1 ? 0.90 : 0.60);
-    final double maxH = logicalCanvasH * (batchCount == 1 ? 0.90 : 0.60);
-    if (w > maxW || h > maxH) {
-      final double fit = math.min(maxW / w, maxH / h);
+    // If the photo is larger than its available slot, shrink strictly proportionally
+    // so 100% of its true aspect ratio is preserved AND sibling photos NEVER overlap!
+    if (w > capW || h > capH) {
+      final double fit = math.min(capW / w, capH / h);
       w *= fit;
       h *= fit;
     }
 
     // Ensure tiny icons/stickers remain comfortably grabbable while keeping exact ratio
     final double longest = math.max(w, h);
-    if (longest < 56.0 && longest > 0.0) {
-      final double up = 56.0 / longest;
+    if (longest < 52.0 && longest > 0.0) {
+      final double up = 52.0 / longest;
       w *= up;
       h *= up;
     }
@@ -570,49 +572,88 @@ class EditorNotifier extends StateNotifier<EditorState> {
     return (width: w, height: h);
   }
 
-  /// Adds one or multiple photos at their TRUE aspect ratio & physical canvas dimensions.
+  /// Adds one or multiple photos at their TRUE aspect ratio & physical dimensions.
+  /// When adding multiple photos, arranges them in a clean, generously spaced
+  /// non-overlapping grid so EVERY photo is completely separated and easy to control!
   void addMultipleImageLayers(
     List<({String path, int pixelW, int pixelH, double aspectRatio})> photos,
   ) {
     if (photos.isEmpty) return;
+    const double logicalCanvasW = 360.0;
+    final double logicalCanvasH = logicalCanvasW / state.effectiveAspectRatio;
     final newLayers = <EditorLayer>[];
     final count = photos.length;
-    for (int i = 0; i < count; i++) {
-      final p = photos[i];
-      final spreadX = count == 1
-          ? 0.5
-          : (0.28 + (i % 3) * 0.22).clamp(0.18, 0.82);
-      final spreadY = count == 1
-          ? 0.5
-          : (0.30 + (i ~/ 3) * 0.22).clamp(0.18, 0.82);
+
+    if (count == 1) {
+      final p = photos.first;
       final box = _computeTruePhotoBox(
         pixelW: p.pixelW,
         pixelH: p.pixelH,
         aspectRatio: p.aspectRatio,
-        batchCount: count,
       );
       newLayers.add(EditorLayer(
         id: const Uuid().v4(),
-        name: 'Photo ${state.layers.length + i + 1}',
+        name: 'Photo ${state.layers.length + 1}',
         type: LayerType.image,
         imagePath: p.path,
         fullResImagePath: p.path,
         imageAspectRatio: p.aspectRatio,
-        x: spreadX,
-        y: spreadY,
+        x: 0.5,
+        y: 0.5,
         width: box.width,
         height: box.height,
         cornerRadius: 0,
       ));
+    } else {
+      final int cols = count <= 4 ? 2 : 3;
+      final int rows = (count / cols).ceil();
+      const double outerPad = 0.06;
+      const double gap = 0.055;
+      final double slotNormW =
+          ((1.0 - outerPad * 2 - gap * (cols - 1)) / cols).clamp(0.18, 0.45);
+      final double slotNormH =
+          ((1.0 - outerPad * 2 - gap * (rows - 1)) / rows).clamp(0.14, 0.45);
+      final double maxSlotW = slotNormW * logicalCanvasW;
+      final double maxSlotH = slotNormH * logicalCanvasH;
+
+      for (int i = 0; i < count; i++) {
+        final p = photos[i];
+        final col = i % cols;
+        final row = i ~/ cols;
+        final cx =
+            (outerPad + col * (slotNormW + gap) + slotNormW / 2).clamp(0.10, 0.90);
+        final cy =
+            (outerPad + row * (slotNormH + gap) + slotNormH / 2).clamp(0.10, 0.90);
+        final box = _computeTruePhotoBox(
+          pixelW: p.pixelW,
+          pixelH: p.pixelH,
+          aspectRatio: p.aspectRatio,
+          maxLogicalW: maxSlotW,
+          maxLogicalH: maxSlotH,
+        );
+        newLayers.add(EditorLayer(
+          id: const Uuid().v4(),
+          name: 'Photo ${state.layers.length + i + 1}',
+          type: LayerType.image,
+          imagePath: p.path,
+          fullResImagePath: p.path,
+          imageAspectRatio: p.aspectRatio,
+          x: cx,
+          y: cy,
+          width: box.width,
+          height: box.height,
+          cornerRadius: 0,
+        ));
+      }
     }
-    final newIds = newLayers.map((l) => l.id).toSet();
+
     _commit(
       'Add ${photos.length} Photo(s)',
       state.copyWith(
         layers: [...state.layers, ...newLayers],
-        selectedLayerId: newLayers.last.id,
-        selectedLayerIds: newIds,
-        multiSelectMode: newLayers.length > 1,
+        selectedLayerId: newLayers.first.id,
+        selectedLayerIds: {newLayers.first.id},
+        multiSelectMode: false,
         clearInnerCrop: true,
       ),
     );
@@ -861,7 +902,6 @@ class EditorNotifier extends StateNotifier<EditorState> {
       pixelW: pixelW,
       pixelH: pixelH,
       aspectRatio: aspectRatio,
-      batchCount: 1,
     );
     final layer = EditorLayer(
       id: const Uuid().v4(),
