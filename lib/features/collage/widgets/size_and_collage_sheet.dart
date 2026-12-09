@@ -28,18 +28,21 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
   int _heightPx = 3508;
   CollageLayout _layout = CollageLayouts.all[11];
 
+  late final TextEditingController _nameCtrl;
   late final TextEditingController _wCtrl;
   late final TextEditingController _hCtrl;
 
   @override
   void initState() {
     super.initState();
+    _nameCtrl = TextEditingController();
     _wCtrl = TextEditingController(text: (_widthPx / _pxPerCm).toStringAsFixed(1));
     _hCtrl = TextEditingController(text: (_heightPx / _pxPerCm).toStringAsFixed(1));
   }
 
   @override
   void dispose() {
+    _nameCtrl.dispose();
     _wCtrl.dispose();
     _hCtrl.dispose();
     super.dispose();
@@ -71,19 +74,24 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
     HapticFeedback.mediumImpact();
     final s = AppStrings.of(context);
     final cmBadge = CanvasPresets.formatCm(_widthPx, _heightPx, s.isAr);
+    final customName = _nameCtrl.text.trim();
     final notifier = ref.read(editorProvider.notifier);
     if (widget.collageMode) {
       notifier.startCollageProject(
         width: _widthPx,
         height: _heightPx,
         layout: _layout,
-        name: s.isAr ? 'كولاج $cmBadge' : 'Collage $cmBadge',
+        name: customName.isNotEmpty
+            ? customName
+            : (s.isAr ? 'كولاج $cmBadge' : 'Collage $cmBadge'),
       );
     } else {
       notifier.startBlank(
         width: _widthPx,
         height: _heightPx,
-        name: s.isAr ? 'تصميم $cmBadge' : 'Design $cmBadge',
+        name: customName.isNotEmpty
+            ? customName
+            : (s.isAr ? 'تصميم $cmBadge' : 'Design $cmBadge'),
       );
     }
     Navigator.pop(context);
@@ -161,7 +169,21 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                   }),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _nameCtrl,
+                decoration: InputDecoration(
+                  labelText: s.isAr ? 'اسم المشروع (اختياري)' : 'Project Name (optional)',
+                  prefixIcon: const Icon(Icons.edit_outlined, size: 19),
+                  filled: true,
+                  fillColor: AppColors.chipFill(isDark),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
 
               Row(
                 children: [

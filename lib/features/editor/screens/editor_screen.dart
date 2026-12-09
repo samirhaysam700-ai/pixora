@@ -70,6 +70,50 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
   }
 
+  Future<void> _openRenameProjectDialog() async {
+    final s = AppStrings.of(context);
+    final state = ref.read(editorProvider);
+    final controller = TextEditingController(text: state.projectName);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.isAr ? 'تسمية المشروع' : 'Rename Project'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: s.isAr ? 'اكتب اسم المشروع…' : 'Enter project name…',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              ref.read(editorProvider.notifier).selectLayer(null);
+              ref.read(editorProvider.notifier).closeTool();
+              setState(() {
+                _contextualSubTab = 0;
+                _sheetOpen = true;
+              });
+            },
+            child: Text(s.isAr ? 'تغيير المقاس' : 'Resize'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(s.save),
+          ),
+        ],
+      ),
+    );
+    if (result != null && result.trim().isNotEmpty) {
+      final notifier = ref.read(editorProvider.notifier);
+      notifier.renameProject(result.trim());
+      await notifier.saveProjectNow(activeInEditor: true);
+    }
+  }
+
   Future<void> _openEditTextDialog() async {
     final s = AppStrings.of(context);
     final selected = ref.read(editorProvider).selectedLayer;
@@ -680,25 +724,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                             : null,
                       ),
                       const SizedBox(width: 2),
-                      // Compact Live Dimensions Chip (tapping opens Canvas Size)
+                      // Project Name + Live cm Dimensions Pill (tap to rename project anytime!)
                       Expanded(
                         child: Center(
                           child: GestureDetector(
                             onTap: () {
                               HapticFeedback.selectionClick();
-                              notifier.selectLayer(null);
-                              notifier.closeTool();
-                              setState(() {
-                                _contextualSubTab = 0;
-                                _sheetOpen = true;
-                              });
+                              _openRenameProjectDialog();
                             },
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 5),
+                                  horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.17),
-                                borderRadius: BorderRadius.circular(99),
+                                borderRadius: BorderRadius.circular(14),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -714,22 +753,39 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                     )
                                   else
                                     const Icon(
-                                      Icons.cloud_done_outlined,
-                                      size: 13,
+                                      Icons.edit_outlined,
+                                      size: 12.5,
                                       color: Colors.white,
                                     ),
                                   const SizedBox(width: 5),
                                   Flexible(
-                                    child: Text(
-                                      dimLabel,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textDirection: TextDirection.ltr,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          state.projectName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                            height: 1.1,
+                                          ),
+                                        ),
+                                        Text(
+                                          dimLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textDirection: TextDirection.ltr,
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white.withValues(alpha: 0.84),
+                                            height: 1.1,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],

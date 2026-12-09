@@ -22,6 +22,7 @@ Future<void> main() async {
   await Hive.openBox('pixora_settings');
   await Hive.openBox<String>('pixora_projects');
   await Hive.openBox<String>('pixora_custom_filters');
+  await Hive.openBox<String>('warda_custom_assets');
   await AtomicProjectStorage.initialize();
 
   runApp(const ProviderScope(child: PixoraApp()));

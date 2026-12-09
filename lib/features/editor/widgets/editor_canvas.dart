@@ -60,8 +60,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   Offset _miniBarDragOffset = Offset.zero;
 
   // Body / remote move drag scratch
-  double _baseScale = 1.0;
-  double _baseRotation = 0.0;
   Offset _baseLayerPos = const Offset(0.5, 0.5);
   Map<String, Offset> _multiBasePositions = const {};
   Offset _startFocal = Offset.zero;
@@ -279,7 +277,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
     final isDrawMode = state.activeTool == EditorTool.draw;
-    final hasSelection = state.selectedLayerId != null;
     final isInnerCropActive = state.innerCropLayerId != null;
 
     if (_miniBarLayerId != state.selectedLayerId) {
@@ -398,6 +395,21 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             ),
                           ),
 
+                          // Tap ANY empty area inside the white artboard -> deselect immediately!
+                          if (!isDrawMode)
+                            Positioned.fill(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.translucent,
+                                onTap: () {
+                                  if (isInnerCropActive) {
+                                    notifier.exitInnerCrop();
+                                  } else if (state.selectedLayerId != null) {
+                                    notifier.selectLayer(null);
+                                  }
+                                },
+                              ),
+                            ),
+
                           if (isDrawMode)
                             GestureDetector(
                               behavior: HitTestBehavior.opaque,
@@ -509,11 +521,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
             return InteractiveViewer(
               transformationController: _viewerController,
-              panEnabled: !isDrawMode && !hasSelection,
-              scaleEnabled: !isDrawMode && !hasSelection,
+              panEnabled: !isDrawMode && !isInnerCropActive,
+              scaleEnabled: !isDrawMode && !isInnerCropActive,
               minScale: 0.5,
               maxScale: 4.5,
-              boundaryMargin: const EdgeInsets.all(120),
+              boundaryMargin: const EdgeInsets.all(140),
               onInteractionUpdate: (_) {
                 final zoom = _viewerController.value.getMaxScaleOnAxis();
                 notifier.setZoom(zoom);
@@ -580,6 +592,52 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             fontSize: 11,
                           ),
                         ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+        // Floating Zoom Indicator & 1-Tap Reset Pill (shown whenever zoomed != 100%)
+        if ((state.canvasZoom - 1.0).abs() > 0.05)
+          Positioned(
+            bottom: 12,
+            left: 14,
+            child: GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                _viewerController.value = Matrix4.identity();
+                notifier.setZoom(1.0);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface(isDark).withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: AppColors.borderSubtle(isDark)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.zoom_out_map_rounded,
+                        size: 14, color: AppColors.primaryViolet),
+                    const SizedBox(width: 5),
+                    Text(
+                      '${(state.canvasZoom * 100).round()}%',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary(isDark),
                       ),
                     ),
                   ],
@@ -811,108 +869,109 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     }
                   }
                 },
-                onScaleStart: (details) {
-                  if (layer.locked) return;
-                  notifier.beginTransientEdit();
-                  _startFocal = details.focalPoint;
-                  if (isInnerCrop) {
-                    _innerBaseScale = layer.imageScale;
-                    _innerBaseOffset = Offset(layer.imageOffsetX, layer.imageOffsetY);
-                  } else {
-                    _baseScale = layer.scale;
-                    _baseRotation = layer.rotation;
-                    _baseLayerPos = Offset(layer.x, layer.y);
-                    _multiBasePositions = {
-                      for (final l in state.layers)
-                        if (state.effectiveSelectedIds.contains(l.id))
-                          l.id: Offset(l.x, l.y),
-                    };
-                  }
-                },
-                onScaleUpdate: (details) {
-                  if (layer.locked) return;
-                  final delta = details.focalPoint - _startFocal;
+                // In normal mode use onPan (1-finger only!) so 2-finger pinch-zoom
+                // ALWAYS zooms the entire canvas smoothly even while an element is selected!
+                onPanStart: isInnerCrop
+                    ? null
+                    : (details) {
+                        if (layer.locked) return;
+                        notifier.beginTransientEdit();
+                        _startFocal = details.globalPosition;
+                        _baseLayerPos = Offset(layer.x, layer.y);
+                        _multiBasePositions = {
+                          for (final l in state.layers)
+                            if (state.effectiveSelectedIds.contains(l.id))
+                              l.id: Offset(l.x, l.y),
+                        };
+                      },
+                onPanUpdate: isInnerCrop
+                    ? null
+                    : (details) {
+                        if (layer.locked) return;
+                        final zoom = _viewerController.value
+                            .getMaxScaleOnAxis()
+                            .clamp(0.4, 5.0);
+                        final delta = (details.globalPosition - _startFocal) / zoom;
+                        final snapped = _applyMagneticSnap(
+                          rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
+                          rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,
+                          boxSize: box,
+                          canvasSize: canvasSize,
+                        );
+                        if (isMulti) {
+                          notifier.moveSelectedLayersBy(
+                            snapped.dx - _baseLayerPos.dx,
+                            snapped.dy - _baseLayerPos.dy,
+                            basePositions: _multiBasePositions,
+                            commit: false,
+                          );
+                        } else {
+                          notifier.updateLayer(
+                            layer.id,
+                            (l) => l.copyWith(x: snapped.dx, y: snapped.dy),
+                            commit: false,
+                          );
+                        }
+                      },
+                onPanEnd: isInnerCrop
+                    ? null
+                    : (_) {
+                        if (layer.locked) return;
+                        _clearSnapGuides();
+                        notifier.commitTransientEdit('Move Layer');
+                      },
+                onScaleStart: isInnerCrop
+                    ? (details) {
+                        if (layer.locked) return;
+                        notifier.beginTransientEdit();
+                        _startFocal = details.focalPoint;
+                        _innerBaseScale = layer.imageScale;
+                        _innerBaseOffset =
+                            Offset(layer.imageOffsetX, layer.imageOffsetY);
+                      }
+                    : null,
+                onScaleUpdate: isInnerCrop
+                    ? (details) {
+                        if (layer.locked) return;
+                        final delta = details.focalPoint - _startFocal;
+                        final cosA = math.cos(-layer.rotation);
+                        final sinA = math.sin(-layer.rotation);
+                        final localDx = delta.dx * cosA - delta.dy * sinA;
+                        final localDy = delta.dx * sinA + delta.dy * cosA;
 
-                  if (isInnerCrop) {
-                    final cosA = math.cos(-layer.rotation);
-                    final sinA = math.sin(-layer.rotation);
-                    final localDx = delta.dx * cosA - delta.dy * sinA;
-                    final localDy = delta.dx * sinA + delta.dy * cosA;
+                        final nextScale =
+                            (_innerBaseScale * details.scale).clamp(1.0, 5.0);
+                        final geom = computeCanvaPhotoGeometry(
+                          frameWidth: box.width,
+                          frameHeight: box.height,
+                          photoAspect: resolvedPhotoAspect(
+                            layer.imagePath,
+                            layer.imageAspectRatio,
+                          ),
+                          imageScale: nextScale,
+                          imageOffsetX: _innerBaseOffset.dx + localDx / box.width,
+                          imageOffsetY: _innerBaseOffset.dy + localDy / box.height,
+                        );
+                        final nextOx = box.width > 0 ? (geom.dx / box.width) : 0.0;
+                        final nextOy = box.height > 0 ? (geom.dy / box.height) : 0.0;
 
-                    final nextScale = (_innerBaseScale * details.scale).clamp(1.0, 5.0);
-                    final geom = computeCanvaPhotoGeometry(
-                      frameWidth: box.width,
-                      frameHeight: box.height,
-                      photoAspect: resolvedPhotoAspect(
-                        layer.imagePath,
-                        layer.imageAspectRatio,
-                      ),
-                      imageScale: nextScale,
-                      imageOffsetX: _innerBaseOffset.dx + localDx / box.width,
-                      imageOffsetY: _innerBaseOffset.dy + localDy / box.height,
-                    );
-                    final nextOx = box.width > 0 ? (geom.dx / box.width) : 0.0;
-                    final nextOy = box.height > 0 ? (geom.dy / box.height) : 0.0;
-
-                    notifier.updateLayer(
-                      layer.id,
-                      (l) => l.copyWith(
-                        imageScale: nextScale,
-                        imageOffsetX: nextOx,
-                        imageOffsetY: nextOy,
-                      ),
-                      commit: false,
-                    );
-                    return;
-                  }
-
-                  final snapped = _applyMagneticSnap(
-                    rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
-                    rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,
-                    boxSize: box,
-                    canvasSize: canvasSize,
-                  );
-
-                  if (isMulti) {
-                    final snappedDx = snapped.dx - _baseLayerPos.dx;
-                    final snappedDy = snapped.dy - _baseLayerPos.dy;
-                    notifier.moveSelectedLayersBy(
-                      snappedDx,
-                      snappedDy,
-                      basePositions: _multiBasePositions,
-                      commit: false,
-                    );
-                  } else {
-                    if ((details.scale - 1.0).abs() > 0.02 && !_isResizingHandle) {
-                      setState(() => _isResizingHandle = true);
-                    }
-                    final nextScale = (_baseScale * details.scale).clamp(0.15, 6.0);
-                    final nextRot = _baseRotation + details.rotation;
-                    notifier.updateLayer(
-                      layer.id,
-                      (l) => l.copyWith(
-                        x: snapped.dx,
-                        y: snapped.dy,
-                        scale: nextScale,
-                        rotation: nextRot,
-                      ),
-                      commit: false,
-                    );
-                  }
-                },
-                onScaleEnd: (_) {
-                  if (layer.locked) return;
-                  if (_isResizingHandle || _isRotatingHandle) {
-                    setState(() {
-                      _isResizingHandle = false;
-                      _isRotatingHandle = false;
-                    });
-                  }
-                  _clearSnapGuides();
-                  notifier.commitTransientEdit(
-                    isInnerCrop ? 'Inner Photo Crop' : 'Transform Layer',
-                  );
-                },
+                        notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(
+                            imageScale: nextScale,
+                            imageOffsetX: nextOx,
+                            imageOffsetY: nextOy,
+                          ),
+                          commit: false,
+                        );
+                      }
+                    : null,
+                onScaleEnd: isInnerCrop
+                    ? (_) {
+                        if (layer.locked) return;
+                        notifier.commitTransientEdit('Inner Photo Crop');
+                      }
+                    : null,
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -1085,7 +1144,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         };
                       },
                       onPanUpdate: (details) {
-                        final delta = details.globalPosition - _startFocal;
+                        final zoom = _viewerController.value
+                            .getMaxScaleOnAxis()
+                            .clamp(0.4, 5.0);
+                        final delta = (details.globalPosition - _startFocal) / zoom;
                         final snapped = _applyMagneticSnap(
                           rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
                           rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,

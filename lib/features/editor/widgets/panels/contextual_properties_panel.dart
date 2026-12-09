@@ -9,6 +9,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/image_helper.dart';
 import '../../../../shared/widgets/color_picker_sheet.dart';
 import '../../models/editor_layer.dart';
+import '../../providers/custom_assets_provider.dart';
 import '../../providers/editor_provider.dart';
 import '../layer_renderer.dart';
 import 'background_panel.dart';
@@ -214,10 +215,38 @@ class _ContextualPropertiesPanelState
         _headerRow(
           icon: Icons.title_rounded,
           title: s.isAr ? 'خصائص النص' : 'Text',
-          extraAction: _pillAction(
-            Icons.edit_rounded,
-            s.editText,
-            widget.onEditSelectedText,
+          extraAction: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _pillAction(
+                Icons.bookmark_add_outlined,
+                s.isAr ? 'حفظ' : 'Save',
+                () async {
+                  await ref
+                      .read(customAssetsProvider.notifier)
+                      .saveTextFromLayer(layer);
+                  HapticFeedback.mediumImpact();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          s.isAr
+                              ? 'تم حفظ النص في مكتبتك!'
+                              : 'Saved to My Library!',
+                        ),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  }
+                },
+              ),
+              const SizedBox(width: 5),
+              _pillAction(
+                Icons.edit_rounded,
+                s.editText,
+                widget.onEditSelectedText,
+              ),
+            ],
           ),
           tabs: [
             (s.isAr ? 'الخط' : 'Font', 0),

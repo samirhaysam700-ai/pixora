@@ -885,6 +885,22 @@ class EditorNotifier extends StateNotifier<EditorState> {
     return layer;
   }
 
+  /// Directly inserts any pre-styled layer (e.g. from Saved Custom Texts or Canva Shape Presets).
+  EditorLayer addLayerDirect(EditorLayer templateLayer, {String actionName = 'Add Element'}) {
+    final fresh = templateLayer.copyWith(id: const Uuid().v4());
+    _commit(
+      actionName,
+      state.copyWith(
+        layers: [...state.layers, fresh],
+        selectedLayerId: fresh.id,
+        selectedLayerIds: {fresh.id},
+        multiSelectMode: false,
+        clearInnerCrop: true,
+      ),
+    );
+    return fresh;
+  }
+
   void updateLayer(String id, EditorLayer Function(EditorLayer) transform,
       {bool commit = true}) {
     final updated = state.layers.map((l) => l.id == id ? transform(l) : l).toList();
