@@ -128,8 +128,8 @@ final pinterestFavoritesProvider =
   (ref) => PinterestFavoritesNotifier(),
 );
 
-/// Permanent Hive-backed list of every Pinterest photo the user inserted into a design
-/// or saved to gallery (most recent first, deduplicated, up to 80 items).
+/// Hive-backed history (links only, no offline files) of Pinterest photos the user
+/// inserted into a design or saved to gallery (most recent first, up to 80 items).
 class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
   static const String _boxName = 'warda_pin_used_history';
   static const String _listKey = 'used_pins_json';
@@ -153,6 +153,7 @@ class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
       state = list
           .whereType<Map<String, dynamic>>()
           .map(PinterestPin.fromJson)
+          .map((p) => p.copyWith(clearLocalPath: true))
           .toList();
     } catch (_) {}
   }
@@ -167,10 +168,10 @@ class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
     } catch (_) {}
   }
 
-  Future<void> recordUsed(PinterestPin pin, {String? localPath}) async {
-    final storedPin = (localPath != null && localPath.isNotEmpty)
-        ? pin.copyWith(localPath: localPath)
-        : pin;
+  /// Records a used pin as a lightweight history entry (links only).
+  /// Used pins are NEVER kept as offline copies — only Favorites are saved on the phone.
+  Future<void> recordUsed(PinterestPin pin) async {
+    final storedPin = pin.copyWith(clearLocalPath: true);
     final next = [
       storedPin,
       ...state.where((p) => p.id != storedPin.id),

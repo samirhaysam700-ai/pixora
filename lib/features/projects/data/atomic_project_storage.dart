@@ -144,6 +144,21 @@ class AtomicProjectStorage {
     }
   }
 
+  /// Concatenated raw text of every saved project / session file on disk
+  /// (used to know which local image files are still referenced by designs).
+  static Future<String> readAllRawText() async {
+    // Throws on any read error so callers never act on incomplete data.
+    final buf = StringBuffer();
+    final dir = await _ensureDir();
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (!name.contains('.json')) continue;
+      buf.writeln(await entity.readAsString());
+    }
+    return buf.toString();
+  }
+
   /// Reads the last saved session for automatic state recovery on app launch.
   static Future<({ProjectModel project, bool activeInEditor})?>
       loadLastSession() async {

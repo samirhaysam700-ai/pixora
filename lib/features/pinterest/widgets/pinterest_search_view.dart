@@ -205,10 +205,8 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     setState(() => _downloadingPinId = pin.id);
     try {
       final localPath = await PinterestService.downloadPinToLocalFile(pin);
-      // Save every used photo cleanly in the permanent "Used" list with its offline file!
-      await ref
-          .read(pinterestUsedHistoryProvider.notifier)
-          .recordUsed(pin, localPath: localPath);
+      // Used list keeps a link-only history entry (no offline copy).
+      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
       if (!mounted) return;
       if (widget.onInsertLocalFile != null) {
         await widget.onInsertLocalFile!(localPath, pin);
@@ -268,14 +266,10 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   String? _resolveOfflinePath(
     PinterestPin pin,
     List<PinterestPin> favorites,
-    List<PinterestPin> usedPins,
   ) {
     if (pin.hasOfflineFile) return pin.localPath;
     for (final f in favorites) {
       if (f.id == pin.id && f.hasOfflineFile) return f.localPath;
-    }
-    for (final u in usedPins) {
-      if (u.id == pin.id && u.hasOfflineFile) return u.localPath;
     }
     return null;
   }
@@ -361,11 +355,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     HapticFeedback.lightImpact();
     setState(() => _downloadingPinId = pin.id);
     try {
-      final localPath = await PinterestService.downloadPinToLocalFile(pin);
-      await ref
-          .read(pinterestUsedHistoryProvider.notifier)
-          .recordUsed(pin, localPath: localPath);
-      await Gal.putImage(localPath, album: 'warda editor');
+      final tempPath = await PinterestService.downloadPinToTempFile(pin);
+      try {
+        await Gal.putImage(tempPath, album: 'warda editor');
+      } finally {
+        await PinterestService.deleteTempFile(tempPath);
+      }
+      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1196,7 +1192,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 final isFav =
                                     favorites.any((f) => f.id == pin.id);
                                 final offlinePath =
-                                    _resolveOfflinePath(pin, favorites, usedPins);
+                                    _resolveOfflinePath(pin, favorites);
                                 return _buildPinCard(
                                   pin,
                                   isFav,

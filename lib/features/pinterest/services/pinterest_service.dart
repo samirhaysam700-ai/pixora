@@ -483,4 +483,60 @@ class PinterestService {
     // 3. Otherwise download fresh from Pinterest.
     return _downloadToDirectory(pin, designDir);
   }
+
+  /// Downloads a pin to the temporary cache only (for one-off gallery saves).
+  /// Uses the Favorites offline copy when available. Caller deletes it afterwards.
+  static Future<String> downloadPinToTempFile(PinterestPin pin) async {
+    final tmpRoot = await getTemporaryDirectory();
+    final tmpDir = Directory('${tmpRoot.path}/warda_pin_tmp');
+    if (!await tmpDir.exists()) {
+      await tmpDir.create(recursive: true);
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    final favDir = Directory('${docs.path}/warda_pinterest_favorites');
+    final safeId = _safePinId(pin.id);
+    final offlineSrc = (pin.hasOfflineFile ? pin.localPath : null) ??
+        await _findExistingInDir(favDir, safeId);
+    if (offlineSrc != null) {
+      final dot = offlineSrc.lastIndexOf('.');
+      final ext = (dot > 0 && dot < offlineSrc.length - 1)
+          ? offlineSrc.substring(dot + 1)
+          : 'jpg';
+      final target = File('${tmpDir.path}/pin_$safeId.$ext');
+      await File(offlineSrc).copy(target.path);
+      return target.path;
+    }
+    return _downloadToDirectory(pin, tmpDir);
+  }
+
+  static Future<void> deleteTempFile(String? path) async {
+    if (path == null || !path.contains('warda_pin_tmp')) return;
+    try {
+      final f = File(path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  /// Startup cleanup: removes Pinterest images in `warda_pinterest/` that no saved
+  /// design references anymore (e.g. old "Used" copies). Favorites live in their own
+  /// folder and are never touched. [referencedText] = all saved project JSON text.
+  static Future<void> cleanupUnusedDesignFiles(String referencedText) async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final designDir = Directory('${docs.path}/warda_pinterest');
+      if (!await designDir.exists()) return;
+      final sw = Stopwatch()..start();
+      await for (final entity in designDir.list(followLinks: false)) {
+        if (sw.elapsed > const Duration(seconds: 4)) break;
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.isNotEmpty
+            ? entity.uri.pathSegments.last
+            : '';
+        if (name.isEmpty || referencedText.contains(name)) continue;
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
 }

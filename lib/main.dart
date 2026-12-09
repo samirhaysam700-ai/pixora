@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'app.dart';
 import 'features/editor/providers/custom_fonts_provider.dart';
+import 'features/pinterest/services/pinterest_service.dart';
 import 'features/projects/data/atomic_project_storage.dart';
 
 Future<void> main() async {
@@ -27,6 +28,26 @@ Future<void> main() async {
   await Hive.openBox<String>(CustomFontsNotifier.boxName);
   await CustomFontsNotifier.preloadAllOnStartup();
   await AtomicProjectStorage.initialize();
+  await _cleanupUnusedPinterestFiles();
 
   runApp(const ProviderScope(child: PixoraApp()));
+}
+
+/// Only Favorites are kept offline: delete old Pinterest copies that no saved
+/// design uses anymore. Runs before the UI starts so nothing in-flight is touched.
+Future<void> _cleanupUnusedPinterestFiles() async {
+  try {
+    final buf = StringBuffer(await AtomicProjectStorage.readAllRawText());
+    void addValues(Iterable<dynamic> values) {
+      for (final v in values) {
+        buf.writeln(v.toString());
+      }
+    }
+
+    // Any read failure throws and skips the cleanup entirely (never risk designs).
+    addValues(Hive.box('pixora_settings').values);
+    addValues(Hive.box<String>('pixora_projects').values);
+    addValues(Hive.box<String>('warda_custom_assets').values);
+    await PinterestService.cleanupUnusedDesignFiles(buf.toString());
+  } catch (_) {}
 }
