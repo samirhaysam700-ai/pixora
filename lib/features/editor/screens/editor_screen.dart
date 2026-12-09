@@ -33,6 +33,7 @@ import '../widgets/panels/stickers_shapes_panel.dart';
 import '../widgets/panels/templates_picker_panel.dart';
 import '../widgets/panels/text_panel.dart';
 import '../widgets/pro_contextual_bottom_bar.dart';
+import 'cutout_studio_screen.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
   const EditorScreen({super.key});
@@ -208,6 +209,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           SnackBar(content: Text('Could not pick photo: $e')),
         );
       }
+    }
+  }
+
+  Future<void> _openBackgroundRemover(EditorLayer layer) async {
+    final path = layer.imagePath;
+    if (path == null || !File(path).existsSync()) {
+      await _replaceSelectedImage(layer);
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    ref.read(editorProvider.notifier).exitInnerCrop();
+    final savedCutoutPath = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => CutoutStudioScreen(imagePath: path),
+      ),
+    );
+    if (savedCutoutPath != null && mounted) {
+      final ratio = await ImageHelper.readAspectRatio(savedCutoutPath);
+      ref.read(editorProvider.notifier).updateLayer(
+            layer.id,
+            (l) => l.copyWith(
+              imagePath: savedCutoutPath,
+              fullResImagePath: savedCutoutPath,
+              imageAspectRatio: ratio,
+            ),
+          );
     }
   }
 
@@ -477,9 +504,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       ];
     }
 
-    // 3. IMAGE SELECTED -> Image-ONLY tools + Common Element
+    // 3. IMAGE SELECTED -> Remove BG + Image-ONLY tools + Common Element
     if (selected.type == LayerType.image) {
       return [
+        BottomBarToolItem(
+          id: 'img_rmbg',
+          label: s.isAr ? 'إزالة الخلفية' : 'Remove BG',
+          icon: Icons.auto_fix_high_rounded,
+          onTap: () => _openBackgroundRemover(selected),
+        ),
         BottomBarToolItem(
           id: 'img_crop',
           label: s.isAr ? 'قص وتدوير' : 'Crop',

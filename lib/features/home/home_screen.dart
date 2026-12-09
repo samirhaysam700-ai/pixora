@@ -13,6 +13,7 @@ import '../../core/utils/image_helper.dart';
 import '../../shared/widgets/update_notice_widgets.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
+import '../editor/screens/cutout_studio_screen.dart';
 import '../editor/screens/editor_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
@@ -53,6 +54,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickPhotoAndRemoveBg() async {
+    HapticFeedback.lightImpact();
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      final savedCutoutPath = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => CutoutStudioScreen(imagePath: picked.path),
+        ),
+      );
+      if (savedCutoutPath == null || !mounted) return;
+      final dim = await ImageHelper.readImageDimensions(savedCutoutPath);
+      ref.read(editorProvider.notifier).startFromPhoto(
+            previewPath: savedCutoutPath,
+            fullResPath: savedCutoutPath,
+            name: 'Cutout Edit',
+            width: dim.width,
+            height: dim.height,
+          );
+      if (mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EditorScreen()),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open photo: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _pickAndEditPhoto() async {
@@ -210,6 +246,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Icons.grid_view_rounded,
         const [Color(0xFF9333EA), Color(0xFFC026D3)],
         () => _openSizeSheet(collageMode: true),
+      ),
+      (
+        s.isAr ? 'إزالة خلفية' : 'Remove BG',
+        s.isAr ? 'ذكاء AI' : 'AI Cutout',
+        Icons.auto_fix_high_rounded,
+        const [Color(0xFFEC4899), Color(0xFF7C3AED)],
+        _pickPhotoAndRemoveBg,
       ),
       (
         s.editPhoto,

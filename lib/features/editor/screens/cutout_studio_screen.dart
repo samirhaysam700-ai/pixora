@@ -1,0 +1,1400 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../core/l10n/app_strings.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../shared/widgets/color_picker_sheet.dart';
+import '../services/background_removal_service.dart';
+import '../widgets/layer_renderer.dart';
+
+enum _CutoutTool { aiAuto, magicWand, brush, outline, background }
+
+/// Full-Screen Pro Cutout & Background Removal Studio for warda editor:
+/// 1. On-Device AI Auto Removal (ML Kit Subject Segmentation + Offline Portrait Mode)
+/// 2. Magic Wand Color Remover (Connected Flood-Fill or Global Color Key + Tolerance)
+/// 3. Manual Magic Eraser & Restore Brush (Adjustable Size + Softness + Pinch/Zoom)
+/// 4. Die-Cut Sticker Outline (White/Neon/Custom Color + Thickness)
+/// 5. Output Background: Transparent PNG, DSLR Portrait Blur, or Solid Color!
+class CutoutStudioScreen extends StatefulWidget {
+  final String imagePath;
+
+  const CutoutStudioScreen({
+    super.key,
+    required this.imagePath,
+  });
+
+  @override
+  State<CutoutStudioScreen> createState() => _CutoutStudioScreenState();
+}
+
+class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
+  final TransformationController _viewerCtrl = TransformationController();
+  final GlobalKey _imageBoxKey = GlobalKey();
+
+  NormalizedPhotoData? _photo;
+  ui.Image? _originalUiImage;
+  ui.Image? _previewUiImage;
+  Uint8List? _mask;
+
+  final List<Uint8List> _undoStack = [];
+  final List<Uint8List> _redoStack = [];
+
+  bool _loadingPhoto = true;
+  bool _busy = false;
+  String? _busyMessage;
+  String? _statusBadge;
+  bool _comparingOriginal = false;
+
+  _CutoutTool _activeTool = _CutoutTool.aiAuto;
+
+  // Magic Wand settings
+  double _wandTolerance = 0.20;
+  bool _wandConnectedOnly = true;
+
+  // Manual Brush settings
+  bool _brushEraseMode = true; // true = Erase, false = Restore
+  bool _panZoomMode = false; // toggle to zoom/pan freely while inspecting
+  double _brushSizePx = 34.0;
+  double _brushSoftness = 0.35;
+  List<Offset> _liveStrokeNorm = const [];
+
+  // Edge Feather + Die-Cut Sticker Outline
+  int _edgeFeather = 0;
+  int _outlineRadius = 0;
+  int _outlineColor = 0xFFFFFFFF;
+
+  // Background output mode
+  CutoutBgMode _bgMode = CutoutBgMode.transparent;
+  int _bgSolidColor = 0xFFFFFFFF;
+  int _bgBlurRadius = 12;
+
+  @override
+  void initState() {
+    super.initState();
+    _initStudio();
+  }
+
+  @override
+  void dispose() {
+    _viewerCtrl.dispose();
+    _originalUiImage?.dispose();
+    _previewUiImage?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initStudio() async {
+    try {
+      final photo = await BackgroundRemovalService.loadNormalizedPhoto(
+        widget.imagePath,
+      );
+      final origCompleter = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        photo.rgba,
+        photo.width,
+        photo.height,
+        ui.PixelFormat.rgba8888,
+        origCompleter.complete,
+      );
+      final origImg = await origCompleter.future;
+
+      final fullMask = Uint8List(photo.width * photo.height)
+        ..fillRange(0, photo.width * photo.height, 255);
+
+      if (!mounted) {
+        origImg.dispose();
+        return;
+      }
+      _photo = photo;
+      _originalUiImage = origImg;
+      _mask = fullMask;
+      await _rebuildPreview();
+      if (mounted) {
+        setState(() => _loadingPhoto = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingPhoto = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open photo: $e')),
+        );
+        Navigator.of(context).pop();
+      }
+    }
+  }
+
+  void _pushUndo() {
+    if (_mask == null) return;
+    _undoStack.add(Uint8List.fromList(_mask!));
+    if (_undoStack.length > 15) _undoStack.removeAt(0);
+    _redoStack.clear();
+  }
+
+  Future<void> _undo() async {
+    if (_undoStack.isEmpty || _mask == null) return;
+    HapticFeedback.selectionClick();
+    _redoStack.add(Uint8List.fromList(_mask!));
+    _mask = _undoStack.removeLast();
+    await _rebuildPreview();
+  }
+
+  Future<void> _redo() async {
+    if (_redoStack.isEmpty || _mask == null) return;
+    HapticFeedback.selectionClick();
+    _undoStack.add(Uint8List.fromList(_mask!));
+    _mask = _redoStack.removeLast();
+    await _rebuildPreview();
+  }
+
+  Future<void> _resetMask() async {
+    final photo = _photo;
+    if (photo == null) return;
+    HapticFeedback.mediumImpact();
+    _pushUndo();
+    _mask = Uint8List(photo.width * photo.height)
+      ..fillRange(0, photo.width * photo.height, 255);
+    _outlineRadius = 0;
+    _edgeFeather = 0;
+    _bgMode = CutoutBgMode.transparent;
+    _statusBadge = null;
+    await _rebuildPreview();
+  }
+
+  Future<void> _rebuildPreview() async {
+    final photo = _photo;
+    final mask = _mask;
+    if (photo == null || mask == null) return;
+    final nextImg = await BackgroundRemovalService.composePreviewImage(
+      sourceRgba: photo.rgba,
+      mask: mask,
+      width: photo.width,
+      height: photo.height,
+      edgeFeather: _edgeFeather,
+      outlineRadius: _outlineRadius,
+      outlineColor: _outlineColor,
+      bgMode: _bgMode,
+      bgSolidColor: _bgSolidColor,
+      bgBlurRadius: _bgBlurRadius,
+    );
+    if (!mounted) {
+      nextImg.dispose();
+      return;
+    }
+    final old = _previewUiImage;
+    setState(() => _previewUiImage = nextImg);
+    old?.dispose();
+  }
+
+  Future<void> _runAiRemoval(String mode, AppStrings s) async {
+    final photo = _photo;
+    if (photo == null || _busy) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _busy = true;
+      _busyMessage = mode == 'person'
+          ? (s.isAr ? 'جاري عزل الشخص بالذكاء الاصطناعي...' : 'Isolating person...')
+          : (s.isAr ? 'جاري إزالة الخلفية بالذكاء الاصطناعي...' : 'AI removing background...');
+    });
+    try {
+      final res = await BackgroundRemovalService.segmentWithAi(
+        imagePath: photo.normalizedPngPath,
+        mode: mode,
+      );
+      final alignedMask = BackgroundRemovalService.resizeMask(
+        res.mask,
+        res.width,
+        res.height,
+        photo.width,
+        photo.height,
+      );
+      _pushUndo();
+      _mask = alignedMask;
+      _statusBadge = res.engine == 'subject'
+          ? (s.isAr ? 'تم العزل الذكي ✓' : 'AI Subject Cutout ✓')
+          : (s.isAr ? 'تم عزل البورتريه ✓' : 'AI Portrait Cutout ✓');
+      await _rebuildPreview();
+      if (mounted) {
+        HapticFeedback.lightImpact();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              s.isAr
+                  ? 'تعذر العزل التلقائي، جرب «خلفية سادة» أو «العصا السحرية»'
+                  : 'AI segmentation unavailable — try Solid BG or Magic Wand',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyMessage = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _runAutoSolidBgRemoval(AppStrings s) async {
+    final photo = _photo;
+    if (photo == null || _busy) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _busy = true;
+      _busyMessage = s.isAr ? 'جاري إزالة الخلفية السادة...' : 'Removing solid background...';
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 24));
+    try {
+      final nextMask = BackgroundRemovalService.removeSolidBackgroundAuto(
+        rgba: photo.rgba,
+        width: photo.width,
+        height: photo.height,
+        tolerance: _wandTolerance,
+      );
+      _pushUndo();
+      _mask = nextMask;
+      _statusBadge = s.isAr ? 'تم حذف الخلفية السادة ✓' : 'Solid BG Removed ✓';
+      await _rebuildPreview();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyMessage = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _runInvertMask(AppStrings s) async {
+    if (_mask == null) return;
+    HapticFeedback.selectionClick();
+    _pushUndo();
+    _mask = BackgroundRemovalService.invertMask(_mask!);
+    _statusBadge = s.isAr ? 'تم عكس التحديد' : 'Mask Inverted';
+    await _rebuildPreview();
+  }
+
+  Offset? _globalToNormalizedImagePoint(Offset globalPos) {
+    final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return null;
+    final local = box.globalToLocal(globalPos);
+    if (local.dx < 0 ||
+        local.dy < 0 ||
+        local.dx > box.size.width ||
+        local.dy > box.size.height) {
+      return null;
+    }
+    return Offset(
+      (local.dx / math.max(1.0, box.size.width)).clamp(0.0, 1.0),
+      (local.dy / math.max(1.0, box.size.height)).clamp(0.0, 1.0),
+    );
+  }
+
+  Future<void> _handleMagicWandTap(Offset globalPos, AppStrings s) async {
+    final photo = _photo;
+    final mask = _mask;
+    if (photo == null || mask == null || _busy) return;
+    final norm = _globalToNormalizedImagePoint(globalPos);
+    if (norm == null) return;
+
+    HapticFeedback.selectionClick();
+    final sx = (norm.dx * photo.width).round().clamp(0, photo.width - 1);
+    final sy = (norm.dy * photo.height).round().clamp(0, photo.height - 1);
+
+    _pushUndo();
+    _mask = BackgroundRemovalService.applyMagicWand(
+      rgba: photo.rgba,
+      currentMask: mask,
+      width: photo.width,
+      height: photo.height,
+      seedX: sx,
+      seedY: sy,
+      tolerance: _wandTolerance,
+      connectedOnly: _wandConnectedOnly,
+    );
+    _statusBadge = s.isAr ? 'تم حذف اللون المحدد ✓' : 'Color Erased ✓';
+    await _rebuildPreview();
+  }
+
+  Future<void> _finishBrushStroke() async {
+    final photo = _photo;
+    final mask = _mask;
+    if (photo == null || mask == null || _liveStrokeNorm.isEmpty) {
+      setState(() => _liveStrokeNorm = const []);
+      return;
+    }
+    final pts = List<Offset>.from(_liveStrokeNorm);
+    setState(() => _liveStrokeNorm = const []);
+    _pushUndo();
+    // Scale brush size relative to photo resolution so stroke matches visual screen size!
+    final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    final displayW = box?.size.width ?? 320.0;
+    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
+    final radiusInPhotoPx =
+        (_brushSizePx * 0.5 / zoom) * (photo.width / math.max(1.0, displayW));
+
+    BackgroundRemovalService.paintBrushStroke(
+      mask: mask,
+      width: photo.width,
+      height: photo.height,
+      normalizedPoints: pts,
+      radiusPx: radiusInPhotoPx,
+      softness: _brushSoftness,
+      erase: _brushEraseMode,
+    );
+    await _rebuildPreview();
+  }
+
+  Future<void> _applyAndReturn(AppStrings s) async {
+    final img = _previewUiImage;
+    if (img == null || _busy) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _busy = true;
+      _busyMessage = s.isAr ? 'جاري حفظ الصورة المفرّغة...' : 'Saving cutout PNG...';
+    });
+    try {
+      final savedPath = await BackgroundRemovalService.saveFinalCutoutPng(img);
+      if (mounted) {
+        Navigator.of(context).pop<String>(savedPath);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyMessage = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save cutout: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool interactivePaint =
+        !_panZoomMode && _activeTool == _CutoutTool.brush;
+    final bool interactiveWand =
+        !_panZoomMode && _activeTool == _CutoutTool.magicWand;
+
+    return Scaffold(
+      backgroundColor: AppColors.workspaceBg(isDark),
+      body: Column(
+        children: [
+          // ---- TOP HEADER BAR ----
+          Container(
+            decoration: BoxDecoration(
+              gradient: isDark ? null : AppColors.canvaHeaderGradient,
+              color: isDark ? AppColors.darkSurface : null,
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 10, 6),
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, color: Colors.white),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.undo_rounded,
+                        color: _undoStack.isNotEmpty
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.35),
+                      ),
+                      onPressed: _undoStack.isNotEmpty ? _undo : null,
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.redo_rounded,
+                        color: _redoStack.isNotEmpty
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.35),
+                      ),
+                      onPressed: _redoStack.isNotEmpty ? _redo : null,
+                    ),
+                    // Press-and-hold Compare Original
+                    GestureDetector(
+                      onTapDown: (_) => setState(() => _comparingOriginal = true),
+                      onTapUp: (_) => setState(() => _comparingOriginal = false),
+                      onTapCancel: () => setState(() => _comparingOriginal = false),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.compare_rounded,
+                          size: 21,
+                          color: _comparingOriginal
+                              ? AppColors.secondaryTeal
+                              : Colors.white,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    // Toggle Pan/Zoom inspect mode
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _panZoomMode = !_panZoomMode);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        margin: const EdgeInsetsDirectional.only(end: 6),
+                        decoration: BoxDecoration(
+                          color: _panZoomMode
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Icon(
+                          Icons.zoom_in_rounded,
+                          size: 18,
+                          color: _panZoomMode
+                              ? AppColors.primaryViolet
+                              : Colors.white,
+                        ),
+                      ),
+                    ),
+                    // Apply button
+                    GestureDetector(
+                      onTap: _busy ? null : () => _applyAndReturn(s),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.check_rounded,
+                                size: 17, color: AppColors.primaryViolet),
+                            const SizedBox(width: 4),
+                            Text(
+                              s.isAr ? 'تطبيق' : 'Apply',
+                              style: const TextStyle(
+                                color: AppColors.primaryViolet,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // ---- INTERACTIVE CHECKERBOARD CUTOUT STAGE ----
+          Expanded(
+            child: Stack(
+              children: [
+                if (_loadingPhoto)
+                  const Center(child: CircularProgressIndicator())
+                else if (_photo != null && _previewUiImage != null)
+                  InteractiveViewer(
+                    transformationController: _viewerCtrl,
+                    panEnabled: !interactivePaint,
+                    scaleEnabled: !interactivePaint,
+                    minScale: 0.7,
+                    maxScale: 5.0,
+                    boundaryMargin: const EdgeInsets.all(120),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: AspectRatio(
+                          aspectRatio: _photo!.width / math.max(1, _photo!.height),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: interactiveWand
+                                ? (d) => _handleMagicWandTap(d.globalPosition, s)
+                                : null,
+                            onPanStart: interactivePaint
+                                ? (d) {
+                                    final pt = _globalToNormalizedImagePoint(
+                                        d.globalPosition);
+                                    if (pt != null) {
+                                      setState(() => _liveStrokeNorm = [pt]);
+                                    }
+                                  }
+                                : null,
+                            onPanUpdate: interactivePaint
+                                ? (d) {
+                                    final pt = _globalToNormalizedImagePoint(
+                                        d.globalPosition);
+                                    if (pt != null) {
+                                      setState(() =>
+                                          _liveStrokeNorm = [..._liveStrokeNorm, pt]);
+                                    }
+                                  }
+                                : null,
+                            onPanEnd: interactivePaint
+                                ? (_) => _finishBrushStroke()
+                                : null,
+                            child: Container(
+                              key: _imageBoxKey,
+                              clipBehavior: Clip.antiAlias,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.borderSubtle(isDark),
+                                  width: 1.2,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.16),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  const CustomPaint(
+                                    painter: CheckerboardPainter(
+                                      light: Color(0xFFF3F4F6),
+                                      dark: Color(0xFFDCDCE6),
+                                    ),
+                                  ),
+                                  RawImage(
+                                    image: _comparingOriginal
+                                        ? _originalUiImage
+                                        : _previewUiImage,
+                                    fit: BoxFit.fill,
+                                  ),
+                                  if (_liveStrokeNorm.isNotEmpty)
+                                    CustomPaint(
+                                      painter: _LiveCutoutStrokePainter(
+                                        points: _liveStrokeNorm,
+                                        strokeWidth: _brushSizePx /
+                                            _viewerCtrl.value
+                                                .getMaxScaleOnAxis()
+                                                .clamp(0.5, 5.0),
+                                        erase: _brushEraseMode,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Floating Status / Hint Pill
+                if (_statusBadge != null && !_busy)
+                  Positioned(
+                    top: 10,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF181926).withValues(alpha: 0.86),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            _comparingOriginal
+                                ? (s.isAr ? 'الصورة الأصلية' : 'Original Photo')
+                                : _statusBadge!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // AI Processing Overlay
+                if (_busy)
+                  Positioned.fill(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.42),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 22, vertical: 16),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface(isDark),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(
+                                color: AppColors.primaryViolet,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                _busyMessage ?? '',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary(isDark),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // ---- BOTTOM CONTEXTUAL CONTROLS PANEL ----
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.cardSurface(isDark),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+              border: Border(
+                top: BorderSide(color: AppColors.borderSubtle(isDark)),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                  blurRadius: 16,
+                  offset: const Offset(0, -4),
+                ),
+              ],
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                    child: _buildToolControls(s, isDark),
+                  ),
+                  Divider(height: 1, color: AppColors.borderSubtle(isDark)),
+                  // 5 Studio Tool Tabs
+                  SizedBox(
+                    height: 62,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _toolTab(
+                          _CutoutTool.aiAuto,
+                          Icons.auto_fix_high_rounded,
+                          s.isAr ? 'ذكاء AI' : 'AI Auto',
+                          isDark,
+                        ),
+                        _toolTab(
+                          _CutoutTool.magicWand,
+                          Icons.colorize_rounded,
+                          s.isAr ? 'إزالة لون' : 'Color',
+                          isDark,
+                        ),
+                        _toolTab(
+                          _CutoutTool.brush,
+                          Icons.cleaning_services_rounded,
+                          s.isAr ? 'ممحاة' : 'Brush',
+                          isDark,
+                        ),
+                        _toolTab(
+                          _CutoutTool.outline,
+                          Icons.border_style_rounded,
+                          s.isAr ? 'إطار ملصق' : 'Outline',
+                          isDark,
+                        ),
+                        _toolTab(
+                          _CutoutTool.background,
+                          Icons.blur_on_rounded,
+                          s.isAr ? 'خلفية' : 'Backdrop',
+                          isDark,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _toolTab(
+    _CutoutTool tool,
+    IconData icon,
+    String label,
+    bool isDark,
+  ) {
+    final active = _activeTool == tool;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _activeTool = tool;
+          if (tool == _CutoutTool.brush || tool == _CutoutTool.magicWand) {
+            _panZoomMode = false;
+          }
+        });
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 21,
+              color: active
+                  ? AppColors.primaryViolet
+                  : AppColors.textMuted(isDark),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(isDark),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToolControls(AppStrings s, bool isDark) {
+    switch (_activeTool) {
+      case _CutoutTool.aiAuto:
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _primaryChip(
+                    Icons.auto_awesome_rounded,
+                    s.isAr ? 'إزالة تلقائية (AI)' : 'AI Auto Remove',
+                    () => _runAiRemoval('subject', s),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.person_outline_rounded,
+                    s.isAr ? 'أشخاص (بدون نت)' : 'Person (Offline)',
+                    false,
+                    isDark,
+                    () => _runAiRemoval('person', s),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.format_color_reset_rounded,
+                    s.isAr ? 'خلفية سادة' : 'Solid BG',
+                    false,
+                    isDark,
+                    () => _runAutoSolidBgRemoval(s),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.invert_colors_rounded,
+                    s.isAr ? 'عكس التحديد' : 'Invert',
+                    false,
+                    isDark,
+                    () => _runInvertMask(s),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.restart_alt_rounded,
+                    s.isAr ? 'إعادة للأصل' : 'Reset',
+                    false,
+                    isDark,
+                    _resetMask,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Text(
+                  s.isAr ? 'نعومة الحواف ($_edgeFeather)' : 'Edge Softness ($_edgeFeather)',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _edgeFeather.toDouble(),
+                    min: 0,
+                    max: 6,
+                    divisions: 6,
+                    onChanged: (v) => setState(() => _edgeFeather = v.round()),
+                    onChangeEnd: (_) => _rebuildPreview(),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+      case _CutoutTool.magicWand:
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    s.isAr
+                        ? 'اضغط على أي لون في الخلفية لحذفه فورًا'
+                        : 'Tap any background color on the photo to erase it',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary(isDark),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _actionChip(
+                  _wandConnectedOnly
+                      ? Icons.grain_rounded
+                      : Icons.select_all_rounded,
+                  _wandConnectedOnly
+                      ? (s.isAr ? 'منطقة متصلة' : 'Connected')
+                      : (s.isAr ? 'كل اللون' : 'All Color'),
+                  !_wandConnectedOnly,
+                  isDark,
+                  () => setState(() => _wandConnectedOnly = !_wandConnectedOnly),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Text(
+                  s.isAr
+                      ? 'الحساسية ${(_wandTolerance * 100).round()}%'
+                      : 'Tolerance ${(_wandTolerance * 100).round()}%',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _wandTolerance,
+                    min: 0.05,
+                    max: 0.55,
+                    onChanged: (v) => setState(() => _wandTolerance = v),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+      case _CutoutTool.brush:
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                _actionChip(
+                  Icons.cleaning_services_rounded,
+                  s.isAr ? 'ممحاة' : 'Erase',
+                  _brushEraseMode && !_panZoomMode,
+                  isDark,
+                  () => setState(() {
+                    _brushEraseMode = true;
+                    _panZoomMode = false;
+                  }),
+                ),
+                const SizedBox(width: 8),
+                _actionChip(
+                  Icons.brush_rounded,
+                  s.isAr ? 'استرجاع' : 'Restore',
+                  !_brushEraseMode && !_panZoomMode,
+                  isDark,
+                  () => setState(() {
+                    _brushEraseMode = false;
+                    _panZoomMode = false;
+                  }),
+                ),
+                const SizedBox(width: 8),
+                _actionChip(
+                  Icons.open_with_rounded,
+                  s.isAr ? 'زوم/تحريك' : 'Zoom/Pan',
+                  _panZoomMode,
+                  isDark,
+                  () => setState(() => _panZoomMode = !_panZoomMode),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Text(
+                  s.isAr
+                      ? 'الحجم ${_brushSizePx.round()}'
+                      : 'Size ${_brushSizePx.round()}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _brushSizePx,
+                    min: 10,
+                    max: 90,
+                    onChanged: (v) => setState(() => _brushSizePx = v),
+                  ),
+                ),
+                Text(
+                  s.isAr ? 'النعومة' : 'Soft',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                SizedBox(
+                  width: 96,
+                  child: Slider(
+                    value: _brushSoftness,
+                    min: 0.0,
+                    max: 0.9,
+                    onChanged: (v) => setState(() => _brushSoftness = v),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+      case _CutoutTool.outline:
+        const outlineSwatches = <Color>[
+          Color(0xFFFFFFFF),
+          Color(0xFF181926),
+          Color(0xFFFF2EE6),
+          Color(0xFF00F0FF),
+          Color(0xFFFFD60A),
+          Color(0xFF7C3AED),
+          Color(0xFF39FF14),
+          Color(0xFFFF3B30),
+        ];
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  s.isAr
+                      ? 'سُمك إطار الملصق ($_outlineRadius)'
+                      : 'Sticker Outline ($_outlineRadius)',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _outlineRadius.toDouble(),
+                    min: 0,
+                    max: 16,
+                    divisions: 16,
+                    onChanged: (v) => setState(() => _outlineRadius = v.round()),
+                    onChangeEnd: (_) => _rebuildPreview(),
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(
+              height: 32,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      showModalBottomSheet(
+                        context: context,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => ColorPickerSheet(
+                          initialColor: Color(_outlineColor),
+                          onColorSelected: (c) {
+                            setState(() {
+                              _outlineColor = c.toArgbInt();
+                              if (_outlineRadius == 0) _outlineRadius = 6;
+                            });
+                            _rebuildPreview();
+                          },
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      margin: const EdgeInsetsDirectional.only(end: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.chipFill(isDark),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(color: AppColors.primaryViolet),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.palette_outlined,
+                              size: 14, color: AppColors.primaryViolet),
+                          const SizedBox(width: 4),
+                          Text(
+                            s.isAr ? 'مخصص' : 'Custom',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryViolet,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ...outlineSwatches.map((c) {
+                    final sel = _outlineColor == c.toArgbInt();
+                    return Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 7),
+                      child: GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _outlineColor = c.toArgbInt();
+                            if (_outlineRadius == 0) _outlineRadius = 6;
+                          });
+                          _rebuildPreview();
+                        },
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: sel
+                                  ? AppColors.primaryViolet
+                                  : AppColors.borderSubtle(isDark),
+                              width: sel ? 2.6 : 1.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
+        );
+
+      case _CutoutTool.background:
+        const bgSwatches = <Color>[
+          Color(0xFFFFFFFF),
+          Color(0xFF14141F),
+          Color(0xFF7C3AED),
+          Color(0xFFEC4899),
+          Color(0xFF0EA5E9),
+          Color(0xFF10B981),
+          Color(0xFFF59E0B),
+          Color(0xFFF3E8FF),
+        ];
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                _actionChip(
+                  Icons.grid_on_rounded,
+                  s.isAr ? 'شفاف (PNG)' : 'Transparent',
+                  _bgMode == CutoutBgMode.transparent,
+                  isDark,
+                  () {
+                    setState(() => _bgMode = CutoutBgMode.transparent);
+                    _rebuildPreview();
+                  },
+                ),
+                const SizedBox(width: 7),
+                _actionChip(
+                  Icons.blur_on_rounded,
+                  s.isAr ? 'طمس الخلفية' : 'Blur BG',
+                  _bgMode == CutoutBgMode.blurOriginal,
+                  isDark,
+                  () {
+                    setState(() => _bgMode = CutoutBgMode.blurOriginal);
+                    _rebuildPreview();
+                  },
+                ),
+                const SizedBox(width: 7),
+                _actionChip(
+                  Icons.palette_outlined,
+                  s.isAr ? 'لون خلفية' : 'Solid Color',
+                  _bgMode == CutoutBgMode.solidColor,
+                  isDark,
+                  () {
+                    setState(() => _bgMode = CutoutBgMode.solidColor);
+                    _rebuildPreview();
+                  },
+                ),
+              ],
+            ),
+            if (_bgMode == CutoutBgMode.blurOriginal)
+              Row(
+                children: [
+                  Text(
+                    s.isAr
+                        ? 'شدة الطمس ($_bgBlurRadius)'
+                        : 'Blur Strength ($_bgBlurRadius)',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted(isDark),
+                    ),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: _bgBlurRadius.toDouble(),
+                      min: 3,
+                      max: 24,
+                      divisions: 21,
+                      onChanged: (v) => setState(() => _bgBlurRadius = v.round()),
+                      onChangeEnd: (_) => _rebuildPreview(),
+                    ),
+                  ),
+                ],
+              ),
+            if (_bgMode == CutoutBgMode.solidColor) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 32,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        showModalBottomSheet(
+                          context: context,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => ColorPickerSheet(
+                            initialColor: Color(_bgSolidColor),
+                            onColorSelected: (c) {
+                              setState(() => _bgSolidColor = c.toArgbInt());
+                              _rebuildPreview();
+                            },
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        margin: const EdgeInsetsDirectional.only(end: 8),
+                        decoration: BoxDecoration(
+                          color: AppColors.chipFill(isDark),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: AppColors.primaryViolet),
+                        ),
+                        child: Center(
+                          child: Text(
+                            s.isAr ? 'مخصص' : 'Custom',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryViolet,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    ...bgSwatches.map((c) {
+                      final sel = _bgSolidColor == c.toArgbInt();
+                      return Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 7),
+                        child: GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _bgSolidColor = c.toArgbInt());
+                            _rebuildPreview();
+                          },
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: c,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: sel
+                                    ? AppColors.primaryViolet
+                                    : AppColors.borderSubtle(isDark),
+                                width: sel ? 2.6 : 1.2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+    }
+  }
+
+  Widget _primaryChip(IconData icon, String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+        decoration: BoxDecoration(
+          gradient: AppColors.primaryGradient,
+          borderRadius: BorderRadius.circular(99),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.primaryViolet.withValues(alpha: 0.28),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: Colors.white),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actionChip(
+    IconData icon,
+    String label,
+    bool active,
+    bool isDark,
+    VoidCallback onTap,
+  ) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+        decoration: BoxDecoration(
+          color: active
+              ? AppColors.primaryViolet.withValues(alpha: 0.16)
+              : AppColors.chipFill(isDark),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: active
+                ? AppColors.primaryViolet
+                : AppColors.borderSubtle(isDark),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: active
+                  ? AppColors.primaryViolet
+                  : AppColors.textPrimary(isDark),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: active
+                    ? AppColors.primaryViolet
+                    : AppColors.textPrimary(isDark),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveCutoutStrokePainter extends CustomPainter {
+  final List<Offset> points;
+  final double strokeWidth;
+  final bool erase;
+
+  const _LiveCutoutStrokePainter({
+    required this.points,
+    required this.strokeWidth,
+    required this.erase,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+    final paint = Paint()
+      ..color = (erase ? const Color(0xFFFF3B30) : const Color(0xFF10B981))
+          .withValues(alpha: 0.45)
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final path = Path()
+      ..moveTo(points.first.dx * size.width, points.first.dy * size.height);
+    if (points.length == 1) {
+      path.lineTo(
+        points.first.dx * size.width + 0.5,
+        points.first.dy * size.height + 0.5,
+      );
+    } else {
+      for (int i = 1; i < points.length; i++) {
+        path.lineTo(points[i].dx * size.width, points[i].dy * size.height);
+      }
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiveCutoutStrokePainter oldDelegate) => true;
+}
