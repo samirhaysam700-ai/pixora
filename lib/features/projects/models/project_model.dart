@@ -7,6 +7,7 @@ class ProjectModel {
   final int canvasWidth;
   final int canvasHeight;
   final int accentColor;
+  final String? thumbnailPath;
   final Map<String, dynamic> documentJson;
 
   const ProjectModel({
@@ -16,10 +17,14 @@ class ProjectModel {
     required this.canvasWidth,
     required this.canvasHeight,
     required this.accentColor,
+    this.thumbnailPath,
     required this.documentJson,
   });
 
-  factory ProjectModel.fromEditorState(EditorState state) {
+  factory ProjectModel.fromEditorState(
+    EditorState state, {
+    String? thumbnailPath,
+  }) {
     final accent = state.background.type.name == 'gradient' &&
             state.background.gradientColors.isNotEmpty
         ? state.background.gradientColors.first
@@ -31,6 +36,7 @@ class ProjectModel {
       canvasWidth: state.canvasWidth,
       canvasHeight: state.canvasHeight,
       accentColor: accent,
+      thumbnailPath: thumbnailPath ?? state.thumbnailPath,
       documentJson: state.toDocumentJson(),
     );
   }
@@ -42,6 +48,7 @@ class ProjectModel {
     int? canvasWidth,
     int? canvasHeight,
     int? accentColor,
+    String? thumbnailPath,
     Map<String, dynamic>? documentJson,
   }) {
     return ProjectModel(
@@ -51,6 +58,7 @@ class ProjectModel {
       canvasWidth: canvasWidth ?? this.canvasWidth,
       canvasHeight: canvasHeight ?? this.canvasHeight,
       accentColor: accentColor ?? this.accentColor,
+      thumbnailPath: thumbnailPath ?? this.thumbnailPath,
       documentJson: documentJson ?? this.documentJson,
     );
   }
@@ -62,6 +70,7 @@ class ProjectModel {
         'canvasWidth': canvasWidth,
         'canvasHeight': canvasHeight,
         'accentColor': accentColor,
+        'thumbnailPath': thumbnailPath,
         'documentJson': documentJson,
       };
 
@@ -74,6 +83,7 @@ class ProjectModel {
       canvasWidth: (json['canvasWidth'] as int?) ?? 1080,
       canvasHeight: (json['canvasHeight'] as int?) ?? 1080,
       accentColor: (json['accentColor'] as int?) ?? 0xFF7C5CFF,
+      thumbnailPath: json['thumbnailPath'] as String?,
       documentJson: Map<String, dynamic>.from(
         (json['documentJson'] as Map?) ?? const {},
       ),

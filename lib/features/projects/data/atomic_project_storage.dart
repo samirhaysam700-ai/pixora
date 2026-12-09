@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import '../models/project_model.dart';
 
@@ -97,6 +98,28 @@ class AtomicProjectStorage {
     final f = File('${dir.path}/${_safeId(id)}.json');
     if (await f.exists()) {
       await f.delete();
+    }
+    final thumb = File('${dir.path}/thumbs/${_safeId(id)}.png');
+    if (await thumb.exists()) {
+      await thumb.delete();
+    }
+  }
+
+  /// Atomically saves a PNG thumbnail preview for a project (`.tmp` -> rename).
+  static Future<String?> saveThumbnail(String projectId, Uint8List pngBytes) async {
+    try {
+      final dir = await _ensureDir();
+      final thumbsDir = Directory('${dir.path}/thumbs');
+      if (!await thumbsDir.exists()) {
+        await thumbsDir.create(recursive: true);
+      }
+      final target = File('${thumbsDir.path}/${_safeId(projectId)}.png');
+      final tmp = File('${target.path}.tmp');
+      await tmp.writeAsBytes(pngBytes, flush: true);
+      await tmp.rename(target.path);
+      return target.path;
+    } catch (_) {
+      return null;
     }
   }
 

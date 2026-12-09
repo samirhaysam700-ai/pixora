@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../collage/models/collage_layout.dart';
+import '../../projects/data/atomic_project_storage.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
 import '../../templates/models/template_model.dart';
@@ -111,10 +113,19 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _scheduleDebouncedSave();
   }
 
-  /// Writes project atomically (`.tmp` -> rename) and updates live Saved badge.
-  Future<void> saveProjectNow({bool activeInEditor = true}) async {
+  /// Writes project atomically (`.tmp` -> rename) + optional PNG thumbnail preview.
+  Future<void> saveProjectNow({
+    bool activeInEditor = true,
+    Uint8List? thumbnailBytes,
+  }) async {
     _debounceTimer?.cancel();
-    final project = ProjectModel.fromEditorState(state);
+    String? thumbPath = state.thumbnailPath;
+    if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
+      thumbPath =
+          await AtomicProjectStorage.saveThumbnail(state.projectId, thumbnailBytes) ??
+              thumbPath;
+    }
+    final project = ProjectModel.fromEditorState(state, thumbnailPath: thumbPath);
     await _ref
         .read(projectsProvider.notifier)
         .upsert(project, activeInEditor: activeInEditor);
@@ -122,6 +133,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     state = state.copyWith(
       lastSavedAt: DateTime.now(),
       saveStatus: SaveStatus.saved,
+      thumbnailPath: thumbPath,
     );
   }
 
@@ -436,13 +448,16 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _undoStack.clear();
     _redoStack.clear();
     if (project.documentJson.isNotEmpty) {
-      state = EditorState.fromDocumentJson(project.documentJson);
+      state = EditorState.fromDocumentJson(project.documentJson).copyWith(
+        thumbnailPath: project.thumbnailPath,
+      );
     } else {
       state = EditorState(
         projectId: project.id,
         projectName: project.name,
         canvasWidth: project.canvasWidth,
         canvasHeight: project.canvasHeight,
+        thumbnailPath: project.thumbnailPath,
       );
     }
     saveProjectNow(activeInEditor: true);
@@ -471,9 +486,158 @@ class EditorNotifier extends StateNotifier<EditorState> {
     } else {
       state = state.copyWith(
         selectedLayerId: id,
+        selectedLayerIds: {id},
+        multiSelectMode: false,
         clearInnerCrop: state.innerCropLayerId != id,
       );
     }
+  }
+
+  void toggleMultiSelectMode() {
+    final next = !state.multiSelectMode;
+    final currentIds = state.effectiveSelectedIds;
+    state = state.copyWith(
+      multiSelectMode: next,
+      selectedLayerIds: currentIds,
+      clearInnerCrop: true,
+    );
+  }
+
+  /// Adds or removes [id] from multi-selection cleanly.
+  void toggleLayerInSelection(String id) {
+    final next = Set<String>.from(state.effectiveSelectedIds);
+    if (next.contains(id)) {
+      next.remove(id);
+    } else {
+      next.add(id);
+    }
+    if (next.isEmpty) {
+      state = state.copyWith(clearSelection: true, clearInnerCrop: true);
+    } else {
+      state = state.copyWith(
+        selectedLayerId: next.last,
+        selectedLayerIds: next,
+        multiSelectMode: next.length > 1 || state.multiSelectMode,
+        clearInnerCrop: true,
+      );
+    }
+  }
+
+  /// Adds multiple photos at once onto the canvas arranged cleanly without piling up.
+  void addMultipleImageLayers(List<({String path, double aspectRatio})> photos) {
+    if (photos.isEmpty) return;
+    final newLayers = <EditorLayer>[];
+    final count = photos.length;
+    for (int i = 0; i < count; i++) {
+      final p = photos[i];
+      final spreadX = count == 1
+          ? 0.5
+          : (0.28 + (i % 3) * 0.22).clamp(0.18, 0.82);
+      final spreadY = count == 1
+          ? 0.5
+          : (0.30 + (i ~/ 3) * 0.22).clamp(0.18, 0.82);
+      final baseW = count == 1 ? 220.0 : 165.0;
+      final baseH = (baseW / p.aspectRatio).clamp(90.0, 260.0);
+      newLayers.add(EditorLayer(
+        id: const Uuid().v4(),
+        name: 'Photo ${state.layers.length + i + 1}',
+        type: LayerType.image,
+        imagePath: p.path,
+        fullResImagePath: p.path,
+        imageAspectRatio: p.aspectRatio,
+        x: spreadX,
+        y: spreadY,
+        width: baseW,
+        height: baseH,
+        cornerRadius: 8,
+      ));
+    }
+    final newIds = newLayers.map((l) => l.id).toSet();
+    _commit(
+      'Add ${photos.length} Photo(s)',
+      state.copyWith(
+        layers: [...state.layers, ...newLayers],
+        selectedLayerId: newLayers.last.id,
+        selectedLayerIds: newIds,
+        multiSelectMode: newLayers.length > 1,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
+  /// Moves ALL selected layers together by a normalized canvas delta.
+  void moveSelectedLayersBy(double dxNorm, double dyNorm,
+      {Map<String, Offset>? basePositions, bool commit = false}) {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    final updated = state.layers.map((l) {
+      if (!ids.contains(l.id) || l.locked) return l;
+      final base = basePositions?[l.id] ?? Offset(l.x, l.y);
+      return l.copyWith(
+        x: (base.dx + dxNorm).clamp(0.02, 0.98),
+        y: (base.dy + dyNorm).clamp(0.02, 0.98),
+      );
+    }).toList();
+    if (commit) {
+      _commit('Move Elements', state.copyWith(layers: updated));
+    } else {
+      updateTransient(state.copyWith(layers: updated));
+    }
+  }
+
+  void duplicateSelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    final copies = <EditorLayer>[];
+    for (final l in state.layers) {
+      if (!ids.contains(l.id)) continue;
+      copies.add(l.copyWith(
+        id: const Uuid().v4(),
+        name: '${l.name} Copy',
+        isCollageCell: false,
+        x: (l.x + 0.05).clamp(0.1, 0.9),
+        y: (l.y + 0.05).clamp(0.1, 0.9),
+      ));
+    }
+    if (copies.isEmpty) return;
+    final copyIds = copies.map((c) => c.id).toSet();
+    _commit(
+      'Duplicate Selected',
+      state.copyWith(
+        layers: [...state.layers, ...copies],
+        selectedLayerId: copies.last.id,
+        selectedLayerIds: copyIds,
+        multiSelectMode: copies.length > 1,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
+  void deleteSelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    final remaining = state.layers.where((l) => !ids.contains(l.id)).toList();
+    _commit(
+      'Delete Selected',
+      state.copyWith(
+        layers: remaining,
+        clearSelection: true,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
+  void groupSelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.length < 2) {
+      groupVisibleLayers();
+      return;
+    }
+    final groupId = 'grp_${const Uuid().v4().substring(0, 6)}';
+    final next = state.layers
+        .map((l) => ids.contains(l.id) ? l.copyWith(groupId: groupId) : l)
+        .toList();
+    _commit('Group Selected', state.copyWith(layers: next));
   }
 
   /// Enters Canva-style Inner Photo Crop/Pan/Zoom mode for an ImageLayer.

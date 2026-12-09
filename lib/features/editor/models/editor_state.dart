@@ -42,11 +42,14 @@ class EditorState {
   final List<EditorLayer> layers;
   final List<DrawStroke> strokes;
   final String? selectedLayerId;
+  final Set<String> selectedLayerIds; // Multi-selection support
+  final bool multiSelectMode;
   final String? innerCropLayerId; // Active Canva-style inner image crop mode
   final EditorTool activeTool;
   final bool showGrid;
   final bool comparingOriginal;
   final double canvasZoom;
+  final String? thumbnailPath;
 
   // Collage grid studio parameters
   final String? activeCollageLayoutId;
@@ -80,11 +83,14 @@ class EditorState {
     this.layers = const [],
     this.strokes = const [],
     this.selectedLayerId,
+    this.selectedLayerIds = const {},
+    this.multiSelectMode = false,
     this.innerCropLayerId,
     this.activeTool = EditorTool.none,
     this.showGrid = false,
     this.comparingOriginal = false,
     this.canvasZoom = 1.0,
+    this.thumbnailPath,
     this.activeCollageLayoutId,
     this.collageSpacing = 8.0,
     this.collageRadius = 10.0,
@@ -104,6 +110,18 @@ class EditorState {
     }
     return null;
   }
+
+  /// All currently selected layers (1 or more when multi-selecting).
+  Set<String> get effectiveSelectedIds {
+    if (selectedLayerIds.isNotEmpty) return selectedLayerIds;
+    if (selectedLayerId != null) return {selectedLayerId!};
+    return const {};
+  }
+
+  bool isLayerSelected(String id) =>
+      id == selectedLayerId || selectedLayerIds.contains(id);
+
+  int get selectedCount => effectiveSelectedIds.length;
 
   EditorLayer? get innerCropLayer {
     if (innerCropLayerId == null) return null;
@@ -136,6 +154,8 @@ class EditorState {
     List<EditorLayer>? layers,
     List<DrawStroke>? strokes,
     String? selectedLayerId,
+    Set<String>? selectedLayerIds,
+    bool? multiSelectMode,
     bool clearSelection = false,
     String? innerCropLayerId,
     bool clearInnerCrop = false,
@@ -143,6 +163,7 @@ class EditorState {
     bool? showGrid,
     bool? comparingOriginal,
     double? canvasZoom,
+    String? thumbnailPath,
     String? activeCollageLayoutId,
     bool clearCollageLayout = false,
     double? collageSpacing,
@@ -171,12 +192,20 @@ class EditorState {
       layers: layers ?? this.layers,
       strokes: strokes ?? this.strokes,
       selectedLayerId: clearSelection ? null : (selectedLayerId ?? this.selectedLayerId),
+      selectedLayerIds: clearSelection
+          ? const {}
+          : (selectedLayerIds ??
+              (selectedLayerId != null && this.selectedLayerIds.isEmpty
+                  ? {selectedLayerId}
+                  : this.selectedLayerIds)),
+      multiSelectMode: clearSelection ? false : (multiSelectMode ?? this.multiSelectMode),
       innerCropLayerId:
           clearInnerCrop ? null : (innerCropLayerId ?? this.innerCropLayerId),
       activeTool: activeTool ?? this.activeTool,
       showGrid: showGrid ?? this.showGrid,
       comparingOriginal: comparingOriginal ?? this.comparingOriginal,
       canvasZoom: canvasZoom ?? this.canvasZoom,
+      thumbnailPath: thumbnailPath ?? this.thumbnailPath,
       activeCollageLayoutId: clearCollageLayout
           ? null
           : (activeCollageLayoutId ?? this.activeCollageLayoutId),

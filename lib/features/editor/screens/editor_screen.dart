@@ -1,4 +1,7 @@
+import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -42,6 +45,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   final GlobalKey _exportKey = GlobalKey();
   bool _sheetOpen = false;
   int _contextualSubTab = 0;
+  bool _exiting = false;
 
   @override
   void initState() {
@@ -102,25 +106,55 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
   }
 
+  /// Captures a fast crisp PNG thumbnail of the clean artboard (without handles).
+  Future<Uint8List?> _captureThumbnailBytes() async {
+    try {
+      final ctx = _exportKey.currentContext;
+      if (ctx == null) return null;
+      final ro = ctx.findRenderObject();
+      if (ro is! RenderRepaintBoundary) return null;
+      final img = await ro.toImage(pixelRatio: 0.85);
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      return data?.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveThumbnailAndExit() async {
+    if (_exiting) return;
+    _exiting = true;
+    final notifier = ref.read(editorProvider.notifier);
+    final bytes = await _captureThumbnailBytes();
+    await notifier.saveProjectNow(
+      activeInEditor: false,
+      thumbnailBytes: bytes,
+    );
+    final thumbPath = ref.read(editorProvider).thumbnailPath;
+    if (thumbPath != null) {
+      await FileImage(File(thumbPath)).evict();
+    }
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   Future<void> _addPhotoOverlay() async {
     try {
       final picker = ImagePicker();
-      final picked = await picker.pickImage(
-        source: ImageSource.gallery,
+      final pickedList = await picker.pickMultiImage(
         maxWidth: 1600,
         maxHeight: 1600,
         imageQuality: 92,
       );
-      if (picked == null) return;
-      final ratio = await ImageHelper.readAspectRatio(picked.path);
-      final layer = ref
-          .read(editorProvider.notifier)
-          .addImageLayer(picked.path, fullResPath: picked.path);
-      ref.read(editorProvider.notifier).updateLayer(
-            layer.id,
-            (l) => l.copyWith(imageAspectRatio: ratio),
-            commit: false,
-          );
+      if (pickedList.isEmpty) return;
+      final resolved = <({String path, double aspectRatio})>[];
+      for (final x in pickedList) {
+        final ratio = await ImageHelper.readAspectRatio(x.path);
+        resolved.add((path: x.path, aspectRatio: ratio));
+      }
+      ref.read(editorProvider.notifier).addMultipleImageLayers(resolved);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -540,9 +574,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
 
     return PopScope(
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) {
-          notifier.saveProjectNow(activeInEditor: false);
+        if (!didPop) {
+          _saveThumbnailAndExit();
         }
       },
       child: Scaffold(
@@ -558,10 +593,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-                      onPressed: () {
-                        notifier.saveProjectNow(activeInEditor: false);
-                        Navigator.pop(context);
-                      },
+                      onPressed: _saveThumbnailAndExit,
                     ),
                     // Live dimensions pill
                     GestureDetector(

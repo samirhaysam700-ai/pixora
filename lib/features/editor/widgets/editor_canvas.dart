@@ -21,11 +21,12 @@ import 'layer_renderer.dart';
 
 /// Core interactive canvas for warda editor:
 /// - Default pure-white artboard with instant background customization
-/// - Canva-style double-tap Inner Photo Crop (pan & zoom photo INSIDE its fixed frame!)
-/// - 4 corner proportional scale handles + 4 edge width/height frame handles + 360° rotation handle
-/// - Always-upright floating mini-bar (Inner Crop / Replace / Edit / Duplicate / Lock / Delete)
-/// - Tap empty collage cell to pick photo directly into the cell
-/// - Smart center alignment snap guides + grid/rulers + GPU GLSL shader pipeline
+/// - Multi-selection (toggle multi-select or long-press any layer to add/remove)
+/// - Canva-style Remote Move Handle (drag from a distance without covering the element)
+/// - Smart flexible & draggable floating mini-bar (auto-docks away from design + draggable!)
+/// - Full Magnetic Edge & Center Snapping (Left, Right, Top, Bottom edges + Center X/Y with haptic tick!)
+/// - Canva-style double-tap Inner Photo Crop with uncropped ghost overflow preview
+/// - 4 corner proportional scale handles + 4 anchored edge handles + 360° rotation handle
 class EditorCanvas extends ConsumerStatefulWidget {
   final GlobalKey exportBoundaryKey;
   final VoidCallback? onEditSelectedText;
@@ -45,13 +46,23 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   final GlobalKey _artboardBoxKey = GlobalKey();
   ui.FragmentProgram? _shaderProgram;
 
+  // Magnetic snap guide flags
   bool _snapCenterX = false;
   bool _snapCenterY = false;
+  bool _snapLeftEdge = false;
+  bool _snapRightEdge = false;
+  bool _snapTopEdge = false;
+  bool _snapBottomEdge = false;
 
-  // Body drag/pinch scratch
+  // Draggable mini-bar manual offset (resets cleanly when selection changes)
+  String? _miniBarLayerId;
+  Offset _miniBarDragOffset = Offset.zero;
+
+  // Body / remote move drag scratch
   double _baseScale = 1.0;
   double _baseRotation = 0.0;
   Offset _baseLayerPos = const Offset(0.5, 0.5);
+  Map<String, Offset> _multiBasePositions = const {};
   Offset _startFocal = Offset.zero;
 
   // Inner crop drag/pinch scratch
@@ -89,6 +100,99 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   void dispose() {
     _viewerController.dispose();
     super.dispose();
+  }
+
+  void _clearSnapGuides() {
+    if (_snapCenterX ||
+        _snapCenterY ||
+        _snapLeftEdge ||
+        _snapRightEdge ||
+        _snapTopEdge ||
+        _snapBottomEdge) {
+      setState(() {
+        _snapCenterX = false;
+        _snapCenterY = false;
+        _snapLeftEdge = false;
+        _snapRightEdge = false;
+        _snapTopEdge = false;
+        _snapBottomEdge = false;
+      });
+    }
+  }
+
+  /// Magnetic Edge & Center Snapping with crisp haptic tick.
+  Offset _applyMagneticSnap({
+    required double rawX,
+    required double rawY,
+    required Size boxSize,
+    required Size canvasSize,
+  }) {
+    const double threshold = 0.026;
+    final halfW = (boxSize.width / 2.0) / math.max(1.0, canvasSize.width);
+    final halfH = (boxSize.height / 2.0) / math.max(1.0, canvasSize.height);
+
+    double nx = rawX.clamp(0.02, 0.98);
+    double ny = rawY.clamp(0.02, 0.98);
+
+    bool sLeft = false;
+    bool sRight = false;
+    bool sCenterX = false;
+    bool sTop = false;
+    bool sBottom = false;
+    bool sCenterY = false;
+
+    // Horizontal magnets: Left edge, Right edge, Center X
+    if ((nx - halfW).abs() < threshold) {
+      nx = halfW.clamp(0.02, 0.98);
+      sLeft = true;
+    } else if (((nx + halfW) - 1.0).abs() < threshold) {
+      nx = (1.0 - halfW).clamp(0.02, 0.98);
+      sRight = true;
+    } else if ((nx - 0.5).abs() < threshold) {
+      nx = 0.5;
+      sCenterX = true;
+    }
+
+    // Vertical magnets: Top edge, Bottom edge, Center Y
+    if ((ny - halfH).abs() < threshold) {
+      ny = halfH.clamp(0.02, 0.98);
+      sTop = true;
+    } else if (((ny + halfH) - 1.0).abs() < threshold) {
+      ny = (1.0 - halfH).clamp(0.02, 0.98);
+      sBottom = true;
+    } else if ((ny - 0.5).abs() < threshold) {
+      ny = 0.5;
+      sCenterY = true;
+    }
+
+    final newlySnapped = (sLeft && !_snapLeftEdge) ||
+        (sRight && !_snapRightEdge) ||
+        (sCenterX && !_snapCenterX) ||
+        (sTop && !_snapTopEdge) ||
+        (sBottom && !_snapBottomEdge) ||
+        (sCenterY && !_snapCenterY);
+
+    if (newlySnapped) {
+      HapticFeedback.selectionClick();
+    }
+
+    if (sLeft != _snapLeftEdge ||
+        sRight != _snapRightEdge ||
+        sCenterX != _snapCenterX ||
+        sTop != _snapTopEdge ||
+        sBottom != _snapBottomEdge ||
+        sCenterY != _snapCenterY) {
+      setState(() {
+        _snapLeftEdge = sLeft;
+        _snapRightEdge = sRight;
+        _snapCenterX = sCenterX;
+        _snapTopEdge = sTop;
+        _snapBottomEdge = sBottom;
+        _snapCenterY = sCenterY;
+      });
+    }
+
+    return Offset(nx, ny);
   }
 
   Offset _computeLayerGlobalCenter(EditorLayer layer, Size canvasSize) {
@@ -174,11 +278,16 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final hasSelection = state.selectedLayerId != null;
     final isInnerCropActive = state.innerCropLayerId != null;
 
+    if (_miniBarLayerId != state.selectedLayerId) {
+      _miniBarLayerId = state.selectedLayerId;
+      _miniBarDragOffset = Offset.zero;
+    }
+
     return Stack(
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            const double workspacePad = 44.0;
+            const double workspacePad = 48.0;
             final maxW = (constraints.maxWidth - workspacePad * 2 - 8)
                 .clamp(120.0, 540.0);
             final maxH = (constraints.maxHeight - workspacePad * 2 - 16)
@@ -215,6 +324,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         : 0.0));
 
             final selectedLayer = state.selectedLayer;
+            final hasAnySnap = _snapCenterX ||
+                _snapCenterY ||
+                _snapLeftEdge ||
+                _snapRightEdge ||
+                _snapTopEdge ||
+                _snapBottomEdge;
 
             final Widget stage = SizedBox(
               width: stageW,
@@ -299,12 +414,17 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               child: CustomPaint(painter: _GridRulerPainter()),
                             ),
 
-                          if (_snapCenterX || _snapCenterY)
+                          // Magnetic Edge + Center snap guides
+                          if (hasAnySnap)
                             IgnorePointer(
                               child: CustomPaint(
-                                painter: _SnapGuidesPainter(
+                                painter: _MagneticSnapGuidesPainter(
                                   centerX: _snapCenterX,
                                   centerY: _snapCenterY,
+                                  leftEdge: _snapLeftEdge,
+                                  rightEdge: _snapRightEdge,
+                                  topEdge: _snapTopEdge,
+                                  bottomEdge: _snapBottomEdge,
                                 ),
                               ),
                             ),
@@ -313,20 +433,23 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ),
                   ),
 
-                  // 3. Unselected layer tap targets
+                  // 3. Other layer tap targets (plus teal outline for multi-selected siblings!)
                   if (!isDrawMode)
                     for (final layer in state.layers)
                       if (layer.visible && layer.id != state.selectedLayerId)
-                        _buildUnselectedHitTarget(
+                        _buildOtherLayerTarget(
                           layer: layer,
+                          isMultiSelected: state.selectedLayerIds.contains(layer.id),
+                          multiSelectMode: state.multiSelectMode,
                           canvasSize: canvasSize,
                           scaleFactor: scaleFactor,
                           pad: workspacePad,
                         ),
 
-                  // 4. Selected layer controls (OR Inner Photo Crop mode!)
+                  // 4. Primary Selected Layer controls (corners + edges + rotate + remote move handle!)
                   if (!isDrawMode && selectedLayer != null && selectedLayer.visible)
                     _buildSelectedLayerControls(
+                      state: state,
                       layer: selectedLayer,
                       isInnerCrop: state.innerCropLayerId == selectedLayer.id,
                       canvasSize: canvasSize,
@@ -334,12 +457,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       pad: workspacePad,
                     ),
 
-                  // 5. Floating Mini-Bar (hidden while actively dragging in Inner Crop)
+                  // 5. Flexible, Smart-Positioned, Draggable Floating Mini-Bar
                   if (!isDrawMode &&
                       selectedLayer != null &&
                       selectedLayer.visible &&
                       state.innerCropLayerId != selectedLayer.id)
-                    _buildFloatingMiniBar(
+                    _buildFlexibleMiniBar(
+                      state: state,
                       layer: selectedLayer,
                       canvasSize: canvasSize,
                       scaleFactor: scaleFactor,
@@ -367,7 +491,64 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           },
         ),
 
-        // Inner Photo Crop Banner (top of canvas)
+        // Multi-Select Active Banner (shows count + quick Group / Done)
+        if (state.multiSelectMode && !isInnerCropActive)
+          Positioned(
+            top: 8,
+            left: 14,
+            right: 14,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.darkElevated.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: AppColors.secondaryTeal, width: 1.4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.checklist_rounded,
+                        size: 16, color: AppColors.secondaryTeal),
+                    const SizedBox(width: 6),
+                    Text(
+                      s.isAr
+                          ? 'تحديد متعدد (${state.selectedCount}) — اضغط على عناصر أخرى'
+                          : 'Multi-Select (${state.selectedCount}) — Tap more items',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        notifier.toggleMultiSelectMode();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.secondaryTeal,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          s.done,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+        // Inner Photo Crop Banner
         if (isInnerCropActive)
           Positioned(
             top: 8,
@@ -384,14 +565,18 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.crop_rounded, size: 16, color: AppColors.secondaryTeal),
+                    const Icon(Icons.crop_rounded,
+                        size: 16, color: AppColors.secondaryTeal),
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
                         s.innerCropBanner,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -425,8 +610,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     );
   }
 
-  Widget _buildUnselectedHitTarget({
+  Widget _buildOtherLayerTarget({
     required EditorLayer layer,
+    required bool isMultiSelected,
+    required bool multiSelectMode,
     required Size canvasSize,
     required double scaleFactor,
     required double pad,
@@ -447,11 +634,19 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           behavior: HitTestBehavior.opaque,
           onTap: () {
             HapticFeedback.selectionClick();
+            if (multiSelectMode) {
+              notifier.toggleLayerInSelection(layer.id);
+              return;
+            }
             notifier.selectLayer(layer.id);
-            // If it's an empty collage cell, immediately open gallery picker!
             if (layer.type == LayerType.image && layer.imagePath == null) {
               _pickPhotoIntoLayer(layer);
             }
+          },
+          onLongPress: () {
+            // Long-press any other element to multi-select it immediately!
+            HapticFeedback.mediumImpact();
+            notifier.toggleLayerInSelection(layer.id);
           },
           onDoubleTap: () {
             notifier.selectLayer(layer.id);
@@ -466,13 +661,38 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               }
             }
           },
-          child: const SizedBox.expand(),
+          child: isMultiSelected
+              ? Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: AppColors.secondaryTeal,
+                      width: 2.2,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Container(
+                      margin: const EdgeInsets.all(4),
+                      width: 18,
+                      height: 18,
+                      decoration: const BoxDecoration(
+                        color: AppColors.secondaryTeal,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.check_rounded,
+                          size: 13, color: Colors.black),
+                    ),
+                  ),
+                )
+              : const SizedBox.expand(),
         ),
       ),
     );
   }
 
   Widget _buildSelectedLayerControls({
+    required EditorState state,
     required EditorLayer layer,
     required bool isInnerCrop,
     required Size canvasSize,
@@ -482,12 +702,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
 
-    const double handlePadX = 24.0;
+    const double handlePadX = 28.0;
     const double handlePadTop = 24.0;
-    const double handlePadBottom = 54.0;
+    const double handlePadBottom = 60.0;
 
-    final totalW = box.width + handlePadX * 2;
+    final totalW = math.max(box.width + handlePadX * 2, 112.0);
     final totalH = box.height + handlePadTop + handlePadBottom;
+    final boxLeftInTotal = (totalW - box.width) / 2.0;
 
     final cx = pad + layer.x * canvasSize.width;
     final cy = pad + layer.y * canvasSize.height;
@@ -495,6 +716,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
     final supportsEdgeResize =
         !isInnerCrop && (layer.type == LayerType.image || layer.type == LayerType.shape);
+    final isMulti = state.selectedCount > 1;
 
     return Positioned(
       left: cx - totalW / 2,
@@ -509,9 +731,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         ),
         child: Stack(
           children: [
-            // Inner body: EITHER Canva Inner Crop Pan/Zoom OR Normal Layer Move/Pinch
+            // Inner body: Canva Inner Crop OR Normal Move/Pinch (supports multi-select!)
             Positioned(
-              left: handlePadX,
+              left: boxLeftInTotal,
               top: handlePadTop,
               width: box.width,
               height: box.height,
@@ -549,6 +771,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     _baseScale = layer.scale;
                     _baseRotation = layer.rotation;
                     _baseLayerPos = Offset(layer.x, layer.y);
+                    _multiBasePositions = {
+                      for (final l in state.layers)
+                        if (state.effectiveSelectedIds.contains(l.id))
+                          l.id: Offset(l.x, l.y),
+                    };
                   }
                 },
                 onScaleUpdate: (details) {
@@ -588,51 +815,40 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     return;
                   }
 
-                  double nx = (_baseLayerPos.dx + delta.dx / canvasSize.width)
-                      .clamp(0.02, 0.98);
-                  double ny = (_baseLayerPos.dy + delta.dy / canvasSize.height)
-                      .clamp(0.02, 0.98);
-
-                  bool snapX = false;
-                  bool snapY = false;
-                  if ((nx - 0.5).abs() < 0.022) {
-                    nx = 0.5;
-                    snapX = true;
-                  }
-                  if ((ny - 0.5).abs() < 0.022) {
-                    ny = 0.5;
-                    snapY = true;
-                  }
-                  if ((snapX && !_snapCenterX) || (snapY && !_snapCenterY)) {
-                    HapticFeedback.selectionClick();
-                  }
-                  if (snapX != _snapCenterX || snapY != _snapCenterY) {
-                    setState(() {
-                      _snapCenterX = snapX;
-                      _snapCenterY = snapY;
-                    });
-                  }
-
-                  final nextScale = (_baseScale * details.scale).clamp(0.2, 5.0);
-                  final nextRot = _baseRotation + details.rotation;
-
-                  notifier.updateLayer(
-                    layer.id,
-                    (l) => l.copyWith(
-                      x: nx,
-                      y: ny,
-                      scale: nextScale,
-                      rotation: nextRot,
-                    ),
-                    commit: false,
+                  final snapped = _applyMagneticSnap(
+                    rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
+                    rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,
+                    boxSize: box,
+                    canvasSize: canvasSize,
                   );
+
+                  if (isMulti) {
+                    final snappedDx = snapped.dx - _baseLayerPos.dx;
+                    final snappedDy = snapped.dy - _baseLayerPos.dy;
+                    notifier.moveSelectedLayersBy(
+                      snappedDx,
+                      snappedDy,
+                      basePositions: _multiBasePositions,
+                      commit: false,
+                    );
+                  } else {
+                    final nextScale = (_baseScale * details.scale).clamp(0.2, 5.0);
+                    final nextRot = _baseRotation + details.rotation;
+                    notifier.updateLayer(
+                      layer.id,
+                      (l) => l.copyWith(
+                        x: snapped.dx,
+                        y: snapped.dy,
+                        scale: nextScale,
+                        rotation: nextRot,
+                      ),
+                      commit: false,
+                    );
+                  }
                 },
                 onScaleEnd: (_) {
                   if (layer.locked) return;
-                  setState(() {
-                    _snapCenterX = false;
-                    _snapCenterY = false;
-                  });
+                  _clearSnapGuides();
                   notifier.commitTransientEdit(
                     isInnerCrop ? 'Inner Photo Crop' : 'Transform Layer',
                   );
@@ -667,122 +883,188 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               ),
             ),
 
-            // 4 CORNER RESIZE HANDLES + 4 EDGE FRAME HANDLES + ROTATION HANDLE
+            // 4 CORNER HANDLES + 4 ANCHORED EDGE HANDLES + ROTATE & REMOTE MOVE HANDLES
             if (!layer.locked && !isInnerCrop) ...[
-              // Corner Handles (proportional scale)
+              // Corner Handles
               Positioned(
-                left: handlePadX - 18,
+                left: boxLeftInTotal - 18,
                 top: handlePadTop - 18,
                 child: _buildCornerResizeHandle(layer, canvasSize),
               ),
               Positioned(
-                right: handlePadX - 18,
+                left: boxLeftInTotal + box.width - 18,
                 top: handlePadTop - 18,
                 child: _buildCornerResizeHandle(layer, canvasSize),
               ),
               Positioned(
-                left: handlePadX - 18,
+                left: boxLeftInTotal - 18,
                 top: handlePadTop + box.height - 18,
                 child: _buildCornerResizeHandle(layer, canvasSize),
               ),
               Positioned(
-                right: handlePadX - 18,
+                left: boxLeftInTotal + box.width - 18,
                 top: handlePadTop + box.height - 18,
                 child: _buildCornerResizeHandle(layer, canvasSize, primary: true),
               ),
 
-              // Edge Handles (independent Width & Height frame cropping, opposite edge anchored!)
+              // Anchored Edge Handles
               if (supportsEdgeResize && box.width > 74 && box.height > 74) ...[
-                // Right edge (anchors left edge)
                 Positioned(
-                  right: handlePadX - 14,
+                  left: boxLeftInTotal + box.width - 14,
                   top: handlePadTop + box.height / 2 - 18,
                   child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
                       horizontal: true, sign: 1),
                 ),
-                // Left edge (anchors right edge)
                 Positioned(
-                  left: handlePadX - 14,
+                  left: boxLeftInTotal - 14,
                   top: handlePadTop + box.height / 2 - 18,
                   child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
                       horizontal: true, sign: -1),
                 ),
-                // Bottom edge (anchors top edge)
                 Positioned(
-                  left: handlePadX + box.width / 2 - 18,
+                  left: boxLeftInTotal + box.width / 2 - 18,
                   top: handlePadTop + box.height - 14,
                   child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
                       horizontal: false, sign: 1),
                 ),
-                // Top edge (anchors bottom edge)
                 Positioned(
-                  left: handlePadX + box.width / 2 - 18,
+                  left: boxLeftInTotal + box.width / 2 - 18,
                   top: handlePadTop - 14,
                   child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
                       horizontal: false, sign: -1),
                 ),
               ],
 
-              // Stem + 360° Rotation handle
+              // ---- CANVA-STYLE BOTTOM HANDLES: ROTATE (↻) + REMOTE MOVE (✥) ----
               Positioned(
-                left: totalW / 2 - 1,
-                top: handlePadTop + box.height,
-                width: 2,
-                height: 16,
-                child: Container(color: AppColors.primaryViolet),
-              ),
-              Positioned(
-                left: totalW / 2 - 20,
+                left: totalW / 2 - 46,
                 top: handlePadTop + box.height + 12,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (details) {
-                    HapticFeedback.selectionClick();
-                    notifier.beginTransientEdit();
-                    _layerGlobalCenter = _computeLayerGlobalCenter(layer, canvasSize);
-                    final v = details.globalPosition - _layerGlobalCenter;
-                    _handleStartAngle = math.atan2(v.dy, v.dx);
-                    _handleStartRotation = layer.rotation;
-                  },
-                  onPanUpdate: (details) {
-                    final v = details.globalPosition - _layerGlobalCenter;
-                    final currentAngle = math.atan2(v.dy, v.dx);
-                    double nextRot =
-                        _handleStartRotation + (currentAngle - _handleStartAngle);
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Rotate Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (details) {
+                        HapticFeedback.selectionClick();
+                        notifier.beginTransientEdit();
+                        _layerGlobalCenter =
+                            _computeLayerGlobalCenter(layer, canvasSize);
+                        final v = details.globalPosition - _layerGlobalCenter;
+                        _handleStartAngle = math.atan2(v.dy, v.dx);
+                        _handleStartRotation = layer.rotation;
+                      },
+                      onPanUpdate: (details) {
+                        final v = details.globalPosition - _layerGlobalCenter;
+                        final currentAngle = math.atan2(v.dy, v.dx);
+                        double nextRot =
+                            _handleStartRotation + (currentAngle - _handleStartAngle);
 
-                    const snapStep = math.pi / 2;
-                    final nearest = (nextRot / snapStep).round() * snapStep;
-                    if ((nextRot - nearest).abs() < 0.06) {
-                      nextRot = nearest;
-                    }
+                        const snapStep = math.pi / 2;
+                        final nearest = (nextRot / snapStep).round() * snapStep;
+                        if ((nextRot - nearest).abs() < 0.06) {
+                          nextRot = nearest;
+                        }
 
-                    notifier.updateLayer(
-                      layer.id,
-                      (l) => l.copyWith(rotation: nextRot),
-                      commit: false,
-                    );
-                  },
-                  onPanEnd: (_) => notifier.commitTransientEdit('Rotate Layer'),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    alignment: Alignment.center,
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        gradient: AppColors.primaryGradient,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2),
-                        boxShadow: AppColors.primaryGlow(opacity: 0.45, blur: 10),
-                      ),
-                      child: const Icon(
-                        Icons.rotate_right_rounded,
-                        size: 17,
-                        color: Colors.white,
+                        notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(rotation: nextRot),
+                          commit: false,
+                        );
+                      },
+                      onPanEnd: (_) => notifier.commitTransientEdit('Rotate Layer'),
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            gradient: AppColors.primaryGradient,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: AppColors.primaryGlow(opacity: 0.42, blur: 10),
+                          ),
+                          child: const Icon(
+                            Icons.rotate_right_rounded,
+                            size: 17,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+
+                    // CANVA-STYLE REMOTE MOVE HANDLE (✥ — move from a distance!)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (details) {
+                        HapticFeedback.lightImpact();
+                        notifier.beginTransientEdit();
+                        _startFocal = details.globalPosition;
+                        _baseLayerPos = Offset(layer.x, layer.y);
+                        _multiBasePositions = {
+                          for (final l in state.layers)
+                            if (state.effectiveSelectedIds.contains(l.id))
+                              l.id: Offset(l.x, l.y),
+                        };
+                      },
+                      onPanUpdate: (details) {
+                        final delta = details.globalPosition - _startFocal;
+                        final snapped = _applyMagneticSnap(
+                          rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
+                          rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,
+                          boxSize: box,
+                          canvasSize: canvasSize,
+                        );
+                        if (isMulti) {
+                          notifier.moveSelectedLayersBy(
+                            snapped.dx - _baseLayerPos.dx,
+                            snapped.dy - _baseLayerPos.dy,
+                            basePositions: _multiBasePositions,
+                            commit: false,
+                          );
+                        } else {
+                          notifier.updateLayer(
+                            layer.id,
+                            (l) => l.copyWith(x: snapped.dx, y: snapped.dy),
+                            commit: false,
+                          );
+                        }
+                      },
+                      onPanEnd: (_) {
+                        _clearSnapGuides();
+                        notifier.commitTransientEdit('Move Layer');
+                      },
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            gradient: AppColors.tealGradient,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.secondaryTeal.withValues(alpha: 0.45),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.open_with_rounded,
+                            size: 17,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -911,7 +1193,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     );
   }
 
-  Widget _buildFloatingMiniBar({
+  /// Flexible Smart Floating Mini-Bar:
+  /// - Auto-docks in the clean top margin outside the white artboard when the
+  ///   element is near the top/center so it NEVER covers the design!
+  /// - Can also be freely dragged anywhere by its grip handle.
+  Widget _buildFlexibleMiniBar({
+    required EditorState state,
     required EditorLayer layer,
     required Size canvasSize,
     required double scaleFactor,
@@ -923,14 +1210,29 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
     final cx = pad + layer.x * canvasSize.width;
     final cy = pad + layer.y * canvasSize.height;
+    final isMulti = state.selectedCount > 1;
 
-    const double barW = 228.0;
+    const double barW = 264.0;
     const double barH = 42.0;
-    final halfExtent = math.max(box.width, box.height) / 2;
-    final double left =
-        (cx - barW / 2).clamp(6.0, math.max(6.0, stageW - barW - 6.0)).toDouble();
-    final double top =
-        (cy - halfExtent - barH - 14).clamp(4.0, math.max(4.0, stageH - barH - 4.0)).toDouble();
+
+    // Smart auto-placement:
+    // 1. Prefer docking cleanly in the dark margin ABOVE the white artboard (top: 2)
+    //    if the layer is in the upper 65% of the canvas so neighboring photos stay 100% uncovered!
+    // 2. If the layer is in the bottom third, place safely ABOVE it (or dock top if tall).
+    final halfH = box.height / 2;
+    double autoTop;
+    if (layer.y < 0.65 || (cy - halfH - barH - 14) < pad + 6) {
+      autoTop = 2.0; // Cleanly outside the white canvas at the top!
+    } else {
+      autoTop = cy - halfH - barH - 14;
+    }
+
+    final double left = (cx - barW / 2 + _miniBarDragOffset.dx)
+        .clamp(4.0, math.max(4.0, stageW - barW - 4.0))
+        .toDouble();
+    final double top = (autoTop + _miniBarDragOffset.dy)
+        .clamp(2.0, math.max(2.0, stageH - barH - 2.0))
+        .toDouble();
 
     return Positioned(
       left: left,
@@ -939,14 +1241,19 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         color: Colors.transparent,
         child: Container(
           height: barH,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 5),
           decoration: BoxDecoration(
             color: AppColors.darkElevated.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(99),
-            border: Border.all(color: Colors.white24, width: 1.2),
+            border: Border.all(
+              color: state.multiSelectMode
+                  ? AppColors.secondaryTeal
+                  : Colors.white24,
+              width: 1.2,
+            ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.42),
+                color: Colors.black.withValues(alpha: 0.45),
                 blurRadius: 14,
                 offset: const Offset(0, 4),
               ),
@@ -955,7 +1262,23 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (layer.type == LayerType.text)
+              // Drag grip to move the mini-bar anywhere out of the way
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (d) {
+                  setState(() => _miniBarDragOffset += d.delta);
+                },
+                child: const SizedBox(
+                  width: 24,
+                  height: 36,
+                  child: Icon(
+                    Icons.drag_indicator_rounded,
+                    size: 16,
+                    color: Colors.white38,
+                  ),
+                ),
+              ),
+              if (!isMulti && layer.type == LayerType.text)
                 _miniBarButton(
                   icon: Icons.edit_rounded,
                   tooltip: 'Edit',
@@ -965,7 +1288,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     widget.onEditSelectedText?.call();
                   },
                 ),
-              if (layer.type == LayerType.image) ...[
+              if (!isMulti && layer.type == LayerType.image) ...[
                 if (layer.imagePath != null)
                   _miniBarButton(
                     icon: Icons.crop_rounded,
@@ -986,12 +1309,39 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   },
                 ),
               ],
+              // Multi-Select Toggle Button (with selected count!)
+              _miniBarButton(
+                icon: Icons.checklist_rounded,
+                tooltip: 'Multi-Select',
+                color: (state.multiSelectMode || isMulti)
+                    ? AppColors.secondaryTeal
+                    : Colors.white70,
+                badge: isMulti ? '${state.selectedCount}' : null,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  notifier.toggleMultiSelectMode();
+                },
+              ),
+              if (isMulti)
+                _miniBarButton(
+                  icon: Icons.group_work_outlined,
+                  tooltip: 'Group',
+                  color: AppColors.primaryPink,
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    notifier.groupSelectedLayers();
+                  },
+                ),
               _miniBarButton(
                 icon: Icons.content_copy_rounded,
                 tooltip: 'Duplicate',
                 onTap: () {
                   HapticFeedback.lightImpact();
-                  notifier.duplicateLayer(layer.id);
+                  if (isMulti) {
+                    notifier.duplicateSelectedLayers();
+                  } else {
+                    notifier.duplicateLayer(layer.id);
+                  }
                 },
               ),
               _miniBarButton(
@@ -1012,7 +1362,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 color: AppColors.danger,
                 onTap: () {
                   HapticFeedback.mediumImpact();
-                  notifier.deleteLayer(layer.id);
+                  if (isMulti) {
+                    notifier.deleteSelectedLayers();
+                  } else {
+                    notifier.deleteLayer(layer.id);
+                  }
                 },
               ),
             ],
@@ -1027,6 +1381,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required String tooltip,
     required VoidCallback onTap,
     Color color = Colors.white,
+    String? badge,
   }) {
     return InkWell(
       onTap: onTap,
@@ -1034,9 +1389,34 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       child: Tooltip(
         message: tooltip,
         child: SizedBox(
-          width: 38,
+          width: 35,
           height: 36,
-          child: Icon(icon, size: 19, color: color),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Icon(icon, size: 18, color: color),
+              if (badge != null)
+                Positioned(
+                  top: 3,
+                  right: 2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondaryTeal,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      badge,
+                      style: const TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.black,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1118,7 +1498,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       );
     }
 
-    // Only apply canvas-wide ColorFilter if there are no photo layers (e.g. templates/shapes)
     if (!hasPhotoLayers && state.baseImagePath == null) {
       content = ColorFiltered(
         colorFilter: ColorFilter.matrix(matrix),
@@ -1290,33 +1669,74 @@ class _GridRulerPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class _SnapGuidesPainter extends CustomPainter {
+class _MagneticSnapGuidesPainter extends CustomPainter {
   final bool centerX;
   final bool centerY;
-  const _SnapGuidesPainter({required this.centerX, required this.centerY});
+  final bool leftEdge;
+  final bool rightEdge;
+  final bool topEdge;
+  final bool bottomEdge;
+
+  const _MagneticSnapGuidesPainter({
+    required this.centerX,
+    required this.centerY,
+    required this.leftEdge,
+    required this.rightEdge,
+    required this.topEdge,
+    required this.bottomEdge,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
+    final centerPaint = Paint()
       ..color = AppColors.secondaryTeal
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.6;
+    final edgePaint = Paint()
+      ..color = AppColors.primaryPink
+      ..strokeWidth = 3.0;
+
     if (centerX) {
       canvas.drawLine(
         Offset(size.width / 2, 0),
         Offset(size.width / 2, size.height),
-        p,
+        centerPaint,
       );
     }
     if (centerY) {
       canvas.drawLine(
         Offset(0, size.height / 2),
         Offset(size.width, size.height / 2),
-        p,
+        centerPaint,
+      );
+    }
+    if (leftEdge) {
+      canvas.drawLine(Offset(1.5, 0), Offset(1.5, size.height), edgePaint);
+    }
+    if (rightEdge) {
+      canvas.drawLine(
+        Offset(size.width - 1.5, 0),
+        Offset(size.width - 1.5, size.height),
+        edgePaint,
+      );
+    }
+    if (topEdge) {
+      canvas.drawLine(Offset(0, 1.5), Offset(size.width, 1.5), edgePaint);
+    }
+    if (bottomEdge) {
+      canvas.drawLine(
+        Offset(0, size.height - 1.5),
+        Offset(size.width, size.height - 1.5),
+        edgePaint,
       );
     }
   }
 
   @override
-  bool shouldRepaint(covariant _SnapGuidesPainter oldDelegate) =>
-      oldDelegate.centerX != centerX || oldDelegate.centerY != centerY;
+  bool shouldRepaint(covariant _MagneticSnapGuidesPainter oldDelegate) =>
+      oldDelegate.centerX != centerX ||
+      oldDelegate.centerY != centerY ||
+      oldDelegate.leftEdge != leftEdge ||
+      oldDelegate.rightEdge != rightEdge ||
+      oldDelegate.topEdge != topEdge ||
+      oldDelegate.bottomEdge != bottomEdge;
 }

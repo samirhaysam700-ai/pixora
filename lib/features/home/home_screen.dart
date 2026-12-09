@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -346,25 +347,51 @@ class HomeScreen extends ConsumerWidget {
                           child: Column(
                             children: [
                               Expanded(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Color(p.accentColor),
-                                        AppColors.primaryViolet.withValues(alpha: 0.75),
-                                      ],
-                                    ),
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      '${p.canvasWidth}×${p.canvasHeight}',
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (p.thumbnailPath != null &&
+                                        File(p.thumbnailPath!).existsSync())
+                                      Image.file(
+                                        File(p.thumbnailPath!),
+                                        key: ValueKey(
+                                            '${p.id}_${p.updatedAt.millisecondsSinceEpoch}'),
+                                        fit: BoxFit.cover,
+                                      )
+                                    else
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              Color(p.accentColor),
+                                              AppColors.primaryViolet
+                                                  .withValues(alpha: 0.75),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    Positioned(
+                                      bottom: 6,
+                                      left: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.55),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          '${p.canvasWidth}×${p.canvasHeight}',
+                                          textDirection: TextDirection.ltr,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
                               ),
                               Padding(

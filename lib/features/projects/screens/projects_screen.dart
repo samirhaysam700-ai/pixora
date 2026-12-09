@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -118,27 +119,53 @@ class ProjectsScreen extends ConsumerWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Expanded(
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: [
-                                            Color(p.accentColor),
-                                            AppColors.primaryViolet.withValues(alpha: 0.7),
-                                          ],
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
-                                        ),
-                                      ),
-                                      child: Center(
-                                        child: Text(
-                                          '${p.canvasWidth}×${p.canvasHeight}',
-                                          style: const TextStyle(
-                                            color: Colors.white70,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 12,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        if (p.thumbnailPath != null &&
+                                            File(p.thumbnailPath!).existsSync())
+                                          Image.file(
+                                            File(p.thumbnailPath!),
+                                            key: ValueKey(
+                                                '${p.id}_${p.updatedAt.millisecondsSinceEpoch}'),
+                                            fit: BoxFit.cover,
+                                          )
+                                        else
+                                          Container(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                colors: [
+                                                  Color(p.accentColor),
+                                                  AppColors.primaryViolet
+                                                      .withValues(alpha: 0.7),
+                                                ],
+                                                begin: Alignment.topLeft,
+                                                end: Alignment.bottomRight,
+                                              ),
+                                            ),
+                                          ),
+                                        Positioned(
+                                          bottom: 8,
+                                          left: 8,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black.withValues(alpha: 0.58),
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              '${p.canvasWidth}×${p.canvasHeight}',
+                                              textDirection: TextDirection.ltr,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 10,
+                                              ),
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                      ],
                                     ),
                                   ),
                                   Padding(
