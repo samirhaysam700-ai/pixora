@@ -553,7 +553,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         ),
         BottomBarToolItem(
           id: 'shp_fx',
-          label: s.effects,
+          label: s.isAr ? 'تأثيرات' : 'Effects',
           icon: Icons.auto_awesome_rounded,
           active: isTabActive(2),
           onTap: () => _openContextualTab(2),
@@ -596,7 +596,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       ),
       BottomBarToolItem(
         id: 'stk_fx',
-        label: s.effects,
+        label: s.isAr ? 'تأثيرات' : 'Effects',
         icon: Icons.auto_awesome_rounded,
         active: isTabActive(1),
         onTap: () => _openContextualTab(1),

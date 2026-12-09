@@ -1506,7 +1506,7 @@ class _ContextualPropertiesPanelState
           tabs: [
             (s.isAr ? 'التعبئة والتدرج' : 'Fill', 0),
             (s.isAr ? 'الحدود والزوايا' : 'Stroke & Radius', 1),
-            (s.effects, 2),
+            (s.isAr ? 'تأثيرات' : 'Effects', 2),
             (s.isAr ? 'تحريك' : 'Nudge', 3),
             (s.isAr ? 'العنصر' : 'Element', 4),
           ],
@@ -1736,7 +1736,7 @@ class _ContextualPropertiesPanelState
           title: s.isAr ? 'خصائص الملصق' : 'Sticker',
           tabs: [
             (s.isAr ? 'اللون والمظهر' : 'Color & Style', 0),
-            (s.effects, 1),
+            (s.isAr ? 'تأثيرات' : 'Effects', 1),
             (s.isAr ? 'تحريك' : 'Nudge', 2),
             (s.isAr ? 'العنصر' : 'Element', 3),
           ],
