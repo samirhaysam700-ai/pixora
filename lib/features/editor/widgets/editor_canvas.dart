@@ -66,7 +66,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   double _innerBaseScale = 1.0;
   Offset _innerBaseOffset = Offset.zero;
 
-  // Handle resize/rotate scratch + live floating dimension tooltip state
+  // Handle move/resize/rotate scratch + live floating dimension tooltip state
+  bool _isMovingLayer = false;
   bool _isResizingHandle = false;
   bool _isRotatingHandle = false;
   bool _showingPinchPagesHint = false;
@@ -702,11 +703,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     return Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        // 5. Flexible, Smart-Positioned, Zoom-Free Floating Mini-Bar
+                        // 5. Minimal Canva-Style Floating Mini-Bar (hides automatically while moving, resizing, or rotating!)
                         if (!isDrawMode &&
                             selectedLayer != null &&
                             selectedLayer.visible &&
                             state.innerCropLayerId != selectedLayer.id &&
+                            !_isMovingLayer &&
                             !_isResizingHandle &&
                             !_isRotatingHandle)
                           _buildFlexibleMiniBar(
@@ -721,6 +723,97 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             viewMatrix: viewMatrix,
                             viewW: viewW,
                             viewH: viewH,
+                          ),
+
+                        // 5b. Quick Floating Paste Pill whenever clipboard has cut/copied item(s) and nothing is selected
+                        if (!isDrawMode &&
+                            selectedLayer == null &&
+                            notifier.hasClipboardLayers)
+                          Positioned(
+                            top: 12,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Material(
+                                color: Colors.transparent,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppColors.cardSurface(
+                                      Theme.of(context).brightness ==
+                                          Brightness.dark,
+                                    ).withValues(alpha: 0.96),
+                                    borderRadius: BorderRadius.circular(99),
+                                    border: Border.all(
+                                      color: AppColors.primaryViolet
+                                          .withValues(alpha: 0.45),
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.16),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(99),
+                                        onTap: () {
+                                          HapticFeedback.lightImpact();
+                                          notifier.pasteClipboardLayers();
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 8,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.content_paste_rounded,
+                                                size: 16,
+                                                color: AppColors.primaryViolet,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                s.isAr ? 'لصق هنا' : 'Paste here',
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: AppColors.primaryViolet,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(99),
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          notifier.clearClipboard();
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(8),
+                                          child: Icon(
+                                            Icons.close_rounded,
+                                            size: 15,
+                                            color: AppColors.textMuted(
+                                              Theme.of(context).brightness ==
+                                                  Brightness.dark,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
 
                         // 6. Live Zoom-Free Floating Dimensions / Angle Tooltip while Resizing or Rotating!
@@ -1225,6 +1318,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ? null
                     : (details) {
                         if (layer.locked) return;
+                        setState(() => _isMovingLayer = true);
                         notifier.beginTransientEdit();
                         _startFocal = details.globalPosition;
                         _baseLayerPos = Offset(layer.x, layer.y);
@@ -1269,9 +1363,20 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 onPanEnd: isInnerCrop
                     ? null
                     : (_) {
+                        if (_isMovingLayer) {
+                          setState(() => _isMovingLayer = false);
+                        }
                         if (layer.locked) return;
                         _clearSnapGuides();
                         notifier.commitTransientEdit('Move Layer');
+                      },
+                onPanCancel: isInnerCrop
+                    ? null
+                    : () {
+                        if (_isMovingLayer) {
+                          setState(() => _isMovingLayer = false);
+                        }
+                        _clearSnapGuides();
                       },
                 onScaleStart: isInnerCrop
                     ? (details) {
@@ -1539,6 +1644,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       behavior: HitTestBehavior.opaque,
                       onPanStart: (details) {
                         HapticFeedback.lightImpact();
+                        setState(() => _isMovingLayer = true);
                         notifier.beginTransientEdit();
                         _startFocal = details.globalPosition;
                         _baseLayerPos = Offset(layer.x, layer.y);
@@ -1578,8 +1684,17 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         }
                       },
                       onPanEnd: (_) {
+                        if (_isMovingLayer) {
+                          setState(() => _isMovingLayer = false);
+                        }
                         _clearSnapGuides();
                         notifier.commitTransientEdit('Move Layer');
+                      },
+                      onPanCancel: () {
+                        if (_isMovingLayer) {
+                          setState(() => _isMovingLayer = false);
+                        }
+                        _clearSnapGuides();
                       },
                       child: Container(
                         width: 42,
@@ -2262,8 +2377,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
     final isMulti = state.selectedCount > 1;
     final iconDefault = AppColors.textPrimary(isDark);
+    final s = AppStrings.of(context);
 
-    const double barW = 264.0;
+    // Compact Canva-style floating pill: ONLY Lock, Duplicate, Delete, and 3-dot More (⋮)
+    const double barW = 160.0;
     const double barH = 42.0;
 
     final vTop = vTopLeft.dy;
@@ -2313,144 +2430,677 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {}, // Absorb taps on pill padding so empty-canvas tap doesn't fire through it
+        onPanUpdate: (d) {
+          setState(() => _miniBarDragOffset += d.delta);
+        },
         child: Material(
           color: Colors.transparent,
           child: Container(
-          height: barH,
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          decoration: BoxDecoration(
-            color: AppColors.cardSurface(isDark).withValues(alpha: 0.98),
-            borderRadius: BorderRadius.circular(99),
-            border: Border.all(
-              color: state.multiSelectMode
-                  ? AppColors.primaryViolet
-                  : AppColors.borderSubtle(isDark),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.14),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
+            height: barH,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: AppColors.cardSurface(isDark).withValues(alpha: 0.98),
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(
+                color: state.multiSelectMode
+                    ? AppColors.primaryViolet
+                    : AppColors.borderSubtle(isDark),
+                width: 1.2,
               ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Drag grip to move the mini-bar anywhere out of the way
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanUpdate: (d) {
-                  setState(() => _miniBarDragOffset += d.delta);
-                },
-                child: SizedBox(
-                  width: 24,
-                  height: 36,
-                  child: Icon(
-                    Icons.drag_indicator_rounded,
-                    size: 16,
-                    color: AppColors.textMuted(isDark).withValues(alpha: 0.6),
-                  ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.14),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
                 ),
-              ),
-              if (!isMulti && layer.type == LayerType.text)
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 1. Lock / Unlock
                 _miniBarButton(
-                  icon: Icons.edit_rounded,
-                  tooltip: 'Edit',
-                  color: AppColors.primaryViolet,
+                  icon:
+                      layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  tooltip: s.isAr ? 'قفل' : 'Lock',
+                  color: layer.locked ? AppColors.proGold : iconDefault,
                   onTap: () {
-                    HapticFeedback.lightImpact();
-                    widget.onEditSelectedText?.call();
+                    HapticFeedback.selectionClick();
+                    notifier.updateLayer(
+                      layer.id,
+                      (l) => l.copyWith(locked: !l.locked),
+                    );
                   },
                 ),
-              if (!isMulti && layer.type == LayerType.image) ...[
-                if (layer.imagePath != null)
-                  _miniBarButton(
-                    icon: Icons.crop_rounded,
-                    tooltip: 'Inner Crop',
-                    color: AppColors.primaryViolet,
-                    onTap: () {
-                      HapticFeedback.mediumImpact();
-                      notifier.enterInnerCrop(layer.id);
-                    },
-                  ),
+                // 2. Duplicate (Copy)
                 _miniBarButton(
-                  icon: Icons.photo_library_outlined,
-                  tooltip: 'Replace',
+                  icon: Icons.content_copy_rounded,
+                  tooltip: s.isAr ? 'نسخ' : 'Duplicate',
                   color: iconDefault,
                   onTap: () {
                     HapticFeedback.lightImpact();
-                    _pickPhotoIntoLayer(layer);
+                    if (isMulti) {
+                      notifier.duplicateSelectedLayers();
+                    } else {
+                      notifier.duplicateLayer(layer.id);
+                    }
+                  },
+                ),
+                // 3. Delete
+                _miniBarButton(
+                  icon: Icons.delete_outline_rounded,
+                  tooltip: s.isAr ? 'حذف' : 'Delete',
+                  color: AppColors.danger,
+                  onTap: () {
+                    HapticFeedback.mediumImpact();
+                    if (isMulti) {
+                      notifier.deleteSelectedLayers();
+                    } else {
+                      notifier.deleteLayer(layer.id);
+                    }
+                  },
+                ),
+                // 4. More (⋮ vertical 3 dots -> opens Canva-style full options menu)
+                _miniBarButton(
+                  icon: Icons.more_vert_rounded,
+                  tooltip: s.isAr ? 'المزيد' : 'More',
+                  color: iconDefault,
+                  badge: isMulti ? '${state.selectedCount}' : null,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _showLayerMoreSheet(layer, isMulti, s, isDark);
                   },
                 ),
               ],
-              // Multi-Select Toggle Button (with selected count!)
-              _miniBarButton(
-                icon: Icons.checklist_rounded,
-                tooltip: 'Multi-Select',
-                color: (state.multiSelectMode || isMulti)
-                    ? AppColors.primaryViolet
-                    : AppColors.textMuted(isDark),
-                badge: isMulti ? '${state.selectedCount}' : null,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  notifier.toggleMultiSelectMode();
-                },
-              ),
-              if (isMulti)
-                _miniBarButton(
-                  icon: Icons.group_work_outlined,
-                  tooltip: 'Group',
-                  color: AppColors.primaryPink,
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    notifier.groupSelectedLayers();
-                  },
-                ),
-              _miniBarButton(
-                icon: Icons.content_copy_rounded,
-                tooltip: 'Duplicate',
-                color: iconDefault,
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  if (isMulti) {
-                    notifier.duplicateSelectedLayers();
-                  } else {
-                    notifier.duplicateLayer(layer.id);
-                  }
-                },
-              ),
-              _miniBarButton(
-                icon: layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                tooltip: 'Lock',
-                color: layer.locked ? AppColors.proGold : iconDefault,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  notifier.updateLayer(
-                    layer.id,
-                    (l) => l.copyWith(locked: !l.locked),
-                  );
-                },
-              ),
-              _miniBarButton(
-                icon: Icons.delete_outline_rounded,
-                tooltip: 'Delete',
-                color: AppColors.danger,
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  if (isMulti) {
-                    notifier.deleteSelectedLayers();
-                  } else {
-                    notifier.deleteLayer(layer.id);
-                  }
-                },
-              ),
-            ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  /// Canva-style "More (⋮)" bottom sheet with Copy, Cut, Paste, Duplicate,
+  /// element-specific actions, Layer Order, Page Alignment, Multi-Select, Group, Hide, Lock & Delete.
+  void _showLayerMoreSheet(
+    EditorLayer layer,
+    bool isMulti,
+    AppStrings s,
+    bool isDark,
+  ) {
+    final notifier = ref.read(editorProvider.notifier);
+    final state = ref.read(editorProvider);
+    final hasClip = notifier.hasClipboardLayers;
+
+    void showToast(String msg) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+          decoration: BoxDecoration(
+            color: AppColors.cardSurface(isDark),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.borderSubtle(isDark),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Text(
+                        s.isAr ? 'خيارات العنصر' : 'Element Options',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.textPrimary(isDark),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (isMulti)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryViolet
+                                .withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            s.isAr
+                                ? '${state.selectedCount} عناصر محددة'
+                                : '${state.selectedCount} selected',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primaryViolet,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // 1. CANVA QUICK CLIPBOARD ROW: Copy | Cut | Paste | Duplicate
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _moreQuickCard(
+                          icon: Icons.copy_rounded,
+                          label: s.isAr ? 'نسخ' : 'Copy',
+                          isDark: isDark,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            HapticFeedback.lightImpact();
+                            notifier.copySelectedLayers();
+                            showToast(
+                                s.isAr ? 'تم النسخ للحافظة' : 'Copied');
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _moreQuickCard(
+                          icon: Icons.content_cut_rounded,
+                          label: s.isAr ? 'قص' : 'Cut',
+                          isDark: isDark,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            HapticFeedback.mediumImpact();
+                            notifier.cutSelectedLayers();
+                            showToast(s.isAr ? 'تم القص' : 'Cut');
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _moreQuickCard(
+                          icon: Icons.content_paste_rounded,
+                          label: s.isAr ? 'لصق' : 'Paste',
+                          isDark: isDark,
+                          enabled: hasClip,
+                          accent: hasClip,
+                          onTap: hasClip
+                              ? () {
+                                  Navigator.of(ctx).pop();
+                                  HapticFeedback.lightImpact();
+                                  notifier.pasteClipboardLayers();
+                                  showToast(s.isAr ? 'تم اللصق' : 'Pasted');
+                                }
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _moreQuickCard(
+                          icon: Icons.control_point_duplicate_rounded,
+                          label: s.isAr ? 'تكرار' : 'Duplicate',
+                          isDark: isDark,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            HapticFeedback.lightImpact();
+                            if (isMulti) {
+                              notifier.duplicateSelectedLayers();
+                            } else {
+                              notifier.duplicateLayer(layer.id);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 2. LAYER ORDER SECTION (Front / Forward / Backward / Back)
+                  if (!isMulti) ...[
+                    Text(
+                      s.isAr ? 'ترتيب الطبقة' : 'Layer Order',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textMuted(isDark),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _moreMiniChip(
+                            icon: Icons.vertical_align_top_rounded,
+                            label: s.isAr ? 'للمقدمة' : 'To Front',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.selectionClick();
+                              notifier.bringLayerToFront(layer.id);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _moreMiniChip(
+                            icon: Icons.arrow_upward_rounded,
+                            label: s.isAr ? 'للأمام' : 'Forward',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.selectionClick();
+                              notifier.moveLayerForward(layer.id);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _moreMiniChip(
+                            icon: Icons.arrow_downward_rounded,
+                            label: s.isAr ? 'للخلف' : 'Backward',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.selectionClick();
+                              notifier.moveLayerBackward(layer.id);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _moreMiniChip(
+                            icon: Icons.vertical_align_bottom_rounded,
+                            label: s.isAr ? 'للأسفل' : 'To Back',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.selectionClick();
+                              notifier.sendLayerToBack(layer.id);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // 3. ALIGN TO PAGE SECTION
+                    Text(
+                      s.isAr ? 'محاذاة للصفحة' : 'Align to Page',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textMuted(isDark),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _moreIconBtn(
+                          icon: Icons.align_horizontal_left_rounded,
+                          isDark: isDark,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.alignLayer(layer.id, LayerAlignment.left);
+                          },
+                        ),
+                        _moreIconBtn(
+                          icon: Icons.align_horizontal_center_rounded,
+                          isDark: isDark,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.alignLayer(
+                                layer.id, LayerAlignment.centerH);
+                          },
+                        ),
+                        _moreIconBtn(
+                          icon: Icons.align_horizontal_right_rounded,
+                          isDark: isDark,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.alignLayer(layer.id, LayerAlignment.right);
+                          },
+                        ),
+                        _moreIconBtn(
+                          icon: Icons.align_vertical_top_rounded,
+                          isDark: isDark,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.alignLayer(layer.id, LayerAlignment.top);
+                          },
+                        ),
+                        _moreIconBtn(
+                          icon: Icons.align_vertical_center_rounded,
+                          isDark: isDark,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.alignLayer(
+                                layer.id, LayerAlignment.centerV);
+                          },
+                        ),
+                        _moreIconBtn(
+                          icon: Icons.align_vertical_bottom_rounded,
+                          isDark: isDark,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.alignLayer(
+                                layer.id, LayerAlignment.bottom);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // 4. CONTEXTUAL & FULL ELEMENT SETTINGS LIST
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.chipFill(isDark),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: AppColors.borderSubtle(isDark),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        if (!isMulti && layer.type == LayerType.text)
+                          _moreListTile(
+                            icon: Icons.edit_rounded,
+                            label: s.isAr ? 'تعديل النص' : 'Edit Text',
+                            color: AppColors.primaryViolet,
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              widget.onEditSelectedText?.call();
+                            },
+                          ),
+                        if (!isMulti && layer.type == LayerType.image) ...[
+                          if (layer.imagePath != null)
+                            _moreListTile(
+                              icon: Icons.crop_rounded,
+                              label: s.isAr
+                                  ? 'ضبط الصورة داخل الإطار'
+                                  : 'Adjust Inside Frame',
+                              color: AppColors.primaryViolet,
+                              isDark: isDark,
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                HapticFeedback.mediumImpact();
+                                notifier.enterInnerCrop(layer.id);
+                              },
+                            ),
+                          _moreListTile(
+                            icon: Icons.photo_library_outlined,
+                            label: s.isAr ? 'استبدال الصورة' : 'Replace Photo',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _pickPhotoIntoLayer(layer);
+                            },
+                          ),
+                        ],
+                        _moreListTile(
+                          icon: Icons.checklist_rounded,
+                          label: state.multiSelectMode
+                              ? (s.isAr
+                                  ? 'إنهاء التحديد المتعدد'
+                                  : 'Exit Multi-Select')
+                              : (s.isAr ? 'تحديد متعدد' : 'Select Multiple'),
+                          color: state.multiSelectMode
+                              ? AppColors.primaryViolet
+                              : null,
+                          isDark: isDark,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            HapticFeedback.selectionClick();
+                            notifier.toggleMultiSelectMode();
+                          },
+                        ),
+                        if (isMulti || state.layers.length > 1)
+                          _moreListTile(
+                            icon: Icons.group_work_outlined,
+                            label: s.isAr ? 'تجميع العناصر' : 'Group Elements',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.lightImpact();
+                              notifier.groupSelectedLayers();
+                            },
+                          ),
+                        if (!isMulti)
+                          _moreListTile(
+                            icon: Icons.visibility_off_outlined,
+                            label: s.isAr ? 'إخفاء العنصر' : 'Hide Element',
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.selectionClick();
+                              notifier.updateLayer(
+                                layer.id,
+                                (l) => l.copyWith(visible: false),
+                              );
+                            },
+                          ),
+                        _moreListTile(
+                          icon: layer.locked
+                              ? Icons.lock_open_rounded
+                              : Icons.lock_rounded,
+                          label: layer.locked
+                              ? (s.isAr ? 'فك القفل' : 'Unlock')
+                              : (s.isAr ? 'قفل العنصر' : 'Lock Element'),
+                          color: layer.locked ? AppColors.proGold : null,
+                          isDark: isDark,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            HapticFeedback.selectionClick();
+                            notifier.updateLayer(
+                              layer.id,
+                              (l) => l.copyWith(locked: !l.locked),
+                            );
+                          },
+                        ),
+                        _moreListTile(
+                          icon: Icons.delete_outline_rounded,
+                          label: s.isAr ? 'حذف' : 'Delete',
+                          color: AppColors.danger,
+                          isDark: isDark,
+                          showDivider: false,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            HapticFeedback.mediumImpact();
+                            if (isMulti) {
+                              notifier.deleteSelectedLayers();
+                            } else {
+                              notifier.deleteLayer(layer.id);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _moreQuickCard({
+    required IconData icon,
+    required String label,
+    required bool isDark,
+    VoidCallback? onTap,
+    bool enabled = true,
+    bool accent = false,
+  }) {
+    final fg = !enabled
+        ? AppColors.textMuted(isDark).withValues(alpha: 0.4)
+        : accent
+            ? AppColors.primaryViolet
+            : AppColors.textPrimary(isDark);
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+        decoration: BoxDecoration(
+          color: accent
+              ? AppColors.primaryViolet.withValues(alpha: isDark ? 0.18 : 0.10)
+              : AppColors.chipFill(isDark),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: accent
+                ? AppColors.primaryViolet.withValues(alpha: 0.35)
+                : AppColors.borderSubtle(isDark),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 19, color: fg),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _moreMiniChip({
+    required IconData icon,
+    required String label,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+        decoration: BoxDecoration(
+          color: AppColors.chipFill(isDark),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.borderSubtle(isDark)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: AppColors.textPrimary(isDark)),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary(isDark),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _moreIconBtn({
+    required IconData icon,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 40,
+        decoration: BoxDecoration(
+          color: AppColors.chipFill(isDark),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.borderSubtle(isDark)),
+        ),
+        child: Icon(icon, size: 18, color: AppColors.textPrimary(isDark)),
+      ),
+    );
+  }
+
+  Widget _moreListTile({
+    required IconData icon,
+    required String label,
+    required bool isDark,
+    required VoidCallback onTap,
+    Color? color,
+    bool showDivider = true,
+  }) {
+    final fg = color ?? AppColors.textPrimary(isDark);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              children: [
+                Icon(icon, size: 19, color: fg),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: AppColors.textMuted(isDark).withValues(alpha: 0.55),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            indent: 45,
+            endIndent: 14,
+            color: AppColors.borderSubtle(isDark).withValues(alpha: 0.6),
+          ),
+      ],
     );
   }
 

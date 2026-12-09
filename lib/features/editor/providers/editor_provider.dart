@@ -29,6 +29,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
   final Ref _ref;
   final List<EditorCommand> _undoStack = [];
   final List<EditorCommand> _redoStack = [];
+  List<EditorLayer> _clipboardLayers = const [];
   static const int _maxHistory = 60;
   static const Duration _debounceDelay = Duration(milliseconds: 300);
 
@@ -40,6 +41,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
+  bool get hasClipboardLayers => _clipboardLayers.isNotEmpty;
+  int get clipboardCount => _clipboardLayers.length;
 
   @override
   void dispose() {
@@ -866,6 +869,61 @@ class EditorNotifier extends StateNotifier<EditorState> {
         clearInnerCrop: true,
       ),
     );
+  }
+
+  /// Copies currently selected layer(s) into the in-editor clipboard (works across pages!).
+  void copySelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    _clipboardLayers = state.layers.where((l) => ids.contains(l.id)).toList();
+    state = state.copyWith();
+  }
+
+  /// Cuts currently selected layer(s) into the clipboard and removes them from the current page.
+  void cutSelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    _clipboardLayers = state.layers.where((l) => ids.contains(l.id)).toList();
+    final remaining = state.layers.where((l) => !ids.contains(l.id)).toList();
+    _commit(
+      'Cut Layer',
+      state.copyWith(
+        layers: remaining,
+        clearSelection: true,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
+  /// Pastes copied/cut layer(s) onto the current page cleanly with fresh IDs.
+  void pasteClipboardLayers() {
+    if (_clipboardLayers.isEmpty) return;
+    final pasted = <EditorLayer>[];
+    for (final l in _clipboardLayers) {
+      pasted.add(l.copyWith(
+        id: const Uuid().v4(),
+        isCollageCell: false,
+        x: (l.x + 0.04).clamp(0.1, 0.9),
+        y: (l.y + 0.04).clamp(0.1, 0.9),
+      ));
+    }
+    final pastedIds = pasted.map((p) => p.id).toSet();
+    _commit(
+      'Paste Layer',
+      state.copyWith(
+        layers: [...state.layers, ...pasted],
+        selectedLayerId: pasted.last.id,
+        selectedLayerIds: pastedIds,
+        multiSelectMode: pasted.length > 1,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
+  void clearClipboard() {
+    if (_clipboardLayers.isEmpty) return;
+    _clipboardLayers = const [];
+    state = state.copyWith();
   }
 
   void deleteSelectedLayers() {
