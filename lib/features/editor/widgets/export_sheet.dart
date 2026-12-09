@@ -1,7 +1,11 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -20,29 +24,31 @@ class ExportSheet extends ConsumerStatefulWidget {
 
 class _ExportSheetState extends ConsumerState<ExportSheet> {
   ExportFormat _format = ExportFormat.png;
-  int _quality = 92;
-  int _scale = 2;
+  int _quality = 100; // Default: 100% Ultra Print Quality!
+  int _scale = 4;     // Default: Ultra 4K Print Quality (300+ DPI)!
   bool _transparent = false;
+  bool _exportAllPagesPdf = true;
   bool _busy = false;
+  String? _progressLabel;
   bool _success = false;
+  File? _savedFile;
   String? _error;
 
   Future<void> _export({required bool share}) async {
     setState(() {
       _busy = true;
       _error = null;
+      _progressLabel = null;
     });
 
     final notifier = ref.read(editorProvider.notifier);
-    final prevBg = ref.read(editorProvider).background;
+    final initialState = ref.read(editorProvider);
+    final prevBg = initialState.background;
+    final prevPageIndex = initialState.currentPageIndex;
 
     try {
-      // Clear selection and optionally set transparent background cleanly
       notifier.selectLayer(null);
-      if (_transparent && _format == ExportFormat.png) {
-        notifier.setBackground(prevBg.copyWith(type: BackgroundType.transparent));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      notifier.exitInnerCrop();
 
       final options = ExportOptions(
         format: _format,
@@ -51,13 +57,58 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         transparentBackground: _transparent,
       );
 
-      final bytes = await ExportService.captureAndEncode(
-        boundaryKey: widget.exportBoundaryKey,
-        options: options,
-      );
+      Uint8List? bytes;
 
-      if (_transparent && _format == ExportFormat.png) {
-        notifier.setBackground(prevBg);
+      // Multi-page Print-Ready PDF export (just like Canva!)
+      if (_format == ExportFormat.pdf &&
+          _exportAllPagesPdf &&
+          initialState.pageCount > 1) {
+        final pagePngs = <Uint8List>[];
+        for (int i = 0; i < initialState.pageCount; i++) {
+          if (mounted) {
+            setState(() {
+              _progressLabel = '${i + 1} / ${initialState.pageCount}';
+            });
+          }
+          notifier.switchToPage(i);
+          notifier.selectLayer(null);
+          await Future<void>.delayed(const Duration(milliseconds: 140));
+          final png = await ExportService.captureCleanPng(
+            boundaryKey: widget.exportBoundaryKey,
+            options: options,
+            designWidth: initialState.canvasWidth,
+            designHeight: initialState.canvasHeight,
+          );
+          if (png != null) pagePngs.add(png);
+        }
+        notifier.switchToPage(prevPageIndex);
+        if (pagePngs.isEmpty) {
+          throw Exception('Could not render PDF pages');
+        }
+        bytes = await ExportService.buildPrintReadyPdf(
+          pagePngList: pagePngs,
+          designWidth: initialState.canvasWidth,
+          designHeight: initialState.canvasHeight,
+          title: initialState.projectName,
+        );
+      } else {
+        if (_transparent && _format == ExportFormat.png) {
+          notifier.setBackground(
+            prevBg.copyWith(type: BackgroundType.transparent),
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 110));
+
+        bytes = await ExportService.captureAndEncode(
+          boundaryKey: widget.exportBoundaryKey,
+          options: options,
+          designWidth: initialState.canvasWidth,
+          designHeight: initialState.canvasHeight,
+        );
+
+        if (_transparent && _format == ExportFormat.png) {
+          notifier.setBackground(prevBg);
+        }
       }
 
       if (bytes == null) {
@@ -69,17 +120,22 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         bytes: bytes,
         options: options,
         projectName: projectName,
-        saveToGallery: !share || _format != ExportFormat.pdf,
+        saveToGallery: _format != ExportFormat.pdf,
       );
 
-      if (file != null && share) {
-        await ExportService.shareFile(file, subject: projectName);
+      if (file != null && (share || _format == ExportFormat.pdf)) {
+        // For PDF, always offer instant share/open/print in addition to saving to Downloads!
+        if (share) {
+          await ExportService.shareFile(file, subject: projectName);
+        }
       }
 
       HapticFeedback.heavyImpact();
       if (mounted) {
         setState(() {
           _busy = false;
+          _progressLabel = null;
+          _savedFile = file;
           _success = true;
         });
       }
@@ -87,9 +143,13 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
       if (_transparent && _format == ExportFormat.png) {
         notifier.setBackground(prevBg);
       }
+      if (ref.read(editorProvider).currentPageIndex != prevPageIndex) {
+        notifier.switchToPage(prevPageIndex);
+      }
       if (mounted) {
         setState(() {
           _busy = false;
+          _progressLabel = null;
           _error = e.toString();
         });
       }
@@ -107,6 +167,16 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
       scaleMultiplier: _scale,
       transparentBackground: _transparent,
     );
+    final targetPx =
+        options.resolveTargetPixels(state.canvasWidth, state.canvasHeight);
+    final cmStr =
+        CanvasPresets.formatCm(state.canvasWidth, state.canvasHeight, s.isAr);
+
+    final tiers = [
+      (1, s.isAr ? 'عالية HD' : 'High HD'),
+      (2, s.isAr ? 'عالية جدًا 2K' : 'Very High 2K'),
+      (4, s.isAr ? 'فائقة للطباعة' : 'Ultra Print'),
+    ];
 
     return Container(
       padding: const EdgeInsets.fromLTRB(22, 12, 22, 28),
@@ -147,30 +217,48 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                       ),
                       const Spacer(),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.primaryViolet.withValues(alpha: 0.2),
+                          color: AppColors.primaryViolet.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
-                          '${s.estimatedSize}: ${options.estimateSizeLabel(state.canvasWidth, state.canvasHeight)}',
+                          '${targetPx.width}×${targetPx.height} px • ${options.estimateSizeLabel(state.canvasWidth, state.canvasHeight)}',
+                          textDirection: TextDirection.ltr,
                           style: const TextStyle(
-                            color: AppColors.secondaryTeal,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryViolet,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 4),
+                  Text(
+                    s.isAr
+                        ? 'مقاس الطباعة الفعلي: $cmStr • دقة 300 DPI بدون حواف بيضاء'
+                        : 'Exact print size: $cmStr • 300 DPI edge-to-edge',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textMuted(isDark),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
 
-                  // Format selector
-                  Text(s.format, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  // Format selector (PNG / JPG / PDF Print)
+                  Text(s.format,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 13)),
                   const SizedBox(height: 8),
                   Row(
                     children: ExportFormat.values.map((f) {
                       final active = _format == f;
+                      final label = f == ExportFormat.pdf
+                          ? (s.isAr ? 'PDF للطباعة' : 'PDF Print')
+                          : f.name.toUpperCase();
                       return Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -183,7 +271,8 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                               duration: AppSpacing.fastAnim,
                               padding: const EdgeInsets.symmetric(vertical: 11),
                               decoration: BoxDecoration(
-                                gradient: active ? AppColors.primaryGradient : null,
+                                gradient:
+                                    active ? AppColors.primaryGradient : null,
                                 color: active ? null : AppColors.chipFill(isDark),
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
@@ -194,12 +283,13 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                               ),
                               alignment: Alignment.center,
                               child: Text(
-                                f.name.toUpperCase(),
+                                label,
                                 style: TextStyle(
                                   color: active
                                       ? Colors.white
                                       : AppColors.textPrimary(isDark),
                                   fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
                                 ),
                               ),
                             ),
@@ -208,25 +298,28 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
-                  // Resolution multiplier (1x, 2x, 4x)
-                  Text(s.resolution, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  // Resolution Quality Tier (Default: Ultra Print 4K!)
+                  Text(s.resolution,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 13)),
                   const SizedBox(height: 8),
                   Row(
-                    children: [1, 2, 4].map((mult) {
-                      final active = _scale == mult;
+                    children: tiers.map((tier) {
+                      final active = _scale == tier.$1;
                       return Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
                           child: GestureDetector(
                             onTap: () {
                               HapticFeedback.selectionClick();
-                              setState(() => _scale = mult);
+                              setState(() => _scale = tier.$1);
                             },
                             child: AnimatedContainer(
                               duration: AppSpacing.fastAnim,
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 10, horizontal: 4),
                               decoration: BoxDecoration(
                                 color: active
                                     ? AppColors.primaryViolet
@@ -241,12 +334,15 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                               ),
                               alignment: Alignment.center,
                               child: Text(
-                                '${mult}x',
+                                tier.$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: active
                                       ? AppColors.primaryViolet
                                       : AppColors.textPrimary(isDark),
                                   fontWeight: FontWeight.w800,
+                                  fontSize: 11.5,
                                 ),
                               ),
                             ),
@@ -255,36 +351,56 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
 
-                  // Quality slider
-                  Row(
-                    children: [
-                      Text('${s.quality}: $_quality%',
-                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                      Expanded(
-                        child: Slider(
-                          value: _quality.toDouble(),
-                          min: 50,
-                          max: 100,
-                          onChanged: (v) => setState(() => _quality = v.round()),
+                  // JPG Quality slider (only relevant for JPG; PNG & PDF are always 100% lossless!)
+                  if (_format == ExportFormat.jpg)
+                    Row(
+                      children: [
+                        Text('${s.quality}: $_quality%',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13)),
+                        Expanded(
+                          child: Slider(
+                            value: _quality.toDouble(),
+                            min: 60,
+                            max: 100,
+                            onChanged: (v) =>
+                                setState(() => _quality = v.round()),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
 
                   // Transparent background switch for PNG
                   if (_format == ExportFormat.png)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: Text(s.transparent, style: const TextStyle(fontSize: 13.5)),
+                      title: Text(s.transparent,
+                          style: const TextStyle(fontSize: 13.5)),
                       value: _transparent,
                       onChanged: (v) => setState(() => _transparent = v),
                     ),
 
+                  // Export all pages switch for multi-page PDF
+                  if (_format == ExportFormat.pdf && state.pageCount > 1)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        s.isAr
+                            ? 'تصدير كل الصفحات (${state.pageCount} صفحات) في ملف PDF واحد'
+                            : 'Export all ${state.pageCount} pages into one PDF',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      value: _exportAllPagesPdf,
+                      onChanged: (v) => setState(() => _exportAllPagesPdf = v),
+                    ),
+
                   if (_error != null) ...[
                     const SizedBox(height: 6),
-                    Text(_error!, style: const TextStyle(color: AppColors.danger, fontSize: 12)),
+                    Text(_error!,
+                        style: const TextStyle(
+                            color: AppColors.danger, fontSize: 12)),
                   ],
                   const SizedBox(height: 16),
 
@@ -292,7 +408,13 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                     children: [
                       Expanded(
                         child: GradientButton(
-                          label: s.saveToGallery,
+                          label: _busy && _progressLabel != null
+                              ? (s.isAr
+                                  ? 'جاري الحفظ ($_progressLabel)...'
+                                  : 'Saving ($_progressLabel)...')
+                              : _format == ExportFormat.pdf
+                                  ? (s.isAr ? 'حفظ PDF للطباعة' : 'Save Print PDF')
+                                  : s.saveToGallery,
                           icon: Icons.download_rounded,
                           loading: _busy,
                           fullWidth: true,
@@ -306,7 +428,8 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                           onPressed: _busy ? null : () => _export(share: true),
                           style: OutlinedButton.styleFrom(
                             shape: const StadiumBorder(),
-                            side: const BorderSide(color: AppColors.secondaryTeal),
+                            side:
+                                const BorderSide(color: AppColors.secondaryTeal),
                           ),
                           icon: const Icon(Icons.share_rounded, size: 18),
                           label: Text(s.shareDesign),
@@ -321,9 +444,10 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
   }
 
   Widget _buildSuccessState(AppStrings s) {
+    final isPdf = _format == ExportFormat.pdf;
     return Padding(
       key: const ValueKey('success'),
-      padding: const EdgeInsets.symmetric(vertical: 28),
+      padding: const EdgeInsets.symmetric(vertical: 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -340,21 +464,65 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                 shape: BoxShape.circle,
                 boxShadow: AppColors.primaryGlow(opacity: 0.45),
               ),
-              child: const Icon(Icons.check_rounded, size: 42, color: Colors.white),
+              child: const Icon(Icons.check_rounded,
+                  size: 42, color: Colors.white),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Text(
-            s.exportSuccess,
+            isPdf
+                ? (s.isAr
+                    ? 'تم حفظ ملف PDF بجودة الطباعة 300 DPI ✓'
+                    : 'Print-Ready 300 DPI PDF Saved ✓')
+                : s.exportSuccess,
+            textAlign: TextAlign.center,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
                 ?.copyWith(fontWeight: FontWeight.w800),
           ),
+          if (isPdf && _savedFile != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              s.isAr
+                  ? 'المحفوظ في: التنزيلات / warda_editor'
+                  : 'Saved in: Downloads / warda_editor',
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.textMuted(
+                    Theme.of(context).brightness == Brightness.dark),
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
-          GradientButton(
-            label: s.done,
-            onTap: () => Navigator.pop(context),
+          Row(
+            children: [
+              if (_savedFile != null) ...[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => ExportService.shareFile(_savedFile!),
+                    icon: const Icon(Icons.share_rounded, size: 18),
+                    label: Text(
+                      isPdf
+                          ? (s.isAr ? 'مشاركة / طباعة PDF' : 'Share / Print PDF')
+                          : s.shareDesign,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: GradientButton(
+                  label: s.done,
+                  fullWidth: true,
+                  onTap: () => Navigator.pop(context),
+                ),
+              ),
+            ],
           ),
         ],
       ),

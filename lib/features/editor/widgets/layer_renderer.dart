@@ -981,6 +981,7 @@ class _CanvaUncroppedPhotoState extends State<_CanvaUncroppedPhoto> {
               width: geom.drawnW,
               height: geom.drawnH,
               fit: BoxFit.fill,
+              filterQuality: FilterQuality.high,
             ),
           ),
         ),

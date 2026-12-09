@@ -411,6 +411,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               canvasH = maxH;
               canvasW = canvasH * aspect;
             }
+            // Exact integer logical artboard dimensions prevent sub-pixel fractional
+            // edge slivers when exporting high-DPI PNG/JPG/PDF!
+            canvasW = canvasW.floorToDouble().clamp(120.0, maxW);
+            canvasH = canvasH.floorToDouble().clamp(120.0, maxH);
             final canvasSize = Size(canvasW, canvasH);
             final scaleFactor = canvasW / 360.0;
 
@@ -462,7 +466,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ),
                   ),
 
-                  // 2. Artboard
+                  // 2. Artboard (no inset border on parent Container so RepaintBoundary
+                  // fills 100.0% of canvasSize with ZERO right/bottom white edge!)
                   Positioned(
                     left: workspacePad,
                     top: workspacePadY,
@@ -472,12 +477,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       key: _artboardBoxKey,
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : Colors.black.withValues(alpha: 0.07),
-                        ),
+                        borderRadius: BorderRadius.circular(2),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.12),
@@ -501,6 +501,19 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               totalVignette: totalVignette,
                               totalGrain: totalGrain,
                               totalBlurSigma: totalBlurSigma,
+                            ),
+                          ),
+
+                          // Subtle visual frame border overlaid OUTSIDE RepaintBoundary
+                          IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.09)
+                                      : Colors.black.withValues(alpha: 0.08),
+                                ),
+                              ),
                             ),
                           ),
 
