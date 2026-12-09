@@ -55,12 +55,14 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   double _wandTolerance = 0.20;
   bool _wandConnectedOnly = true;
 
-  // Manual Brush settings
+  // Manual Brush settings + Floating Precision Magnifying Loupe (2.6x zoom away from finger!)
   bool _brushEraseMode = true; // true = Erase, false = Restore
   bool _panZoomMode = false; // toggle to zoom/pan freely while inspecting
   double _brushSizePx = 34.0;
   double _brushSoftness = 0.35;
   List<Offset> _liveStrokeNorm = const [];
+  Offset? _loupeNormPoint; // non-null while finger is tracing in Brush or Magic Wand mode
+  Offset? _wandAimGlobalPos;
 
   // Edge Feather + Die-Cut Sticker Outline
   int _edgeFeather = 0;
@@ -509,8 +511,8 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 else if (_photo != null && _previewUiImage != null)
                   InteractiveViewer(
                     transformationController: _viewerCtrl,
-                    panEnabled: !interactivePaint,
-                    scaleEnabled: !interactivePaint,
+                    panEnabled: !interactivePaint && !interactiveWand,
+                    scaleEnabled: !interactivePaint && !interactiveWand,
                     minScale: 0.7,
                     maxScale: 5.0,
                     boundaryMargin: const EdgeInsets.all(120),
@@ -524,27 +526,60 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                             onTapUp: interactiveWand
                                 ? (d) => _handleMagicWandTap(d.globalPosition, s)
                                 : null,
-                            onPanStart: interactivePaint
+                            onPanStart: (interactivePaint || interactiveWand)
                                 ? (d) {
                                     final pt = _globalToNormalizedImagePoint(
                                         d.globalPosition);
                                     if (pt != null) {
-                                      setState(() => _liveStrokeNorm = [pt]);
+                                      setState(() {
+                                        _loupeNormPoint = pt;
+                                        if (interactivePaint) {
+                                          _liveStrokeNorm = [pt];
+                                        } else {
+                                          _wandAimGlobalPos = d.globalPosition;
+                                        }
+                                      });
                                     }
                                   }
                                 : null,
-                            onPanUpdate: interactivePaint
+                            onPanUpdate: (interactivePaint || interactiveWand)
                                 ? (d) {
                                     final pt = _globalToNormalizedImagePoint(
                                         d.globalPosition);
                                     if (pt != null) {
-                                      setState(() =>
-                                          _liveStrokeNorm = [..._liveStrokeNorm, pt]);
+                                      setState(() {
+                                        _loupeNormPoint = pt;
+                                        if (interactivePaint) {
+                                          _liveStrokeNorm = [..._liveStrokeNorm, pt];
+                                        } else {
+                                          _wandAimGlobalPos = d.globalPosition;
+                                        }
+                                      });
                                     }
                                   }
                                 : null,
-                            onPanEnd: interactivePaint
-                                ? (_) => _finishBrushStroke()
+                            onPanEnd: (interactivePaint || interactiveWand)
+                                ? (_) {
+                                    final wandPos = _wandAimGlobalPos;
+                                    setState(() {
+                                      _loupeNormPoint = null;
+                                      _wandAimGlobalPos = null;
+                                    });
+                                    if (interactivePaint) {
+                                      _finishBrushStroke();
+                                    } else if (interactiveWand && wandPos != null) {
+                                      _handleMagicWandTap(wandPos, s);
+                                    }
+                                  }
+                                : null,
+                            onPanCancel: (interactivePaint || interactiveWand)
+                                ? () {
+                                    setState(() {
+                                      _loupeNormPoint = null;
+                                      _wandAimGlobalPos = null;
+                                      _liveStrokeNorm = const [];
+                                    });
+                                  }
                                 : null,
                             child: Container(
                               key: _imageBoxKey,
@@ -598,8 +633,20 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     ),
                   ),
 
+                // ---- PRO 2.6× FLOATING PRECISION MAGNIFYING LOUPE (AWAY FROM FINGER!) ----
+                if (_loupeNormPoint != null &&
+                    _previewUiImage != null &&
+                    _photo != null &&
+                    !_busy)
+                  _buildPrecisionLoupe(
+                    s: s,
+                    isDark: isDark,
+                    normPoint: _loupeNormPoint!,
+                    isBrush: interactivePaint,
+                  ),
+
                 // Floating Status / Hint Pill
-                if (_statusBadge != null && !_busy)
+                if (_statusBadge != null && !_busy && _loupeNormPoint == null)
                   Positioned(
                     top: 10,
                     left: 0,
@@ -1356,6 +1403,246 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       ),
     );
   }
+
+  /// Pro 2.6× Floating Magnifying Loupe:
+  /// Automatically stays in the top corner OPPOSITE your finger so you can see
+  /// exact pixel edges, brush circle, and crosshair while erasing or selecting!
+  Widget _buildPrecisionLoupe({
+    required AppStrings s,
+    required bool isDark,
+    required Offset normPoint,
+    required bool isBrush,
+  }) {
+    const double loupeSize = 126.0;
+    const double magnification = 2.6;
+
+    // Auto-dodge finger: if finger is on the left half, dock loupe on top-right; else top-left!
+    final bool placeOnRight = normPoint.dx < 0.5;
+    final Color accentColor = !isBrush
+        ? AppColors.primaryViolet
+        : (_brushEraseMode ? const Color(0xFFFF3B30) : const Color(0xFF10B981));
+
+    final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    final displayW = box?.size.width ?? 320.0;
+    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
+    // Compute exact brush diameter in photo pixels so the loupe ring matches 1:1!
+    final double brushDiameterInPhotoPx =
+        (_brushSizePx / zoom) * (_photo!.width / math.max(1.0, displayW));
+
+    final String modeLabel = !isBrush
+        ? (s.isAr ? 'عصا سحرية • 2.6×' : 'Wand • 2.6×')
+        : _brushEraseMode
+            ? (s.isAr ? 'ممحاة • 2.6×' : 'Erase • 2.6×')
+            : (s.isAr ? 'استرجاع • 2.6×' : 'Restore • 2.6×');
+
+    return Positioned(
+      top: 14,
+      left: placeOnRight ? null : 14,
+      right: placeOnRight ? 14 : null,
+      child: IgnorePointer(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: loupeSize,
+              height: loupeSize,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 3.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.34),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                  BoxShadow(
+                    color: accentColor.withValues(alpha: 0.45),
+                    blurRadius: 12,
+                    spreadRadius: 1,
+                  ),
+                ],
+              ),
+              child: ClipOval(
+                child: CustomPaint(
+                  size: const Size(loupeSize, loupeSize),
+                  painter: _MagnifierLoupePainter(
+                    image: _previewUiImage!,
+                    normCenter: normPoint,
+                    magnification: magnification,
+                    liveStrokeNorm: isBrush ? _liveStrokeNorm : const [],
+                    brushDiameterInPhotoPx:
+                        isBrush ? brushDiameterInPhotoPx : 0.0,
+                    accentColor: accentColor,
+                    isBrush: isBrush,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFF181926).withValues(alpha: 0.90),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(
+                  color: accentColor.withValues(alpha: 0.7),
+                  width: 1,
+                ),
+              ),
+              child: Text(
+                modeLabel,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MagnifierLoupePainter extends CustomPainter {
+  final ui.Image image;
+  final Offset normCenter;
+  final double magnification;
+  final List<Offset> liveStrokeNorm;
+  final double brushDiameterInPhotoPx;
+  final Color accentColor;
+  final bool isBrush;
+
+  const _MagnifierLoupePainter({
+    required this.image,
+    required this.normCenter,
+    required this.magnification,
+    required this.liveStrokeNorm,
+    required this.brushDiameterInPhotoPx,
+    required this.accentColor,
+    required this.isBrush,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Crisp checkerboard transparency backdrop inside the loupe
+    const double cell = 9.0;
+    final pLight = Paint()..color = const Color(0xFFF3F4F6);
+    final pDark = Paint()..color = const Color(0xFFDCDCE6);
+    for (double y = 0; y < size.height; y += cell) {
+      for (double x = 0; x < size.width; x += cell) {
+        final even = ((x ~/ cell) + (y ~/ cell)).isEven;
+        canvas.drawRect(Rect.fromLTWH(x, y, cell, cell), even ? pLight : pDark);
+      }
+    }
+
+    // 2. Compute zoomed photo patch centered on finger's exact pixel
+    final double imgW = image.width.toDouble();
+    final double imgH = image.height.toDouble();
+    final double pxX = normCenter.dx * imgW;
+    final double pxY = normCenter.dy * imgH;
+
+    // Show a window of (minDim / 3.2 / magnification) photo pixels across the loupe
+    final double patchSpanPx = (math.min(imgW, imgH) / 1.45) / magnification;
+    final double halfSpan = patchSpanPx * 0.5;
+    final srcRect = Rect.fromLTRB(
+      pxX - halfSpan,
+      pxY - halfSpan,
+      pxX + halfSpan,
+      pxY + halfSpan,
+    );
+    final dstRect = Offset.zero & size;
+
+    canvas.drawImageRect(
+      image,
+      srcRect,
+      dstRect,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+
+    final double pxToLoupe = size.width / math.max(1.0, patchSpanPx);
+
+    // 3. Draw the active live brush stroke inside the loupe too!
+    if (isBrush && liveStrokeNorm.isNotEmpty) {
+      final strokePaint = Paint()
+        ..color = accentColor.withValues(alpha: 0.42)
+        ..strokeWidth = (brushDiameterInPhotoPx * pxToLoupe).clamp(4.0, size.width * 0.9)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+
+      Offset toLoupePt(Offset norm) {
+        final lx = (norm.dx * imgW - srcRect.left) * pxToLoupe;
+        final ly = (norm.dy * imgH - srcRect.top) * pxToLoupe;
+        return Offset(lx, ly);
+      }
+
+      final path = Path();
+      final p0 = toLoupePt(liveStrokeNorm.first);
+      path.moveTo(p0.dx, p0.dy);
+      if (liveStrokeNorm.length == 1) {
+        path.lineTo(p0.dx + 0.5, p0.dy + 0.5);
+      } else {
+        for (int i = 1; i < liveStrokeNorm.length; i++) {
+          final p = toLoupePt(liveStrokeNorm[i]);
+          path.lineTo(p.dx, p.dy);
+        }
+      }
+      canvas.drawPath(path, strokePaint);
+    }
+
+    // 4. Exact scaled brush preview circle (when in Brush mode)
+    final center = Offset(size.width / 2, size.height / 2);
+    if (isBrush && brushDiameterInPhotoPx > 0) {
+      final r = (brushDiameterInPhotoPx * 0.5 * pxToLoupe)
+          .clamp(4.0, size.width * 0.44);
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4,
+      );
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..color = accentColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+    }
+
+    // 5. Razor-sharp precision center crosshair (+)
+    final crossHalo = Paint()
+      ..color = Colors.white.withValues(alpha: 0.9)
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+    final crossLine = Paint()
+      ..color = accentColor
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+    const double arm = 8.0;
+    canvas.drawLine(center + const Offset(-arm, 0), center + const Offset(arm, 0), crossHalo);
+    canvas.drawLine(center + const Offset(0, -arm), center + const Offset(0, arm), crossHalo);
+    canvas.drawLine(center + const Offset(-arm, 0), center + const Offset(arm, 0), crossLine);
+    canvas.drawLine(center + const Offset(0, -arm), center + const Offset(0, arm), crossLine);
+
+    // Subtle inner rim highlight
+    canvas.drawCircle(
+      center,
+      size.width / 2 - 1.5,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MagnifierLoupePainter oldDelegate) => true;
 }
 
 class _LiveCutoutStrokePainter extends CustomPainter {
