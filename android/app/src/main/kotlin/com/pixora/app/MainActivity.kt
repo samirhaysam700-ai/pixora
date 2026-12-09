@@ -1,14 +1,16 @@
 package com.pixora.app
 
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -48,14 +50,28 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     val apkFile = File(path)
-                    if (!apkFile.exists()) {
-                        result.error("FILE_NOT_FOUND", "APK file not found", null)
+                    if (!apkFile.exists() || apkFile.length() < 1024 * 1024) {
+                        result.success("corrupt_apk")
                         return@setMethodCallHandler
                     }
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                            !packageManager.canRequestPackageInstalls()
-                        ) {
+
+                    // Validate APK archive before passing to PackageInstaller (prevents MIUI error 33!)
+                    val pkgInfo = try {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (pkgInfo == null) {
+                        apkFile.delete()
+                        result.success("corrupt_apk")
+                        return@setMethodCallHandler
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        !packageManager.canRequestPackageInstalls()
+                    ) {
+                        try {
                             val permIntent = Intent(
                                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:$packageName")
@@ -64,27 +80,62 @@ class MainActivity : FlutterActivity() {
                             }
                             startActivity(permIntent)
                             result.success("needs_permission")
-                            return@setMethodCallHandler
+                        } catch (e: Exception) {
+                            result.error("PERM_FAILED", e.message, null)
                         }
-
-                        val contentUri = FileProvider.getUriForFile(
-                            this,
-                            "$packageName.warda_updater_provider",
-                            apkFile
-                        )
-                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(
-                                contentUri,
-                                "application/vnd.android.package-archive"
-                            )
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(installIntent)
-                        result.success("opened")
-                    } catch (e: Exception) {
-                        result.error("INSTALL_FAILED", e.message, null)
+                        return@setMethodCallHandler
                     }
+
+                    // Stream APK via Android's official PackageInstaller.Session API
+                    // (100% compatible with Xiaomi MIUI/HyperOS, Samsung, and Android 14/15 — zero FileProvider URI bugs!)
+                    Thread {
+                        var session: PackageInstaller.Session? = null
+                        try {
+                            val installer = packageManager.packageInstaller
+                            val params = PackageInstaller.SessionParams(
+                                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                            )
+                            params.setSize(apkFile.length())
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                params.setRequireUserAction(
+                                    PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                                )
+                            }
+                            val sessionId = installer.createSession(params)
+                            session = installer.openSession(sessionId)
+
+                            FileInputStream(apkFile).use { input ->
+                                session.openWrite("warda_update.apk", 0, apkFile.length()).use { output ->
+                                    input.copyTo(output, 65536)
+                                    session.fsync(output)
+                                }
+                            }
+
+                            val callbackIntent = Intent(this, UpdateInstallReceiver::class.java)
+                            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                            } else {
+                                PendingIntent.FLAG_UPDATE_CURRENT
+                            }
+                            val pendingIntent = PendingIntent.getBroadcast(
+                                this,
+                                sessionId,
+                                callbackIntent,
+                                piFlags
+                            )
+                            session.commit(pendingIntent.intentSender)
+                            session.close()
+                            session = null
+                            runOnUiThread { result.success("opened") }
+                        } catch (e: Exception) {
+                            try {
+                                session?.abandon()
+                            } catch (_: Exception) {}
+                            runOnUiThread {
+                                result.error("INSTALL_FAILED", e.message, null)
+                            }
+                        }
+                    }.start()
                 }
 
                 else -> result.notImplemented()

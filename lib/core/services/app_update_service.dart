@@ -112,7 +112,7 @@ class AppUpdateState {
 
 class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
   static const MethodChannel _channel = MethodChannel('com.pixora.app/updater');
-  http.Client? _activeClient;
+  HttpClient? _activeHttpClient;
 
   AppUpdateNotifier() : super(const AppUpdateState());
 
@@ -288,6 +288,7 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
     );
 
     IOSink? sink;
+    File? tmpFile;
     try {
       final tempDir = await getTemporaryDirectory();
       final updatesDir = Directory('${tempDir.path}/updates');
@@ -296,28 +297,48 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       }
       final apkPath = '${updatesDir.path}/warda-editor-v${update.versionName}.apk';
       final apkFile = File(apkPath);
-      if (await apkFile.exists()) {
-        await apkFile.delete();
+      tmpFile = File('$apkPath.tmp');
+      if (await tmpFile.exists()) await tmpFile.delete();
+      if (await apkFile.exists()) await apkFile.delete();
+
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 30)
+        ..idleTimeout = const Duration(seconds: 60);
+      _activeHttpClient = client;
+
+      // Follow GitHub Release -> objects.githubusercontent.com redirects cleanly!
+      Uri currentUri = Uri.parse(update.downloadUrl);
+      HttpClientResponse? finalResp;
+      for (int hop = 0; hop < 8; hop++) {
+        final req = await client.getUrl(currentUri);
+        req.followRedirects = false;
+        req.headers.set(HttpHeaders.userAgentHeader, 'WardaEditor-Android-Updater');
+        req.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream, */*');
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        if (resp.isRedirect) {
+          final loc = resp.headers.value(HttpHeaders.locationHeader);
+          await resp.drain<void>();
+          if (loc != null && loc.isNotEmpty) {
+            currentUri = currentUri.resolve(loc);
+            continue;
+          }
+        }
+        finalResp = resp;
+        break;
       }
 
-      final client = http.Client();
-      _activeClient = client;
-      final req = http.Request('GET', Uri.parse(update.downloadUrl))
-        ..headers['User-Agent'] = 'WardaEditor-Android-Updater';
-      final streamed = await client.send(req).timeout(
-            const Duration(seconds: 25),
-          );
-
-      if (streamed.statusCode != 200) {
-        throw Exception('HTTP ${streamed.statusCode}');
+      if (finalResp == null || finalResp.statusCode != 200) {
+        throw Exception('HTTP ${finalResp?.statusCode ?? 0}');
       }
 
-      final total = (streamed.contentLength ?? update.apkSizeBytes);
-      sink = apkFile.openWrite();
+      final total = finalResp.contentLength > 0
+          ? finalResp.contentLength
+          : update.apkSizeBytes;
+      sink = tmpFile.openWrite();
       int received = 0;
       DateTime lastEmit = DateTime.now();
 
-      await for (final chunk in streamed.stream) {
+      await for (final chunk in finalResp) {
         sink.add(chunk);
         received += chunk.length;
         final now = DateTime.now();
@@ -337,8 +358,28 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       await sink.flush();
       await sink.close();
       sink = null;
-      client.close();
-      _activeClient = null;
+      client.close(force: true);
+      _activeHttpClient = null;
+
+      // Integrity check: verify full file size & APK/ZIP header (PK\x03\x04)
+      final fileLen = await tmpFile.length();
+      if (fileLen < 1024 * 1024 ||
+          (total > 0 && fileLen < (total * 0.98).round())) {
+        throw Exception('Incomplete download ($fileLen bytes)');
+      }
+      final raf = await tmpFile.open(mode: FileMode.read);
+      final header = await raf.read(4);
+      await raf.close();
+      if (header.length < 4 ||
+          header[0] != 0x50 ||
+          header[1] != 0x4B ||
+          header[2] != 0x03 ||
+          header[3] != 0x04) {
+        throw Exception('Invalid APK header');
+      }
+
+      await tmpFile.rename(apkPath);
+      tmpFile = null;
 
       state = state.copyWith(
         isDownloading: false,
@@ -351,18 +392,24 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       try {
         await sink?.close();
       } catch (_) {}
-      _activeClient?.close();
-      _activeClient = null;
+      try {
+        if (tmpFile != null && await tmpFile.exists()) {
+          await tmpFile.delete();
+        }
+      } catch (_) {}
+      _activeHttpClient?.close(force: true);
+      _activeHttpClient = null;
       state = state.copyWith(
         isDownloading: false,
+        clearDownloadedApk: true,
         errorMessage: '$e',
       );
     }
   }
 
   void cancelDownload() {
-    _activeClient?.close();
-    _activeClient = null;
+    _activeHttpClient?.close(force: true);
+    _activeHttpClient = null;
     state = state.copyWith(
       isDownloading: false,
       downloadProgress: 0.0,
@@ -378,6 +425,11 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       );
       if (res == 'needs_permission') {
         state = state.copyWith(needsInstallPermission: true);
+      } else if (res == 'corrupt_apk') {
+        state = state.copyWith(
+          clearDownloadedApk: true,
+          errorMessage: 'APK archive incomplete — please retry or use Browser',
+        );
       } else {
         state = state.copyWith(needsInstallPermission: false);
       }

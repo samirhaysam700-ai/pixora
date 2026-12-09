@@ -186,9 +186,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   }
 
   double _snapThresholdForTarget(double t) {
-    if (t <= 0.002 || t >= 0.998) return 0.026; // Strong sticky hold at artboard borders!
-    if ((t - 0.5).abs() < 0.002) return 0.015;  // Crisp gentle center line
-    return 0.021;                                // Strong magnetic photo-to-photo attraction!
+    if (t <= 0.002 || t >= 0.998) return 0.017; // Smooth Canva-light hold at artboard borders
+    if ((t - 0.5).abs() < 0.002) return 0.011;  // Delicate center snap
+    return 0.014;                                // Light, fluid element-to-element snap
   }
 
   /// Smart Magnetic Snapping for Move: snaps left/center/right & top/center/bottom
@@ -545,13 +545,14 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               child: CustomPaint(painter: _GridRulerPainter()),
                             ),
 
-                          // Smart Element-to-Element + Canvas Snap Guides
+                          // Canva-style delicate hairline alignment & snap guides
                           if (hasAnySnap)
                             IgnorePointer(
                               child: CustomPaint(
                                 painter: _MagneticSnapGuidesPainter(
                                   guideXs: _snapGuideXs,
                                   guideYs: _snapGuideYs,
+                                  zoom: state.canvasZoom,
                                 ),
                               ),
                             ),
@@ -2737,10 +2738,12 @@ class _GridRulerPainter extends CustomPainter {
 class _MagneticSnapGuidesPainter extends CustomPainter {
   final List<double> guideXs;
   final List<double> guideYs;
+  final double zoom;
 
   const _MagneticSnapGuidesPainter({
     required this.guideXs,
     required this.guideYs,
+    this.zoom = 1.0,
   });
 
   void _drawDashedLine(
@@ -2748,8 +2751,8 @@ class _MagneticSnapGuidesPainter extends CustomPainter {
     Offset start,
     Offset end,
     Paint paint, {
-    double dash = 6.0,
-    double gap = 4.0,
+    double dash = 4.5,
+    double gap = 3.5,
   }) {
     final total = (end - start).distance;
     if (total <= 0) return;
@@ -2764,35 +2767,37 @@ class _MagneticSnapGuidesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final haloPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.72)
-      ..strokeWidth = 3.2;
+    // Keep Canva-style ultra-delicate hairline guides even when zoomed in!
+    final double invZoom = (1.0 / math.max(1.0, zoom)).clamp(0.25, 1.0).toDouble();
+    final double dashLen = 4.5 * invZoom;
+    final double gapLen = 3.5 * invZoom;
+
     final borderPaint = Paint()
-      ..color = AppColors.primaryPink
-      ..strokeWidth = 2.6;
+      ..color = const Color(0xFFFF3B9A).withValues(alpha: 0.78)
+      ..strokeWidth = 1.15 * invZoom;
     final centerPaint = Paint()
-      ..color = AppColors.secondaryTeal
-      ..strokeWidth = 1.6;
+      ..color = const Color(0xFFFF2E93).withValues(alpha: 0.82)
+      ..strokeWidth = 0.95 * invZoom;
     final alignPaint = Paint()
-      ..color = const Color(0xFFFF2E93)
-      ..strokeWidth = 1.7;
+      ..color = const Color(0xFFFF2E93).withValues(alpha: 0.78)
+      ..strokeWidth = 0.9 * invZoom;
 
     for (final nx in guideXs) {
       final isBorder = nx <= 0.002 || nx >= 0.998;
       final isCenter = (nx - 0.5).abs() < 0.002;
       final x = isBorder
-          ? (nx <= 0.002 ? 1.5 : size.width - 1.5)
+          ? (nx <= 0.002 ? 0.6 * invZoom : size.width - 0.6 * invZoom)
           : nx * size.width;
       final start = Offset(x, 0);
       final end = Offset(x, size.height);
       if (isBorder) {
         canvas.drawLine(start, end, borderPaint);
       } else if (isCenter) {
-        canvas.drawLine(start, end, haloPaint);
-        _drawDashedLine(canvas, start, end, centerPaint);
+        _drawDashedLine(canvas, start, end, centerPaint,
+            dash: dashLen, gap: gapLen);
       } else {
-        canvas.drawLine(start, end, haloPaint);
-        _drawDashedLine(canvas, start, end, alignPaint, dash: 7.0, gap: 4.0);
+        _drawDashedLine(canvas, start, end, alignPaint,
+            dash: dashLen, gap: gapLen);
       }
     }
 
@@ -2800,18 +2805,18 @@ class _MagneticSnapGuidesPainter extends CustomPainter {
       final isBorder = ny <= 0.002 || ny >= 0.998;
       final isCenter = (ny - 0.5).abs() < 0.002;
       final y = isBorder
-          ? (ny <= 0.002 ? 1.5 : size.height - 1.5)
+          ? (ny <= 0.002 ? 0.6 * invZoom : size.height - 0.6 * invZoom)
           : ny * size.height;
       final start = Offset(0, y);
       final end = Offset(size.width, y);
       if (isBorder) {
         canvas.drawLine(start, end, borderPaint);
       } else if (isCenter) {
-        canvas.drawLine(start, end, haloPaint);
-        _drawDashedLine(canvas, start, end, centerPaint);
+        _drawDashedLine(canvas, start, end, centerPaint,
+            dash: dashLen, gap: gapLen);
       } else {
-        canvas.drawLine(start, end, haloPaint);
-        _drawDashedLine(canvas, start, end, alignPaint, dash: 7.0, gap: 4.0);
+        _drawDashedLine(canvas, start, end, alignPaint,
+            dash: dashLen, gap: gapLen);
       }
     }
   }
@@ -2827,5 +2832,6 @@ class _MagneticSnapGuidesPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MagneticSnapGuidesPainter oldDelegate) =>
       !_sameList(oldDelegate.guideXs, guideXs) ||
-      !_sameList(oldDelegate.guideYs, guideYs);
+      !_sameList(oldDelegate.guideYs, guideYs) ||
+      (oldDelegate.zoom - zoom).abs() > 0.05;
 }
