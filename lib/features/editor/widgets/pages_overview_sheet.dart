@@ -507,6 +507,8 @@ class _MiniPagePreview extends StatelessWidget {
         return Container(color: Colors.white);
       case BackgroundType.transparent:
         return const CustomPaint(painter: CheckerboardPainter());
+      case BackgroundType.blur:
+        return Container(color: Color(bg.solidColor));
     }
   }
 }
