@@ -397,9 +397,8 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       builder: (ctx) => Consumer(
         builder: (ctx, cRef, _) {
           final favs = cRef.watch(pinterestFavoritesProvider);
-          final used = cRef.watch(pinterestUsedHistoryProvider);
           final isFav = favs.any((f) => f.id == pin.id);
-          final offlinePath = _resolveOfflinePath(pin, favs, used);
+          final offlinePath = _resolveOfflinePath(pin, favs);
           return Container(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
             decoration: BoxDecoration(
