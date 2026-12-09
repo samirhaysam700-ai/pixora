@@ -69,8 +69,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   // Handle resize/rotate scratch + live floating dimension tooltip state
   bool _isResizingHandle = false;
   bool _isRotatingHandle = false;
-  bool _pinchOverviewTriggered = false;
   bool _showingPinchPagesHint = false;
+  bool _pinchPagesReady = false;
+  double _interactionStartZoom = 1.0;
   double _handleStartDist = 1.0;
   double _handleStartScale = 1.0;
   double _handleStartAngle = 0.0;
@@ -595,48 +596,71 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   transformationController: _viewerController,
                   panEnabled: !isDrawMode && !isInnerCropActive,
                   scaleEnabled: !isDrawMode && !isInnerCropActive,
-                  minScale: 0.42,
+                  minScale: 0.38,
                   maxScale: 4.5,
-                  // Generous boundaryMargin so Flutter never artificially clamps minScale above 0.42
-                  // and the Canva pinch-in gesture to open Pages Overview works on every screen!
-                  boundaryMargin: const EdgeInsets.all(360),
+                  // Generous boundaryMargin so deep pinch-in works smoothly on every screen
+                  boundaryMargin: const EdgeInsets.all(520),
                   onInteractionStart: (_) {
-                    _pinchOverviewTriggered = false;
+                    _interactionStartZoom =
+                        _viewerController.value.getMaxScaleOnAxis();
+                    if (_showingPinchPagesHint || _pinchPagesReady) {
+                      setState(() {
+                        _showingPinchPagesHint = false;
+                        _pinchPagesReady = false;
+                      });
+                    }
                   },
                   onInteractionUpdate: (_) {
                     final zoom = _viewerController.value.getMaxScaleOnAxis();
                     notifier.setZoom(zoom);
-                    // Canva signature gesture: Pinch inward -> Open Pages Overview!
+                    // Flexible Canva Pinch-In-and-Release gesture:
+                    // Only arms if user started near normal zoom (<= 1.08) so zooming out
+                    // from a zoomed-in canvas NEVER accidentally opens Pages Overview!
                     if (widget.onOpenPagesOverview != null &&
                         !isDrawMode &&
-                        !isInnerCropActive) {
-                      final showHint = zoom < 0.92;
-                      if (showHint != _showingPinchPagesHint) {
-                        setState(() => _showingPinchPagesHint = showHint);
-                      }
-                      if (zoom <= 0.78 && !_pinchOverviewTriggered) {
-                        _pinchOverviewTriggered = true;
-                        if (_showingPinchPagesHint) {
-                          setState(() => _showingPinchPagesHint = false);
-                        }
+                        !isInnerCropActive &&
+                        _interactionStartZoom <= 1.08) {
+                      final showHint = zoom < 0.86;
+                      final ready = zoom <= 0.60;
+                      if (ready && !_pinchPagesReady) {
                         HapticFeedback.mediumImpact();
-                        _viewerController.value = Matrix4.identity();
-                        notifier.setZoom(1.0);
-                        widget.onOpenPagesOverview!.call();
+                      }
+                      if (showHint != _showingPinchPagesHint ||
+                          ready != _pinchPagesReady) {
+                        setState(() {
+                          _showingPinchPagesHint = showHint;
+                          _pinchPagesReady = ready;
+                        });
                       }
                     }
                   },
                   onInteractionEnd: (_) {
                     final zoom = _viewerController.value.getMaxScaleOnAxis();
-                    if (_showingPinchPagesHint) {
-                      setState(() => _showingPinchPagesHint = false);
+                    final shouldOpenPages = _pinchPagesReady &&
+                        zoom <= 0.60 &&
+                        _interactionStartZoom <= 1.08 &&
+                        widget.onOpenPagesOverview != null &&
+                        !isDrawMode &&
+                        !isInnerCropActive;
+
+                    if (_showingPinchPagesHint || _pinchPagesReady) {
+                      setState(() {
+                        _showingPinchPagesHint = false;
+                        _pinchPagesReady = false;
+                      });
                     }
-                    // Smoothly bounce back to 100% if user pinched slightly inward without triggering pages
-                    if (zoom < 0.98 && !_pinchOverviewTriggered) {
+
+                    // Snap cleanly back to 100% whenever below normal zoom
+                    if (zoom < 0.98) {
                       _viewerController.value = Matrix4.identity();
                       notifier.setZoom(1.0);
                     }
-                    _pinchOverviewTriggered = false;
+
+                    // Open Pages Overview ONLY when user releases fingers after pulling deeply!
+                    if (shouldOpenPages) {
+                      HapticFeedback.lightImpact();
+                      widget.onOpenPagesOverview!.call();
+                    }
                   },
                   child: GestureDetector(
                     behavior: HitTestBehavior.translucent,
@@ -705,7 +729,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             viewH: viewH,
                           ),
 
-                        // 7. Live Pinch-In Visual Cue for Pages Overview
+                        // 7. Live Pinch-In Visual Cue for Pages Overview (arm -> release!)
                         if (_showingPinchPagesHint)
                           Positioned(
                             top: 12,
@@ -713,16 +737,21 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             right: 0,
                             child: IgnorePointer(
                               child: Center(
-                                child: Container(
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 14, vertical: 7),
                                   decoration: BoxDecoration(
-                                    color: AppColors.primaryViolet
-                                        .withValues(alpha: 0.94),
+                                    color: (_pinchPagesReady
+                                            ? AppColors.secondaryTeal
+                                            : AppColors.primaryViolet)
+                                        .withValues(alpha: 0.95),
                                     borderRadius: BorderRadius.circular(99),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: AppColors.primaryViolet
+                                        color: (_pinchPagesReady
+                                                ? AppColors.secondaryTeal
+                                                : AppColors.primaryViolet)
                                             .withValues(alpha: 0.35),
                                         blurRadius: 12,
                                         offset: const Offset(0, 4),
@@ -732,16 +761,22 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(
-                                        Icons.auto_awesome_motion_rounded,
+                                      Icon(
+                                        _pinchPagesReady
+                                            ? Icons.check_circle_rounded
+                                            : Icons.auto_awesome_motion_rounded,
                                         size: 15,
                                         color: Colors.white,
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
-                                        s.isAr
-                                            ? 'ضم أصابعك أكثر لعرض كل الصفحات'
-                                            : 'Pinch in more to view all pages',
+                                        _pinchPagesReady
+                                            ? (s.isAr
+                                                ? 'افلت يدك الآن لفتح الصفحات'
+                                                : 'Release now to open pages')
+                                            : (s.isAr
+                                                ? 'ضم أصابعك أكثر لفتح الصفحات'
+                                                : 'Pinch in further for pages'),
                                         style: const TextStyle(
                                           color: Colors.white,
                                           fontSize: 12,

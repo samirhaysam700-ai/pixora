@@ -8,6 +8,8 @@ on:
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,6 +26,33 @@ jobs:
           flutter-version: '3.27.4'
           channel: 'stable'
           cache: true
+
+      - name: Sync AppVersion from pubspec.yaml
+        run: |
+          RAW_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}')
+          VER_NAME="${RAW_VER%%+*}"
+          BUILD_NUM="${RAW_VER#*+}"
+          if [ "$BUILD_NUM" = "$RAW_VER" ]; then BUILD_NUM="1"; fi
+          echo "VER_NAME=$VER_NAME" >> "$GITHUB_ENV"
+          echo "BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
+          cat > lib/core/constants/app_version.dart <<EOF
+          /// Automatically kept in sync with pubspec.yaml during CI release builds.
+          class AppVersion {
+            AppVersion._();
+
+            static const String versionName = '$VER_NAME';
+            static const int buildNumber = $BUILD_NUM;
+            static const String githubOwner = 'samirhaysam700-ai';
+            static const String githubRepo = 'pixora';
+
+            static String get displayLabel => 'v\$versionName';
+            static String get latestReleaseApi =>
+                'https://api.github.com/repos/\$githubOwner/\$githubRepo/releases/latest';
+            static String get releasesPageUrl =>
+                'https://github.com/\$githubOwner/\$githubRepo/releases/latest';
+          }
+          EOF
+          echo "Synced AppVersion -> v$VER_NAME+$BUILD_NUM"
 
       - name: Bootstrap Android Gradle wrapper
         run: |
@@ -76,3 +105,22 @@ jobs:
           name: pixora-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+      - name: Publish Public GitHub Release for In-App Auto-Updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${VER_NAME}"
+          APK_NAMED="build/app/outputs/flutter-apk/warda-editor-v${VER_NAME}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK_NAMED"
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          NOTES=$(printf "تحديث جديد لتطبيق **warda editor** (الإصدار **v%s** - بناء %s)\n\n### ما الجديد:\n%s\n\n✅ نسخة موقّعة رسميًا — تتثبت مباشرة فوق النسخة الحالية بدون حذف مشاريعك." "$VER_NAME" "$BUILD_NUM" "$COMMIT_MSG")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_NAMED" --clobber
+            gh release edit "$TAG" --title "warda editor v${VER_NAME}" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$APK_NAMED" \
+              --title "warda editor v${VER_NAME}" \
+              --notes "$NOTES" \
+              --latest
+          fi

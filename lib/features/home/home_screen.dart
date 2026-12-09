@@ -6,9 +6,11 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/constants/canvas_presets.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_helper.dart';
+import '../../shared/widgets/update_notice_widgets.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
@@ -35,6 +37,17 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // Automatic silent background check against GitHub Releases on app launch
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(appUpdateProvider.notifier).checkForUpdates();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -150,6 +163,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final projects = ref.watch(projectsProvider);
+    final updateState = ref.watch(appUpdateProvider);
+
+    // Pop up the in-app Update Notification Dialog once automatically when a new release arrives!
+    ref.listen<AppUpdateState>(appUpdateProvider, (prev, next) {
+      final info = next.availableUpdate;
+      if (info != null && next.autoDialogShownForVersion != info.versionName) {
+        ref.read(appUpdateProvider.notifier).markAutoDialogShown(info.versionName);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            showAppUpdateDialog(context, ref);
+          }
+        });
+      }
+    });
     final q = _search.trim().toLowerCase();
     final isSearching = q.isNotEmpty;
 
@@ -285,6 +312,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                           ),
                           const Spacer(),
+                          if (updateState.hasUpdate)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 4),
+                              child: GestureDetector(
+                                onTap: () {
+                                  HapticFeedback.lightImpact();
+                                  showAppUpdateDialog(context, ref);
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    gradient: AppColors.primaryGradient,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.system_update_rounded,
+                                        size: 14,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'v${updateState.availableUpdate!.versionName}',
+                                        textDirection: TextDirection.ltr,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                           IconButton(
                             onPressed: () {
                               HapticFeedback.selectionClick();
@@ -372,6 +437,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
           ),
+
+          // ---- AUTOMATIC GITHUB UPDATE NOTIFICATION BANNER ----
+          const SliverToBoxAdapter(child: UpdateBannerCard()),
 
           // ---- LIVE REAL SEARCH RESULTS VIEW ----
           if (isSearching) ...[

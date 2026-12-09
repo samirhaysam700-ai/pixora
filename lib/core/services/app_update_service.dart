@@ -1,0 +1,393 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+import '../constants/app_version.dart';
+
+class AppUpdateInfo {
+  final String versionName;
+  final String tagName;
+  final String title;
+  final String releaseNotes;
+  final String downloadUrl;
+  final String releasePageUrl;
+  final int apkSizeBytes;
+  final String? publishedAt;
+
+  const AppUpdateInfo({
+    required this.versionName,
+    required this.tagName,
+    required this.title,
+    required this.releaseNotes,
+    required this.downloadUrl,
+    required this.releasePageUrl,
+    required this.apkSizeBytes,
+    this.publishedAt,
+  });
+
+  String get formattedSize {
+    if (apkSizeBytes <= 0) return '';
+    final mb = apkSizeBytes / (1024 * 1024);
+    return '${mb.toStringAsFixed(1)} MB';
+  }
+}
+
+class AppUpdateState {
+  final bool checking;
+  final AppUpdateInfo? availableUpdate;
+  final bool isDownloading;
+  final double downloadProgress;
+  final int downloadedBytes;
+  final int totalBytes;
+  final String? downloadedApkPath;
+  final bool needsInstallPermission;
+  final String? errorMessage;
+  final bool upToDateChecked;
+  final String? dismissedBannerVersion;
+  final String? autoDialogShownForVersion;
+
+  const AppUpdateState({
+    this.checking = false,
+    this.availableUpdate,
+    this.isDownloading = false,
+    this.downloadProgress = 0.0,
+    this.downloadedBytes = 0,
+    this.totalBytes = 0,
+    this.downloadedApkPath,
+    this.needsInstallPermission = false,
+    this.errorMessage,
+    this.upToDateChecked = false,
+    this.dismissedBannerVersion,
+    this.autoDialogShownForVersion,
+  });
+
+  bool get hasUpdate => availableUpdate != null;
+
+  bool get shouldShowBanner =>
+      availableUpdate != null &&
+      dismissedBannerVersion != availableUpdate!.versionName;
+
+  AppUpdateState copyWith({
+    bool? checking,
+    AppUpdateInfo? availableUpdate,
+    bool clearUpdate = false,
+    bool? isDownloading,
+    double? downloadProgress,
+    int? downloadedBytes,
+    int? totalBytes,
+    String? downloadedApkPath,
+    bool clearDownloadedApk = false,
+    bool? needsInstallPermission,
+    String? errorMessage,
+    bool clearError = false,
+    bool? upToDateChecked,
+    String? dismissedBannerVersion,
+    String? autoDialogShownForVersion,
+  }) {
+    return AppUpdateState(
+      checking: checking ?? this.checking,
+      availableUpdate:
+          clearUpdate ? null : (availableUpdate ?? this.availableUpdate),
+      isDownloading: isDownloading ?? this.isDownloading,
+      downloadProgress: downloadProgress ?? this.downloadProgress,
+      downloadedBytes: downloadedBytes ?? this.downloadedBytes,
+      totalBytes: totalBytes ?? this.totalBytes,
+      downloadedApkPath: clearDownloadedApk
+          ? null
+          : (downloadedApkPath ?? this.downloadedApkPath),
+      needsInstallPermission:
+          needsInstallPermission ?? this.needsInstallPermission,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      upToDateChecked: upToDateChecked ?? this.upToDateChecked,
+      dismissedBannerVersion:
+          dismissedBannerVersion ?? this.dismissedBannerVersion,
+      autoDialogShownForVersion:
+          autoDialogShownForVersion ?? this.autoDialogShownForVersion,
+    );
+  }
+}
+
+class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
+  static const MethodChannel _channel = MethodChannel('com.pixora.app/updater');
+  http.Client? _activeClient;
+
+  AppUpdateNotifier() : super(const AppUpdateState());
+
+  /// Compares semantic versions like "2.8.0" vs "2.7.0".
+  static bool isVersionNewer(String remoteRaw, String localRaw) {
+    List<int> parse(String raw) {
+      final clean = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+      return clean
+          .split('.')
+          .map((p) => int.tryParse(p.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
+          .toList();
+    }
+
+    final r = parse(remoteRaw);
+    final l = parse(localRaw);
+    final maxLen = r.length > l.length ? r.length : l.length;
+    for (int i = 0; i < maxLen; i++) {
+      final rv = i < r.length ? r[i] : 0;
+      final lv = i < l.length ? l[i] : 0;
+      if (rv > lv) return true;
+      if (rv < lv) return false;
+    }
+    return false;
+  }
+
+  /// Checks GitHub Releases API for a newer signed APK release.
+  /// Silent on network errors unless [manual] is true.
+  Future<AppUpdateInfo?> checkForUpdates({bool manual = false}) async {
+    if (state.checking) return state.availableUpdate;
+    state = state.copyWith(
+      checking: true,
+      clearError: true,
+      upToDateChecked: manual ? false : state.upToDateChecked,
+    );
+
+    try {
+      final response = await http.get(
+        Uri.parse(AppVersion.latestReleaseApi),
+        headers: const {
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': 'WardaEditor-Android-Updater',
+        },
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 404) {
+        // No releases published yet
+        state = state.copyWith(
+          checking: false,
+          clearUpdate: true,
+          upToDateChecked: true,
+        );
+        return null;
+      }
+
+      if (response.statusCode != 200) {
+        state = state.copyWith(
+          checking: false,
+          errorMessage: manual ? 'GitHub HTTP ${response.statusCode}' : null,
+        );
+        return null;
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tagName = (data['tag_name'] as String? ?? '').trim();
+      final cleanVersion = tagName.replaceFirst(RegExp(r'^[vV]'), '');
+      final htmlUrl =
+          (data['html_url'] as String? ?? AppVersion.releasesPageUrl).trim();
+      final title = (data['name'] as String? ?? 'warda editor $tagName').trim();
+      final body = (data['body'] as String? ?? '').trim();
+      final publishedAt = data['published_at'] as String?;
+
+      // Find the direct .apk asset attached to the GitHub Release
+      String downloadUrl = htmlUrl;
+      int apkSize = 0;
+      final assets = (data['assets'] as List<dynamic>? ?? const []);
+      for (final rawAsset in assets) {
+        if (rawAsset is Map<String, dynamic>) {
+          final name = (rawAsset['name'] as String? ?? '').toLowerCase();
+          final url = rawAsset['browser_download_url'] as String?;
+          if (name.endsWith('.apk') && url != null && url.isNotEmpty) {
+            downloadUrl = url;
+            apkSize = (rawAsset['size'] as num?)?.toInt() ?? 0;
+            break;
+          }
+        }
+      }
+
+      if (cleanVersion.isNotEmpty &&
+          isVersionNewer(cleanVersion, AppVersion.versionName)) {
+        final info = AppUpdateInfo(
+          versionName: cleanVersion,
+          tagName: tagName,
+          title: title,
+          releaseNotes: body,
+          downloadUrl: downloadUrl,
+          releasePageUrl: htmlUrl,
+          apkSizeBytes: apkSize,
+          publishedAt: publishedAt,
+        );
+        state = state.copyWith(
+          checking: false,
+          availableUpdate: info,
+          upToDateChecked: false,
+          dismissedBannerVersion: manual ? '' : state.dismissedBannerVersion,
+        );
+        return info;
+      }
+
+      state = state.copyWith(
+        checking: false,
+        clearUpdate: true,
+        upToDateChecked: true,
+      );
+      return null;
+    } catch (e) {
+      state = state.copyWith(
+        checking: false,
+        errorMessage: manual ? e.toString() : null,
+      );
+      return null;
+    }
+  }
+
+  void markAutoDialogShown(String versionName) {
+    state = state.copyWith(autoDialogShownForVersion: versionName);
+  }
+
+  void dismissBanner() {
+    final v = state.availableUpdate?.versionName;
+    if (v != null) {
+      state = state.copyWith(dismissedBannerVersion: v);
+    }
+  }
+
+  /// Opens the direct APK download link in Android's browser / download manager.
+  Future<bool> openDirectDownloadInBrowser() async {
+    final url = state.availableUpdate?.downloadUrl ?? AppVersion.releasesPageUrl;
+    try {
+      await _channel.invokeMethod<bool>('openUrl', {'url': url});
+      return true;
+    } catch (e) {
+      state = state.copyWith(errorMessage: '$e');
+      return false;
+    }
+  }
+
+  /// Streams the signed APK directly from GitHub inside the app with live % progress,
+  /// then immediately opens Android's native package installer!
+  Future<void> downloadAndInstallUpdate() async {
+    final update = state.availableUpdate;
+    if (update == null || state.isDownloading) return;
+
+    // If we already downloaded this exact APK and user just granted install permission, install right away!
+    if (state.downloadedApkPath != null &&
+        File(state.downloadedApkPath!).existsSync()) {
+      await _triggerNativeInstall(state.downloadedApkPath!);
+      return;
+    }
+
+    // If release has no direct .apk asset, fall back to opening release page
+    if (!update.downloadUrl.toLowerCase().endsWith('.apk')) {
+      await openDirectDownloadInBrowser();
+      return;
+    }
+
+    state = state.copyWith(
+      isDownloading: true,
+      downloadProgress: 0.0,
+      downloadedBytes: 0,
+      totalBytes: update.apkSizeBytes,
+      needsInstallPermission: false,
+      clearError: true,
+    );
+
+    IOSink? sink;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final updatesDir = Directory('${tempDir.path}/updates');
+      if (!await updatesDir.exists()) {
+        await updatesDir.create(recursive: true);
+      }
+      final apkPath = '${updatesDir.path}/warda-editor-v${update.versionName}.apk';
+      final apkFile = File(apkPath);
+      if (await apkFile.exists()) {
+        await apkFile.delete();
+      }
+
+      final client = http.Client();
+      _activeClient = client;
+      final req = http.Request('GET', Uri.parse(update.downloadUrl))
+        ..headers['User-Agent'] = 'WardaEditor-Android-Updater';
+      final streamed = await client.send(req).timeout(
+            const Duration(seconds: 25),
+          );
+
+      if (streamed.statusCode != 200) {
+        throw Exception('HTTP ${streamed.statusCode}');
+      }
+
+      final total = (streamed.contentLength ?? update.apkSizeBytes);
+      sink = apkFile.openWrite();
+      int received = 0;
+      DateTime lastEmit = DateTime.now();
+
+      await for (final chunk in streamed.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        final now = DateTime.now();
+        if (now.difference(lastEmit).inMilliseconds >= 90 ||
+            (total > 0 && received >= total)) {
+          lastEmit = now;
+          final progress =
+              total > 0 ? (received / total).clamp(0.0, 1.0).toDouble() : 0.0;
+          state = state.copyWith(
+            downloadedBytes: received,
+            totalBytes: total,
+            downloadProgress: progress,
+          );
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      client.close();
+      _activeClient = null;
+
+      state = state.copyWith(
+        isDownloading: false,
+        downloadProgress: 1.0,
+        downloadedApkPath: apkPath,
+      );
+
+      await _triggerNativeInstall(apkPath);
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      _activeClient?.close();
+      _activeClient = null;
+      state = state.copyWith(
+        isDownloading: false,
+        errorMessage: '$e',
+      );
+    }
+  }
+
+  void cancelDownload() {
+    _activeClient?.close();
+    _activeClient = null;
+    state = state.copyWith(
+      isDownloading: false,
+      downloadProgress: 0.0,
+      clearDownloadedApk: true,
+    );
+  }
+
+  Future<void> _triggerNativeInstall(String apkPath) async {
+    try {
+      final res = await _channel.invokeMethod<String>(
+        'installApk',
+        {'filePath': apkPath},
+      );
+      if (res == 'needs_permission') {
+        state = state.copyWith(needsInstallPermission: true);
+      } else {
+        state = state.copyWith(needsInstallPermission: false);
+      }
+    } catch (e) {
+      state = state.copyWith(errorMessage: '$e');
+    }
+  }
+}
+
+final appUpdateProvider =
+    StateNotifierProvider<AppUpdateNotifier, AppUpdateState>(
+  (ref) => AppUpdateNotifier(),
+);

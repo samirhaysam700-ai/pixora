@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/constants/app_version.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/app_update_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../shared/widgets/glass_panel.dart';
 import '../../shared/widgets/pixora_logo.dart';
+import '../../shared/widgets/update_notice_widgets.dart';
 import '../filters/providers/custom_filters_provider.dart';
 import '../projects/providers/projects_provider.dart';
 
@@ -20,6 +23,8 @@ class ProfileScreen extends ConsumerWidget {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final projectCount = ref.watch(projectsProvider).length;
     final customFilterCount = ref.watch(customFiltersProvider).length;
+    final updateState = ref.watch(appUpdateProvider);
+    final updateNotifier = ref.read(appUpdateProvider.notifier);
 
     return Scaffold(
       body: SafeArea(
@@ -136,9 +141,97 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                   const Divider(height: 1, indent: 16, endIndent: 16),
                   ListTile(
+                    leading: const Icon(
+                      Icons.system_update_rounded,
+                      color: AppColors.primaryViolet,
+                    ),
+                    title: Text(
+                      s.isAr ? 'التحديثات التلقائية' : 'App Updates',
+                    ),
+                    subtitle: Text(
+                      updateState.checking
+                          ? (s.isAr ? 'جاري التحقق من GitHub...' : 'Checking GitHub...')
+                          : updateState.hasUpdate
+                              ? (s.isAr
+                                  ? 'تحديث جديد متاح: v${updateState.availableUpdate!.versionName}'
+                                  : 'New update ready: v${updateState.availableUpdate!.versionName}')
+                              : updateState.upToDateChecked
+                                  ? (s.isAr
+                                      ? 'أنت تستخدم أحدث إصدار (${AppVersion.displayLabel}) ✓'
+                                      : 'Up to date (${AppVersion.displayLabel}) ✓')
+                                  : (s.isAr
+                                      ? 'اضغط للتحقق من وجود إصدار أحدث'
+                                      : 'Tap to check for new updates'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: updateState.hasUpdate
+                            ? AppColors.primaryViolet
+                            : null,
+                        fontWeight:
+                            updateState.hasUpdate ? FontWeight.w700 : null,
+                      ),
+                    ),
+                    trailing: updateState.checking
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2.2),
+                          )
+                        : Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              gradient: updateState.hasUpdate
+                                  ? AppColors.primaryGradient
+                                  : null,
+                              color: updateState.hasUpdate
+                                  ? null
+                                  : AppColors.primaryViolet
+                                      .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              updateState.hasUpdate
+                                  ? (s.isAr ? 'تحميل' : 'Update')
+                                  : (s.isAr ? 'تحقق' : 'Check'),
+                              style: TextStyle(
+                                color: updateState.hasUpdate
+                                    ? Colors.white
+                                    : AppColors.primaryViolet,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                    onTap: () async {
+                      HapticFeedback.selectionClick();
+                      if (updateState.hasUpdate) {
+                        showAppUpdateDialog(context, ref);
+                        return;
+                      }
+                      final info =
+                          await updateNotifier.checkForUpdates(manual: true);
+                      if (!context.mounted) return;
+                      if (info != null) {
+                        showAppUpdateDialog(context, ref);
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              s.isAr
+                                  ? 'التطبيق محدث لآخر إصدار (${AppVersion.displayLabel}) ✓'
+                                  : 'You already have the latest version (${AppVersion.displayLabel}) ✓',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                  ListTile(
                     leading: const Icon(Icons.cloud_done_outlined),
                     title: Text(s.storageInfo),
-                    subtitle: const Text('warda editor • v2.5.0'),
+                    subtitle: Text('warda editor • ${AppVersion.displayLabel}'),
                   ),
                 ],
               ),
