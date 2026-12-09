@@ -70,6 +70,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   bool _isResizingHandle = false;
   bool _isRotatingHandle = false;
   bool _pinchOverviewTriggered = false;
+  bool _showingPinchPagesHint = false;
   double _handleStartDist = 1.0;
   double _handleStartScale = 1.0;
   double _handleStartAngle = 0.0;
@@ -412,8 +413,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             final canvasSize = Size(canvasW, canvasH);
             final scaleFactor = canvasW / 360.0;
 
+            final viewW = constraints.maxWidth;
+            final viewH = constraints.maxHeight;
             final stageW = canvasW + workspacePad * 2;
             final stageH = canvasH + workspacePadY * 2;
+            final stageOriginX = (viewW - stageW) / 2.0;
+            final stageOriginY = (viewH - stageH) / 2.0;
 
             final filterInfo = FilterPresets.byId(
               state.activeFilterId,
@@ -579,84 +584,181 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       padX: workspacePad,
                       padY: workspacePadY,
                     ),
-
-                  // 5. Flexible, Smart-Positioned, Draggable Floating Mini-Bar
-                  if (!isDrawMode &&
-                      selectedLayer != null &&
-                      selectedLayer.visible &&
-                      state.innerCropLayerId != selectedLayer.id &&
-                      !_isResizingHandle &&
-                      !_isRotatingHandle)
-                    _buildFlexibleMiniBar(
-                      state: state,
-                      layer: selectedLayer,
-                      canvasSize: canvasSize,
-                      scaleFactor: scaleFactor,
-                      padX: workspacePad,
-                      padY: workspacePadY,
-                      stageW: stageW,
-                      stageH: stageH,
-                    ),
-
-                  // 6. Live Floating Real Dimensions / Angle Tooltip while Resizing or Rotating!
-                  if (!isDrawMode &&
-                      selectedLayer != null &&
-                      selectedLayer.visible &&
-                      (_isResizingHandle || _isRotatingHandle))
-                    _buildFloatingDimensionsPill(
-                      s: s,
-                      state: state,
-                      layer: selectedLayer,
-                      canvasSize: canvasSize,
-                      scaleFactor: scaleFactor,
-                      padX: workspacePad,
-                      padY: workspacePadY,
-                      stageW: stageW,
-                      stageH: stageH,
-                    ),
                 ],
               ),
             );
 
-            return InteractiveViewer(
-              transformationController: _viewerController,
-              panEnabled: !isDrawMode && !isInnerCropActive,
-              scaleEnabled: !isDrawMode && !isInnerCropActive,
-              minScale: 0.42,
-              maxScale: 4.5,
-              boundaryMargin: const EdgeInsets.all(140),
-              onInteractionUpdate: (_) {
-                final zoom = _viewerController.value.getMaxScaleOnAxis();
-                notifier.setZoom(zoom);
-                // Canva signature gesture: Pinch deeply inward -> Open Pages Overview!
-                if (zoom <= 0.62 &&
-                    !_pinchOverviewTriggered &&
-                    widget.onOpenPagesOverview != null) {
-                  _pinchOverviewTriggered = true;
-                  HapticFeedback.mediumImpact();
-                  _viewerController.value = Matrix4.identity();
-                  notifier.setZoom(1.0);
-                  widget.onOpenPagesOverview!.call();
-                }
-              },
-              onInteractionEnd: (_) {
-                _pinchOverviewTriggered = false;
-              },
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () {
-                  if (isInnerCropActive) {
-                    notifier.exitInnerCrop();
-                  } else if (!isDrawMode && state.selectedLayerId != null) {
-                    notifier.selectLayer(null);
-                  }
-                },
-                child: SizedBox(
-                  width: constraints.maxWidth,
-                  height: constraints.maxHeight,
-                  child: Center(child: stage),
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                InteractiveViewer(
+                  transformationController: _viewerController,
+                  panEnabled: !isDrawMode && !isInnerCropActive,
+                  scaleEnabled: !isDrawMode && !isInnerCropActive,
+                  minScale: 0.42,
+                  maxScale: 4.5,
+                  // Generous boundaryMargin so Flutter never artificially clamps minScale above 0.42
+                  // and the Canva pinch-in gesture to open Pages Overview works on every screen!
+                  boundaryMargin: const EdgeInsets.all(360),
+                  onInteractionStart: (_) {
+                    _pinchOverviewTriggered = false;
+                  },
+                  onInteractionUpdate: (_) {
+                    final zoom = _viewerController.value.getMaxScaleOnAxis();
+                    notifier.setZoom(zoom);
+                    // Canva signature gesture: Pinch inward -> Open Pages Overview!
+                    if (widget.onOpenPagesOverview != null &&
+                        !isDrawMode &&
+                        !isInnerCropActive) {
+                      final showHint = zoom < 0.92;
+                      if (showHint != _showingPinchPagesHint) {
+                        setState(() => _showingPinchPagesHint = showHint);
+                      }
+                      if (zoom <= 0.78 && !_pinchOverviewTriggered) {
+                        _pinchOverviewTriggered = true;
+                        if (_showingPinchPagesHint) {
+                          setState(() => _showingPinchPagesHint = false);
+                        }
+                        HapticFeedback.mediumImpact();
+                        _viewerController.value = Matrix4.identity();
+                        notifier.setZoom(1.0);
+                        widget.onOpenPagesOverview!.call();
+                      }
+                    }
+                  },
+                  onInteractionEnd: (_) {
+                    final zoom = _viewerController.value.getMaxScaleOnAxis();
+                    if (_showingPinchPagesHint) {
+                      setState(() => _showingPinchPagesHint = false);
+                    }
+                    // Smoothly bounce back to 100% if user pinched slightly inward without triggering pages
+                    if (zoom < 0.98 && !_pinchOverviewTriggered) {
+                      _viewerController.value = Matrix4.identity();
+                      notifier.setZoom(1.0);
+                    }
+                    _pinchOverviewTriggered = false;
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: () {
+                      if (isInnerCropActive) {
+                        notifier.exitInnerCrop();
+                      } else if (!isDrawMode && state.selectedLayerId != null) {
+                        notifier.selectLayer(null);
+                      }
+                    },
+                    child: SizedBox(
+                      width: viewW,
+                      height: viewH,
+                      child: Center(child: stage),
+                    ),
+                  ),
                 ),
-              ),
+
+                // ZOOM-INVARIANT VIEWPORT OVERLAYS:
+                // Always razor-sharp, constant readable size, and strictly inside the screen
+                // even when zoomed in 4.5x!
+                ValueListenableBuilder<Matrix4>(
+                  valueListenable: _viewerController,
+                  builder: (context, viewMatrix, _) {
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // 5. Flexible, Smart-Positioned, Zoom-Free Floating Mini-Bar
+                        if (!isDrawMode &&
+                            selectedLayer != null &&
+                            selectedLayer.visible &&
+                            state.innerCropLayerId != selectedLayer.id &&
+                            !_isResizingHandle &&
+                            !_isRotatingHandle)
+                          _buildFlexibleMiniBar(
+                            state: state,
+                            layer: selectedLayer,
+                            canvasSize: canvasSize,
+                            scaleFactor: scaleFactor,
+                            padX: workspacePad,
+                            padY: workspacePadY,
+                            stageOriginX: stageOriginX,
+                            stageOriginY: stageOriginY,
+                            viewMatrix: viewMatrix,
+                            viewW: viewW,
+                            viewH: viewH,
+                          ),
+
+                        // 6. Live Zoom-Free Floating Dimensions / Angle Tooltip while Resizing or Rotating!
+                        if (!isDrawMode &&
+                            selectedLayer != null &&
+                            selectedLayer.visible &&
+                            (_isResizingHandle || _isRotatingHandle))
+                          _buildFloatingDimensionsPill(
+                            s: s,
+                            state: state,
+                            layer: selectedLayer,
+                            canvasSize: canvasSize,
+                            scaleFactor: scaleFactor,
+                            padX: workspacePad,
+                            padY: workspacePadY,
+                            stageOriginX: stageOriginX,
+                            stageOriginY: stageOriginY,
+                            viewMatrix: viewMatrix,
+                            viewW: viewW,
+                            viewH: viewH,
+                          ),
+
+                        // 7. Live Pinch-In Visual Cue for Pages Overview
+                        if (_showingPinchPagesHint)
+                          Positioned(
+                            top: 12,
+                            left: 0,
+                            right: 0,
+                            child: IgnorePointer(
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primaryViolet
+                                        .withValues(alpha: 0.94),
+                                    borderRadius: BorderRadius.circular(99),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppColors.primaryViolet
+                                            .withValues(alpha: 0.35),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.auto_awesome_motion_rounded,
+                                        size: 15,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        s.isAr
+                                            ? 'ضم أصابعك أكثر لعرض كل الصفحات'
+                                            : 'Pinch in more to view all pages',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             );
           },
         ),
@@ -1023,6 +1125,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final supportsEdgeResize =
         !isInnerCrop && (layer.type == LayerType.image || layer.type == LayerType.shape);
     final isMulti = state.selectedCount > 1;
+    // Keep handles & selection outline sleek and constant visual size when zoomed in!
+    final double invZoom = (1.0 / math.max(1.0, state.canvasZoom)).clamp(0.28, 1.0).toDouble();
 
     return Positioned(
       left: cx - totalW / 2,
@@ -1189,7 +1293,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               : layer.locked
                                   ? AppColors.proGold
                                   : AppColors.primaryViolet,
-                          width: isInnerCrop ? 2.6 : 1.8,
+                          width: (isInnerCrop ? 2.6 : 1.8) * invZoom,
                         ),
                         borderRadius: BorderRadius.circular(6),
                       ),
@@ -1204,86 +1308,113 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
             // 4 CORNER HANDLES + 4 ANCHORED EDGE HANDLES + ROTATE & REMOTE MOVE HANDLES
             if (!layer.locked && !isInnerCrop) ...[
-              // Corner Handles (Opposite corner stays 100% PINNED + smart alignment guides!)
+              // Corner Handles (Opposite corner stays 100% PINNED + constant visual size when zoomed!)
               Positioned(
                 left: boxLeftInTotal - 18,
                 top: handlePadTop - 18,
-                child: _buildCornerResizeHandle(
-                  layer,
-                  canvasSize,
-                  scaleFactor,
-                  cornerX: -1,
-                  cornerY: -1,
+                child: Transform.scale(
+                  scale: invZoom,
+                  child: _buildCornerResizeHandle(
+                    layer,
+                    canvasSize,
+                    scaleFactor,
+                    cornerX: -1,
+                    cornerY: -1,
+                  ),
                 ),
               ),
               Positioned(
                 left: boxLeftInTotal + box.width - 18,
                 top: handlePadTop - 18,
-                child: _buildCornerResizeHandle(
-                  layer,
-                  canvasSize,
-                  scaleFactor,
-                  cornerX: 1,
-                  cornerY: -1,
+                child: Transform.scale(
+                  scale: invZoom,
+                  child: _buildCornerResizeHandle(
+                    layer,
+                    canvasSize,
+                    scaleFactor,
+                    cornerX: 1,
+                    cornerY: -1,
+                  ),
                 ),
               ),
               Positioned(
                 left: boxLeftInTotal - 18,
                 top: handlePadTop + box.height - 18,
-                child: _buildCornerResizeHandle(
-                  layer,
-                  canvasSize,
-                  scaleFactor,
-                  cornerX: -1,
-                  cornerY: 1,
+                child: Transform.scale(
+                  scale: invZoom,
+                  child: _buildCornerResizeHandle(
+                    layer,
+                    canvasSize,
+                    scaleFactor,
+                    cornerX: -1,
+                    cornerY: 1,
+                  ),
                 ),
               ),
               Positioned(
                 left: boxLeftInTotal + box.width - 18,
                 top: handlePadTop + box.height - 18,
-                child: _buildCornerResizeHandle(
-                  layer,
-                  canvasSize,
-                  scaleFactor,
-                  cornerX: 1,
-                  cornerY: 1,
-                  primary: true,
+                child: Transform.scale(
+                  scale: invZoom,
+                  child: _buildCornerResizeHandle(
+                    layer,
+                    canvasSize,
+                    scaleFactor,
+                    cornerX: 1,
+                    cornerY: 1,
+                    primary: true,
+                  ),
                 ),
               ),
 
-              // Anchored One-Sided Edge Crop Handles
+              // Anchored One-Sided Edge Crop Handles (constant visual size when zoomed!)
               if (supportsEdgeResize && box.width > 44 && box.height > 44) ...[
                 Positioned(
                   left: boxLeftInTotal + box.width - 14,
                   top: handlePadTop + box.height / 2 - 18,
-                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
-                      horizontal: true, sign: 1),
+                  child: Transform.scale(
+                    scale: invZoom,
+                    child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                        horizontal: true, sign: 1),
+                  ),
                 ),
                 Positioned(
                   left: boxLeftInTotal - 14,
                   top: handlePadTop + box.height / 2 - 18,
-                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
-                      horizontal: true, sign: -1),
+                  child: Transform.scale(
+                    scale: invZoom,
+                    child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                        horizontal: true, sign: -1),
+                  ),
                 ),
                 Positioned(
                   left: boxLeftInTotal + box.width / 2 - 18,
                   top: handlePadTop + box.height - 14,
-                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
-                      horizontal: false, sign: 1),
+                  child: Transform.scale(
+                    scale: invZoom,
+                    child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                        horizontal: false, sign: 1),
+                  ),
                 ),
                 Positioned(
                   left: boxLeftInTotal + box.width / 2 - 18,
                   top: handlePadTop - 14,
-                  child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
-                      horizontal: false, sign: -1),
+                  child: Transform.scale(
+                    scale: invZoom,
+                    child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
+                        horizontal: false, sign: -1),
+                  ),
                 ),
               ],
 
               // ---- CANVA-STYLE BOTTOM HANDLES: ROTATE (↻) + REMOTE MOVE (✥) ----
               Positioned(
                 left: totalW / 2 - 46,
-                top: handlePadTop + box.height + 12,
-                child: Row(
+                top: handlePadTop + box.height + 12 * invZoom,
+                child: Transform.scale(
+                  scale: invZoom,
+                  alignment: Alignment.topCenter,
+                  child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     // Rotate Handle
@@ -1432,6 +1563,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
             ],
@@ -1924,12 +2056,30 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required double scaleFactor,
     required double padX,
     required double padY,
-    required double stageW,
-    required double stageH,
+    required double stageOriginX,
+    required double stageOriginY,
+    required Matrix4 viewMatrix,
+    required double viewW,
+    required double viewH,
   }) {
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
-    final cx = padX + layer.x * canvasSize.width;
-    final cy = padY + layer.y * canvasSize.height;
+    final stageCx = padX + layer.x * canvasSize.width;
+    final stageCy = padY + layer.y * canvasSize.height;
+    final halfW = box.width * 0.5;
+    final halfH = box.height * 0.5;
+
+    final vCenter = MatrixUtils.transformPoint(
+      viewMatrix,
+      Offset(stageOriginX + stageCx, stageOriginY + stageCy),
+    );
+    final vTopLeft = MatrixUtils.transformPoint(
+      viewMatrix,
+      Offset(stageOriginX + stageCx - halfW, stageOriginY + stageCy - halfH),
+    );
+    final vBottomRight = MatrixUtils.transformPoint(
+      viewMatrix,
+      Offset(stageOriginX + stageCx + halfW, stageOriginY + stageCy + halfH),
+    );
 
     final double realPxW = (box.width / math.max(1.0, canvasSize.width)) * state.canvasWidth;
     final double realPxH = (box.height / math.max(1.0, canvasSize.height)) * state.canvasHeight;
@@ -1941,12 +2091,16 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
     const double pillW = 206.0;
     const double pillH = 44.0;
-    final double left = (cx - pillW / 2)
-        .clamp(6.0, math.max(6.0, stageW - pillW - 6.0))
+    final double left = (vCenter.dx - pillW / 2)
+        .clamp(8.0, math.max(8.0, viewW - pillW - 8.0))
         .toDouble();
-    final double preferredTop = cy - box.height / 2 - pillH - 16;
-    final double top = (preferredTop < 4.0 ? 4.0 : preferredTop)
-        .clamp(4.0, math.max(4.0, stageH - pillH - 4.0))
+    final double aboveTop = vTopLeft.dy - pillH - 14.0;
+    final double belowTop = vBottomRight.dy + 16.0;
+    final double preferredTop = aboveTop >= 10.0
+        ? aboveTop
+        : (belowTop + pillH <= viewH - 52.0 ? belowTop : 10.0);
+    final double top = preferredTop
+        .clamp(8.0, math.max(8.0, viewH - pillH - 8.0))
         .toDouble();
 
     return Positioned(
@@ -2030,62 +2184,78 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required double scaleFactor,
     required double padX,
     required double padY,
-    required double stageW,
-    required double stageH,
+    required double stageOriginX,
+    required double stageOriginY,
+    required Matrix4 viewMatrix,
+    required double viewW,
+    required double viewH,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
-    final cx = padX + layer.x * canvasSize.width;
-    final cy = padY + layer.y * canvasSize.height;
+    final stageCx = padX + layer.x * canvasSize.width;
+    final stageCy = padY + layer.y * canvasSize.height;
+    final halfW = box.width * 0.5;
+    final halfH = box.height * 0.5;
+
+    final vCenter = MatrixUtils.transformPoint(
+      viewMatrix,
+      Offset(stageOriginX + stageCx, stageOriginY + stageCy),
+    );
+    final vTopLeft = MatrixUtils.transformPoint(
+      viewMatrix,
+      Offset(stageOriginX + stageCx - halfW, stageOriginY + stageCy - halfH),
+    );
+    final vBottomRight = MatrixUtils.transformPoint(
+      viewMatrix,
+      Offset(stageOriginX + stageCx + halfW, stageOriginY + stageCy + halfH),
+    );
+
     final isMulti = state.selectedCount > 1;
     final iconDefault = AppColors.textPrimary(isDark);
 
     const double barW = 264.0;
     const double barH = 42.0;
 
-    final halfW = box.width / 2;
-    final halfH = box.height / 2;
-    final elemTop = cy - halfH;
-    final elemBottomWithHandles = cy + halfH + 58.0;
+    final vTop = vTopLeft.dy;
+    final vBottom = vBottomRight.dy;
+    final vLeft = vTopLeft.dx;
+    final vRight = vBottomRight.dx;
 
-    // 1. Smart Vertical Opposite-Side Flip:
-    // - Near TOP edge -> flip cleanly to the OPPOSITE (BOTTOM) side!
-    // - Near BOTTOM edge -> flip cleanly to the OPPOSITE (TOP) side!
-    // - Middle -> place neatly above the element (or in top clear margin).
+    // 1. Smart Vertical Opposite-Side Placement in live viewport pixels:
+    final double abovePos = vTop - barH - 14.0;
+    final double belowPos = vBottom + 56.0;
+    final double safeBottomLimit = math.max(10.0, viewH - barH - 54.0);
     double autoTop;
-    if (layer.y < 0.40 || (layer.y <= 0.52 && elemTop < padY + barH + 8)) {
-      final belowPos = elemBottomWithHandles + 8.0;
-      autoTop = belowPos + barH <= stageH - 2.0
-          ? belowPos
-          : (stageH - barH - 2.0);
+    if ((layer.y < 0.40 || abovePos < 10.0) && belowPos <= safeBottomLimit) {
+      autoTop = belowPos;
+    } else if (abovePos >= 10.0 && abovePos <= safeBottomLimit) {
+      autoTop = abovePos;
+    } else if (vCenter.dy < viewH * 0.45) {
+      autoTop = safeBottomLimit;
     } else {
-      final abovePos = elemTop - barH - 14.0;
-      autoTop = abovePos >= 2.0 ? abovePos : 2.0;
+      autoTop = 10.0;
     }
 
-    // 2. Smart Horizontal Opposite-Side Flip:
-    // - Near RIGHT edge -> flip cleanly to the OPPOSITE (LEFT) side!
-    // - Near LEFT edge -> flip cleanly to the OPPOSITE (RIGHT) side!
-    // - Horizontally centered -> center above/below the element.
+    // 2. Smart Horizontal Opposite-Side Flip in live viewport pixels:
     double autoLeft;
-    if (layer.x > 0.62 || (cx + halfW) > padX + canvasSize.width - 12.0) {
-      final clearLeft = (cx - halfW) - barW - 10.0;
-      autoLeft = clearLeft >= 6.0 ? clearLeft : 6.0;
-    } else if (layer.x < 0.38 || (cx - halfW) < padX + 12.0) {
-      final clearRight = (cx + halfW) + 10.0;
-      autoLeft = clearRight + barW <= stageW - 6.0
+    if (layer.x > 0.62 || vRight > viewW - 22.0) {
+      final clearLeft = vLeft - barW - 10.0;
+      autoLeft = clearLeft >= 8.0 ? clearLeft : 8.0;
+    } else if (layer.x < 0.38 || vLeft < 22.0) {
+      final clearRight = vRight + 10.0;
+      autoLeft = clearRight + barW <= viewW - 8.0
           ? clearRight
-          : (stageW - barW - 6.0);
+          : (viewW - barW - 8.0);
     } else {
-      autoLeft = cx - barW / 2;
+      autoLeft = vCenter.dx - barW / 2;
     }
 
     final double left = (autoLeft + _miniBarDragOffset.dx)
-        .clamp(4.0, math.max(4.0, stageW - barW - 4.0))
+        .clamp(8.0, math.max(8.0, viewW - barW - 8.0))
         .toDouble();
     final double top = (autoTop + _miniBarDragOffset.dy)
-        .clamp(2.0, math.max(2.0, stageH - barH - 2.0))
+        .clamp(8.0, math.max(8.0, viewH - barH - 8.0))
         .toDouble();
 
     return Positioned(
