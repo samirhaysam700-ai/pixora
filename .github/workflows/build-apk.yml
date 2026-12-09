@@ -113,8 +113,12 @@ jobs:
           TAG="v${VER_NAME}"
           APK_NAMED="build/app/outputs/flutter-apk/warda-editor-v${VER_NAME}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$APK_NAMED"
-          COMMIT_MSG=$(git log -1 --pretty=%B)
-          NOTES=$(printf "تحديث جديد لتطبيق **warda editor** (الإصدار **v%s** - بناء %s)\n\n### ما الجديد:\n%s\n\n✅ نسخة موقّعة رسميًا — تتثبت مباشرة فوق النسخة الحالية بدون حذف مشاريعك." "$VER_NAME" "$BUILD_NUM" "$COMMIT_MSG")
+          if [ -f RELEASE_NOTES.md ]; then
+            NOTES=$(cat RELEASE_NOTES.md)
+          else
+            COMMIT_MSG=$(git log -1 --pretty=%B)
+            NOTES=$(printf "### ما الجديد / What's New\n%s" "$COMMIT_MSG")
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_NAMED" --clobber
             gh release edit "$TAG" --title "warda editor v${VER_NAME}" --notes "$NOTES" --latest

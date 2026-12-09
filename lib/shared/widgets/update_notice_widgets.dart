@@ -145,8 +145,8 @@ class UpdateBannerCard extends ConsumerWidget {
                                           ? 'جاري التحميل... ${(updateState.downloadProgress * 100).round()}%'
                                           : 'Downloading... ${(updateState.downloadProgress * 100).round()}%')
                                       : (s.isAr
-                                          ? 'تحديث مباشر وسريع مع الحفاظ على كل مشاريعك'
-                                          : 'Direct in-app update • keeps all projects safe'),
+                                          ? 'اضغط لعرض المميزات الجديدة والتحديث'
+                                          : 'Tap to view new features & update'),
                                   style: TextStyle(
                                     color: Colors.white.withValues(alpha: 0.88),
                                     fontSize: 11.2,
@@ -236,23 +236,28 @@ Future<void> showAppUpdateDialog(BuildContext context, WidgetRef ref) {
 class _AppUpdateDialog extends ConsumerWidget {
   const _AppUpdateDialog();
 
-  /// Parses GitHub release notes into clean, scannable bullet lines without raw markdown noise.
-  List<String> _parseCleanHighlights(String raw) {
-    final lines = raw
-        .split('\n')
-        .map((l) => l
-            .replaceAll(RegExp(r'^#{1,6}\s*'), '')
-            .replaceAll(RegExp(r'^[-*•]\s*'), '')
-            .replaceAll('**', '')
-            .trim())
-        .where((l) =>
-            l.isNotEmpty &&
-            !l.startsWith('تحديث جديد لتطبيق') &&
-            l != 'ما الجديد:' &&
-            !l.startsWith('✅ نسخة موقّعة'))
-        .toList();
-    if (lines.isEmpty) return const [];
-    return lines.take(5).toList();
+  /// Parses GitHub release notes into clean bilingual (Arabic + English) items.
+  List<({String text, bool isHeader})> _parseCleanHighlights(String raw) {
+    final result = <({String text, bool isHeader})>[];
+    for (final rawLine in raw.split('\n')) {
+      final trimmed = rawLine.trim();
+      if (trimmed.isEmpty) continue;
+      final isHeader = trimmed.startsWith('#');
+      final cleaned = trimmed
+          .replaceAll(RegExp(r'^#{1,6}\s*'), '')
+          .replaceAll(RegExp(r'^[-*•]\s*'), '')
+          .replaceAll('**', '')
+          .trim();
+      if (cleaned.isEmpty) continue;
+      if (cleaned.startsWith('تحديث جديد لتطبيق') ||
+          cleaned.contains('موقّعة') ||
+          cleaned.contains('موقعة') ||
+          cleaned.toLowerCase().contains('officially signed')) {
+        continue;
+      }
+      result.add((text: cleaned, isHeader: isHeader));
+    }
+    return result.take(14).toList();
   }
 
   @override
@@ -499,58 +504,22 @@ class _AppUpdateDialog extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Verified Safe In-Place Update Trust Chip
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF10B981)
-                              .withValues(alpha: isDark ? 0.15 : 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: const Color(0xFF10B981)
-                                .withValues(alpha: 0.28),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.verified_user_rounded,
-                              size: 17,
-                              color: Color(0xFF10B981),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                s.isAr
-                                    ? 'نسخة موقّعة رسميًا — تتثبت مباشرة مع حفظ كل مشاريعك'
-                                    : 'Officially signed — updates in-place keeping all projects safe',
-                                style: TextStyle(
-                                  fontSize: 11.3,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textPrimary(isDark),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Clean Formatted Release Notes Card
+                      // Clean Bilingual Release Notes Card (Arabic + English)
                       if (highlights.isNotEmpty) ...[
-                        const SizedBox(height: 12),
                         Text(
-                          s.isAr ? 'ما الجديد في هذا الإصدار' : "What's New",
+                          s.isAr
+                              ? 'ما الجديد في هذا الإصدار • What\'s New'
+                              : 'What\'s New • ما الجديد',
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w800,
                             color: AppColors.textPrimary(isDark),
                           ),
                         ),
-                        const SizedBox(height: 7),
+                        const SizedBox(height: 8),
                         Container(
-                          constraints: const BoxConstraints(maxHeight: 135),
-                          padding: const EdgeInsets.all(12),
+                          constraints: const BoxConstraints(maxHeight: 220),
+                          padding: const EdgeInsets.all(13),
                           decoration: BoxDecoration(
                             color: AppColors.chipFill(isDark),
                             borderRadius: BorderRadius.circular(16),
@@ -560,41 +529,62 @@ class _AppUpdateDialog extends ConsumerWidget {
                           ),
                           child: SingleChildScrollView(
                             child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: highlights
-                                  .map(
-                                    (line) => Padding(
-                                      padding: const EdgeInsets.only(bottom: 6),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Padding(
-                                            padding: EdgeInsets.only(top: 3),
-                                            child: Icon(
-                                              Icons.auto_awesome_rounded,
-                                              size: 13,
-                                              color: AppColors.primaryViolet,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 7),
-                                          Expanded(
-                                            child: Text(
-                                              line,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                height: 1.45,
-                                                fontWeight: FontWeight.w600,
-                                                color: AppColors.textPrimary(
-                                                    isDark),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: highlights.map((item) {
+                                final isArabicLine = RegExp(r'[\u0600-\u06FF]')
+                                    .hasMatch(item.text);
+                                final dir = isArabicLine
+                                    ? TextDirection.rtl
+                                    : TextDirection.ltr;
+                                if (item.isHeader) {
+                                  return Padding(
+                                    padding: const EdgeInsets.only(
+                                        top: 4, bottom: 5),
+                                    child: Text(
+                                      item.text,
+                                      textDirection: dir,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: AppColors.primaryViolet,
                                       ),
                                     ),
-                                  )
-                                  .toList(),
+                                  );
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Directionality(
+                                    textDirection: dir,
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Padding(
+                                          padding: EdgeInsets.only(top: 3),
+                                          child: Icon(
+                                            Icons.auto_awesome_rounded,
+                                            size: 13,
+                                            color: AppColors.primaryViolet,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: Text(
+                                            item.text,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              height: 1.42,
+                                              fontWeight: FontWeight.w600,
+                                              color:
+                                                  AppColors.textPrimary(isDark),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
                             ),
                           ),
                         ),

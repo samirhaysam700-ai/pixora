@@ -229,8 +229,8 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                   const Divider(height: 1, indent: 16, endIndent: 16),
                   ListTile(
-                    leading: const Icon(Icons.cloud_done_outlined),
-                    title: Text(s.storageInfo),
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: Text(s.isAr ? 'إصدار التطبيق' : 'App Version'),
                     subtitle: Text('warda editor • ${AppVersion.displayLabel}'),
                   ),
                 ],

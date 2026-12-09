@@ -284,14 +284,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       (
         s.isAr ? 'صورة 10×15' : '10×15 cm',
-        '300 DPI',
+        '10×15 cm',
         Icons.photo_size_select_actual_outlined,
         const [Color(0xFF10B981), Color(0xFF059669)],
         () => _openPresetCanvas(CanvasPresets.all[4], s.isAr),
       ),
       (
         s.isAr ? 'مربع 5×5' : '5×5 cm',
-        '300 DPI',
+        '5×5 cm',
         Icons.crop_square_rounded,
         const [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
         () => _openPresetCanvas(CanvasPresets.all[5], s.isAr),

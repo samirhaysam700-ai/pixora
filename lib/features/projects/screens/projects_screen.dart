@@ -61,11 +61,6 @@ class ProjectsScreen extends ConsumerWidget {
                         .headlineSmall
                         ?.copyWith(fontWeight: FontWeight.w900),
                   ),
-                  const Spacer(),
-                  Text(
-                    s.storageInfo,
-                    style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
-                  ),
                 ],
               ),
               const SizedBox(height: 16),

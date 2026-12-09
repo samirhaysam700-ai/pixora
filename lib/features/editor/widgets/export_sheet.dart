@@ -173,9 +173,9 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         CanvasPresets.formatCm(state.canvasWidth, state.canvasHeight, s.isAr);
 
     final tiers = [
-      (1, s.isAr ? 'عالية HD' : 'High HD'),
-      (2, s.isAr ? 'عالية جدًا 2K' : 'Very High 2K'),
-      (4, s.isAr ? 'فائقة للطباعة' : 'Ultra Print'),
+      (1, s.isAr ? 'عادية' : 'Standard'),
+      (2, s.isAr ? 'عالية' : 'High'),
+      (4, s.isAr ? 'فائقة' : 'Ultra'),
     ];
 
     return Container(
@@ -237,18 +237,16 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    s.isAr
-                        ? 'مقاس الطباعة الفعلي: $cmStr • دقة 300 DPI بدون حواف بيضاء'
-                        : 'Exact print size: $cmStr • 300 DPI edge-to-edge',
+                    cmStr,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: AppColors.textMuted(isDark),
                     ),
                   ),
                   const SizedBox(height: 16),
 
-                  // Format selector (PNG / JPG / PDF Print)
+                  // Format selector (PNG / JPG / PDF)
                   Text(s.format,
                       style: const TextStyle(
                           fontWeight: FontWeight.w700, fontSize: 13)),
@@ -256,9 +254,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                   Row(
                     children: ExportFormat.values.map((f) {
                       final active = _format == f;
-                      final label = f == ExportFormat.pdf
-                          ? (s.isAr ? 'PDF للطباعة' : 'PDF Print')
-                          : f.name.toUpperCase();
+                      final label = f.name.toUpperCase();
                       return Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -413,7 +409,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                                   ? 'جاري الحفظ ($_progressLabel)...'
                                   : 'Saving ($_progressLabel)...')
                               : _format == ExportFormat.pdf
-                                  ? (s.isAr ? 'حفظ PDF للطباعة' : 'Save Print PDF')
+                                  ? (s.isAr ? 'حفظ PDF' : 'Save PDF')
                                   : s.saveToGallery,
                           icon: Icons.download_rounded,
                           loading: _busy,
@@ -471,9 +467,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
           const SizedBox(height: 14),
           Text(
             isPdf
-                ? (s.isAr
-                    ? 'تم حفظ ملف PDF بجودة الطباعة 300 DPI ✓'
-                    : 'Print-Ready 300 DPI PDF Saved ✓')
+                ? (s.isAr ? 'تم حفظ ملف PDF بنجاح!' : 'PDF saved successfully!')
                 : s.exportSuccess,
             textAlign: TextAlign.center,
             style: Theme.of(context)

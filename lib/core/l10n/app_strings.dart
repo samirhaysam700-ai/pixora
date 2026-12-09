@@ -25,7 +25,7 @@ class AppStrings {
   String get onboard2Body => isAr
       ? 'تحكم بأبعاد التصميم بالبكسل أو السنتيمتر، كولاج مباشر على السبورة، و95+ خط عربي وإنجليزي.'
       : 'Custom px or cm canvas sizing, live in-editor collage grids, and 95+ Arabic & Latin fonts.';
-  String get onboard3Title => isAr ? 'صدّر وشارك فوراً' : 'Export & Share Instantly';
+  String get onboard3Title => isAr ? 'صدّر وشارك' : 'Export & Share';
   String get onboard3Body => isAr
       ? 'احفظ بدقة تصل إلى 4x بصيغة PNG أو JPG أو PDF وشارك أعمالك بلمسة واحدة.'
       : 'Export up to 4x resolution in PNG, JPG, or PDF and share in a single tap.';
@@ -200,5 +200,5 @@ class AppStrings {
   String get darkMode => isAr ? 'الوضع الداكن' : 'Dark Mode';
   String get language => isAr ? 'اللغة (العربية / English)' : 'Language (Arabic / English)';
   String get settings => isAr ? 'الإعدادات' : 'Settings';
-  String get storageInfo => isAr ? 'حفظ تلقائي فوري آمن (300ms)' : 'Instant crash-safe atomic autosave (300ms)';
+  String get storageInfo => isAr ? 'حفظ تلقائي' : 'Auto Save';
 }
