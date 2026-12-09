@@ -3,6 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/pinterest_pin.dart';
+import '../services/pinterest_service.dart';
+
+/// Result returned when toggling a Pinterest Favorite.
+class FavoriteToggleResult {
+  final bool isFavorite;
+  final bool savedOffline;
+
+  const FavoriteToggleResult({
+    required this.isFavorite,
+    required this.savedOffline,
+  });
+}
 
 class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
   static const String _boxName = 'warda_pin_favorites';
@@ -28,24 +40,87 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
         } catch (_) {}
       }
       state = items.reversed.toList();
+      // Silently download offline copies for any older favorites missing a local file.
+      _backfillOfflineCopies();
     } catch (_) {}
+  }
+
+  /// Automatically caches any existing favorite whose local file is missing
+  /// (e.g. favorites added before offline caching was introduced, or added while offline).
+  Future<void> _backfillOfflineCopies() async {
+    final missing = state.where((p) => !p.hasOfflineFile).toList();
+    if (missing.isEmpty) return;
+    final box = await _openBox();
+    for (final pin in missing) {
+      if (!state.any((p) => p.id == pin.id)) continue;
+      try {
+        final localPath = await PinterestService.downloadFavoriteOffline(pin);
+        if (!state.any((p) => p.id == pin.id)) {
+          await PinterestService.deleteFavoriteOfflineFile(localPath);
+          continue;
+        }
+        final updated = pin.copyWith(localPath: localPath);
+        await box.put(updated.id, jsonEncode(updated.toJson()));
+        state = [
+          for (final item in state) item.id == updated.id ? updated : item,
+        ];
+      } catch (_) {
+        // Offline right now — will retry automatically next time app loads.
+      }
+    }
   }
 
   bool isFavorite(String pinId) => state.any((p) => p.id == pinId);
 
-  Future<bool> toggle(PinterestPin pin) async {
+  PinterestPin? findById(String pinId) {
+    for (final p in state) {
+      if (p.id == pinId) return p;
+    }
+    return null;
+  }
+
+  Future<FavoriteToggleResult> toggle(PinterestPin pin) async {
     final box = await _openBox();
-    final exists = state.any((p) => p.id == pin.id);
-    if (exists) {
+    final existing = findById(pin.id);
+    if (existing != null) {
       await box.delete(pin.id);
       state = state.where((p) => p.id != pin.id).toList();
-      return false;
+      // Free phone storage safely (never touches designs' warda_pinterest/ files).
+      await PinterestService.deleteFavoriteOfflineFile(existing.localPath);
+      return const FavoriteToggleResult(isFavorite: false, savedOffline: false);
     } else {
+      // 1. Optimistically add immediately so the heart turns red with 0ms lag!
       await box.put(pin.id, jsonEncode(pin.toJson()));
       state = [pin, ...state];
-      return true;
+
+      // 2. Permanently download & save the high-res image on phone storage for offline use!
+      try {
+        final localPath = await PinterestService.downloadFavoriteOffline(pin);
+        // Make sure user didn't unfavorite while downloading
+        if (!state.any((p) => p.id == pin.id)) {
+          await PinterestService.deleteFavoriteOfflineFile(localPath);
+          return const FavoriteToggleResult(
+            isFavorite: false,
+            savedOffline: false,
+          );
+        }
+        final savedPin = pin.copyWith(localPath: localPath);
+        await box.put(savedPin.id, jsonEncode(savedPin.toJson()));
+        state = [
+          for (final item in state) item.id == savedPin.id ? savedPin : item,
+        ];
+        return const FavoriteToggleResult(isFavorite: true, savedOffline: true);
+      } catch (_) {
+        return FavoriteToggleResult(
+          isFavorite: true,
+          savedOffline: pin.hasOfflineFile,
+        );
+      }
     }
   }
+
+  /// Lets the user manually trigger offline sync for any pending favorites once back online.
+  Future<void> syncAllOffline() => _backfillOfflineCopies();
 }
 
 final pinterestFavoritesProvider =
@@ -92,10 +167,13 @@ class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
     } catch (_) {}
   }
 
-  Future<void> recordUsed(PinterestPin pin) async {
+  Future<void> recordUsed(PinterestPin pin, {String? localPath}) async {
+    final storedPin = (localPath != null && localPath.isNotEmpty)
+        ? pin.copyWith(localPath: localPath)
+        : pin;
     final next = [
-      pin,
-      ...state.where((p) => p.id != pin.id),
+      storedPin,
+      ...state.where((p) => p.id != storedPin.id),
     ].take(_maxItems).toList();
     state = next;
     await _persist(next);

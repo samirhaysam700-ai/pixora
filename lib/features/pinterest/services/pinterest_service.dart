@@ -325,16 +325,34 @@ class PinterestService {
     return out;
   }
 
-  /// Downloads the high-resolution image locally so it can be inserted straight
-  /// into the design canvas or saved to the user's phone gallery!
-  static Future<String> downloadPinToLocalFile(PinterestPin pin) async {
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/warda_pinterest');
+  static String _safePinId(String pinId) =>
+      pinId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+
+  static Future<String?> _findExistingInDir(Directory dir, String safeId) async {
+    if (!await dir.exists()) return null;
+    for (final ext in const ['png', 'jpg', 'webp']) {
+      final candidate = File('${dir.path}/pin_$safeId.$ext');
+      try {
+        if (await candidate.exists() && await candidate.length() > 1024) {
+          return candidate.path;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<String> _downloadToDirectory(
+    PinterestPin pin,
+    Directory dir,
+  ) async {
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
 
-    final safeId = pin.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final safeId = _safePinId(pin.id);
+    final existing = await _findExistingInDir(dir, safeId);
+    if (existing != null) return existing;
+
     final urlsToTry = <String>[pin.origUrl, pin.thumbUrl];
     Exception? lastErr;
 
@@ -350,13 +368,25 @@ class PinterestService {
           lastErr = Exception('HTTP ${resp.statusCode}');
           continue;
         }
-        final ext = url.toLowerCase().contains('.png') ? 'png' : 'jpg';
-        final outFile = File('${dir.path}/pin_$safeId.$ext');
-        final sink = outFile.openWrite();
+        final lower = url.toLowerCase();
+        final ext = lower.contains('.png')
+            ? 'png'
+            : lower.contains('.webp')
+                ? 'webp'
+                : 'jpg';
+        final finalFile = File('${dir.path}/pin_$safeId.$ext');
+        final tmpFile = File('${dir.path}/pin_$safeId.$ext.tmp');
+        final sink = tmpFile.openWrite();
         await resp.pipe(sink);
         await sink.close();
-        if (await outFile.length() > 1024) {
-          return outFile.path;
+        if (await tmpFile.length() > 1024) {
+          if (await finalFile.exists()) {
+            await finalFile.delete();
+          }
+          await tmpFile.rename(finalFile.path);
+          return finalFile.path;
+        } else {
+          if (await tmpFile.exists()) await tmpFile.delete();
         }
       } catch (e) {
         lastErr = Exception('$e');
@@ -365,5 +395,92 @@ class PinterestService {
       }
     }
     throw lastErr ?? Exception('Failed to download image');
+  }
+
+  /// Downloads & permanently stores a Favorite pin in `warda_pinterest_favorites/`
+  /// on device storage so it opens, previews, and inserts into designs 100% OFFLINE!
+  static Future<String> downloadFavoriteOffline(PinterestPin pin) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final favDir = Directory('${docs.path}/warda_pinterest_favorites');
+    if (!await favDir.exists()) {
+      await favDir.create(recursive: true);
+    }
+
+    final safeId = _safePinId(pin.id);
+
+    // 1. Already cached in favorites folder? Return immediately (0 network!).
+    final alreadyFav = await _findExistingInDir(favDir, safeId);
+    if (alreadyFav != null) return alreadyFav;
+
+    // 2. Already downloaded in pin.localPath or warda_pinterest? Copy instantly offline!
+    final designDir = Directory('${docs.path}/warda_pinterest');
+    final existingSource = (pin.hasOfflineFile ? pin.localPath : null) ??
+        await _findExistingInDir(designDir, safeId);
+    if (existingSource != null) {
+      final srcFile = File(existingSource);
+      if (await srcFile.exists() && await srcFile.length() > 1024) {
+        final dot = existingSource.lastIndexOf('.');
+        final ext = (dot > 0 && dot < existingSource.length - 1)
+            ? existingSource.substring(dot + 1)
+            : 'jpg';
+        final target = File('${favDir.path}/pin_$safeId.$ext');
+        await srcFile.copy(target.path);
+        return target.path;
+      }
+    }
+
+    // 3. Download high-res image permanently to offline favorites folder.
+    return _downloadToDirectory(pin, favDir);
+  }
+
+  /// Safely deletes a favorite's cached offline file when the user unfavorites it.
+  /// Never touches `warda_pinterest/` so existing saved design projects stay intact!
+  static Future<void> deleteFavoriteOfflineFile(String? localPath) async {
+    if (localPath == null || localPath.isEmpty) return;
+    if (!localPath.contains('warda_pinterest_favorites')) return;
+    try {
+      final f = File(localPath);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  /// Returns a guaranteed local file inside `warda_pinterest/` for inserting into
+  /// a design canvas or saving to gallery. Works 100% OFFLINE if already cached
+  /// in Favorites or Used history — zero internet needed!
+  static Future<String> downloadPinToLocalFile(PinterestPin pin) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final designDir = Directory('${docs.path}/warda_pinterest');
+    if (!await designDir.exists()) {
+      await designDir.create(recursive: true);
+    }
+
+    final safeId = _safePinId(pin.id);
+
+    // 1. Already in warda_pinterest/? Instant return (offline!).
+    final existingDesign = await _findExistingInDir(designDir, safeId);
+    if (existingDesign != null) return existingDesign;
+
+    // 2. Cached in pin.localPath or warda_pinterest_favorites/? Copy to warda_pinterest/
+    //    so unfavoriting later can NEVER break any design project! (100% offline!)
+    final favDir = Directory('${docs.path}/warda_pinterest_favorites');
+    final offlineSrc = (pin.hasOfflineFile ? pin.localPath : null) ??
+        await _findExistingInDir(favDir, safeId);
+    if (offlineSrc != null) {
+      final srcFile = File(offlineSrc);
+      if (await srcFile.exists() && await srcFile.length() > 1024) {
+        final dot = offlineSrc.lastIndexOf('.');
+        final ext = (dot > 0 && dot < offlineSrc.length - 1)
+            ? offlineSrc.substring(dot + 1)
+            : 'jpg';
+        final target = File('${designDir.path}/pin_$safeId.$ext');
+        await srcFile.copy(target.path);
+        return target.path;
+      }
+    }
+
+    // 3. Otherwise download fresh from Pinterest.
+    return _downloadToDirectory(pin, designDir);
   }
 }

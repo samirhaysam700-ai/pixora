@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -203,8 +205,10 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     setState(() => _downloadingPinId = pin.id);
     try {
       final localPath = await PinterestService.downloadPinToLocalFile(pin);
-      // Save every used photo cleanly in the permanent "Used" list!
-      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
+      // Save every used photo cleanly in the permanent "Used" list with its offline file!
+      await ref
+          .read(pinterestUsedHistoryProvider.notifier)
+          .recordUsed(pin, localPath: localPath);
       if (!mounted) return;
       if (widget.onInsertLocalFile != null) {
         await widget.onInsertLocalFile!(localPath, pin);
@@ -238,13 +242,129 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     }
   }
 
+  Future<void> _toggleFavoritePin(PinterestPin pin, AppStrings s) async {
+    HapticFeedback.selectionClick();
+    final res = await ref.read(pinterestFavoritesProvider.notifier).toggle(pin);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text(
+          res.isFavorite
+              ? (res.savedOffline
+                  ? (s.isAr
+                      ? 'تم الحفظ في المفضلة على الهاتف بدون إنترنت ✓'
+                      : 'Saved to Favorites offline on device ✓')
+                  : (s.isAr
+                      ? 'أُضيف للمفضلة (سيُحفظ بدون إنترنت فور توفر الشبكة)'
+                      : 'Added to Favorites (will cache offline once online)'))
+              : (s.isAr ? 'تمت الإزالة من المفضلة' : 'Removed from Favorites'),
+        ),
+      ),
+    );
+  }
+
+  String? _resolveOfflinePath(
+    PinterestPin pin,
+    List<PinterestPin> favorites,
+    List<PinterestPin> usedPins,
+  ) {
+    if (pin.hasOfflineFile) return pin.localPath;
+    for (final f in favorites) {
+      if (f.id == pin.id && f.hasOfflineFile) return f.localPath;
+    }
+    for (final u in usedPins) {
+      if (u.id == pin.id && u.hasOfflineFile) return u.localPath;
+    }
+    return null;
+  }
+
+  Widget _buildPinImage(
+    PinterestPin pin, {
+    required String? offlinePath,
+    required BoxFit fit,
+    required bool isDark,
+    bool preferOriginal = false,
+  }) {
+    if (offlinePath != null) {
+      return Image.file(
+        File(offlinePath),
+        fit: fit,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, __, ___) => _buildNetworkPinImage(
+          pin,
+          fit: fit,
+          isDark: isDark,
+          preferOriginal: preferOriginal,
+        ),
+      );
+    }
+    return _buildNetworkPinImage(
+      pin,
+      fit: fit,
+      isDark: isDark,
+      preferOriginal: preferOriginal,
+    );
+  }
+
+  Widget _buildNetworkPinImage(
+    PinterestPin pin, {
+    required BoxFit fit,
+    required bool isDark,
+    bool preferOriginal = false,
+  }) {
+    final primaryUrl = preferOriginal ? pin.origUrl : pin.thumbUrl;
+    return Image.network(
+      primaryUrl,
+      fit: fit,
+      headers: const {'User-Agent': PinterestService.userAgent},
+      loadingBuilder: (_, child, progress) {
+        if (progress == null) return child;
+        return Container(
+          color: AppColors.chipFill(isDark),
+          child: const Center(
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        );
+      },
+      errorBuilder: (_, __, ___) {
+        if (preferOriginal && pin.thumbUrl != pin.origUrl) {
+          return Image.network(
+            pin.thumbUrl,
+            fit: fit,
+            headers: const {'User-Agent': PinterestService.userAgent},
+            errorBuilder: (_, __, ___) => Container(
+              color: AppColors.chipFill(isDark),
+              child: const Center(
+                child: Icon(Icons.broken_image_outlined, size: 28),
+              ),
+            ),
+          );
+        }
+        return Container(
+          color: AppColors.chipFill(isDark),
+          child: const Center(
+            child: Icon(Icons.broken_image_outlined, size: 28),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _savePinToGallery(PinterestPin pin, AppStrings s) async {
     if (_downloadingPinId != null) return;
     HapticFeedback.lightImpact();
     setState(() => _downloadingPinId = pin.id);
     try {
       final localPath = await PinterestService.downloadPinToLocalFile(pin);
-      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
+      await ref
+          .read(pinterestUsedHistoryProvider.notifier)
+          .recordUsed(pin, localPath: localPath);
       await Gal.putImage(localPath, album: 'warda editor');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -281,7 +401,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       builder: (ctx) => Consumer(
         builder: (ctx, cRef, _) {
           final favs = cRef.watch(pinterestFavoritesProvider);
+          final used = cRef.watch(pinterestUsedHistoryProvider);
           final isFav = favs.any((f) => f.id == pin.id);
+          final offlinePath = _resolveOfflinePath(pin, favs, used);
           return Container(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
             decoration: BoxDecoration(
@@ -310,20 +432,49 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(18),
-                    child: Image.network(
-                      pin.origUrl,
+                    child: _buildPinImage(
+                      pin,
+                      offlinePath: offlinePath,
                       fit: BoxFit.contain,
-                      headers: const {'User-Agent': PinterestService.userAgent},
-                      errorBuilder: (_, __, ___) => Image.network(
-                        pin.thumbUrl,
-                        fit: BoxFit.contain,
-                        headers: const {
-                          'User-Agent': PinterestService.userAgent,
-                        },
-                      ),
+                      isDark: isDark,
+                      preferOriginal: true,
                     ),
                   ),
                 ),
+                if (offlinePath != null) ...[
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.offline_pin_rounded,
+                            size: 14,
+                            color: Color(0xFF10B981),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            s.isAr
+                                ? 'محفوظة على الهاتف بدون إنترنت'
+                                : 'Saved offline on device',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 if (pin.title.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
@@ -409,10 +560,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        cRef.read(pinterestFavoritesProvider.notifier).toggle(pin);
-                      },
+                      onPressed: () => _toggleFavoritePin(pin, s),
                       icon: Icon(
                         isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                         size: 18,
@@ -551,6 +699,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         HapticFeedback.selectionClick();
                         setState(() {
                           _similarStack.clear();
+                          _errorMsg = null;
                           _viewMode = _viewMode == _PinViewMode.used
                               ? _PinViewMode.search
                               : _PinViewMode.used;
@@ -602,6 +751,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         HapticFeedback.selectionClick();
                         setState(() {
                           _similarStack.clear();
+                          _errorMsg = null;
                           _viewMode = _viewMode == _PinViewMode.favorites
                               ? _PinViewMode.search
                               : _PinViewMode.favorites;
@@ -936,6 +1086,63 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 ),
                               ),
                             ),
+                          if (_viewMode == _PinViewMode.favorites &&
+                              favorites.isNotEmpty)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                                child: Builder(
+                                  builder: (_) {
+                                    final cachedCount = favorites
+                                        .where((f) => f.hasOfflineFile)
+                                        .length;
+                                    final missingCount =
+                                        favorites.length - cachedCount;
+                                    return Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.offline_pin_rounded,
+                                          size: 15,
+                                          color: Color(0xFF10B981),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            s.isAr
+                                                ? 'محفوظة على الهاتف بدون إنترنت ($cachedCount/${favorites.length})'
+                                                : 'Saved offline on phone ($cachedCount/${favorites.length})',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.textMuted(isDark),
+                                            ),
+                                          ),
+                                        ),
+                                        if (missingCount > 0)
+                                          GestureDetector(
+                                            onTap: () {
+                                              HapticFeedback.selectionClick();
+                                              ref
+                                                  .read(pinterestFavoritesProvider
+                                                      .notifier)
+                                                  .syncAllOffline();
+                                            },
+                                            child: Text(
+                                              s.isAr ? 'حفظ المتبقي' : 'Cache All',
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: AppColors.primaryViolet,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
                           if (_viewMode == _PinViewMode.used &&
                               usedPins.isNotEmpty)
                             SliverToBoxAdapter(
@@ -988,7 +1195,15 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 final pin = displayPins[idx];
                                 final isFav =
                                     favorites.any((f) => f.id == pin.id);
-                                return _buildPinCard(pin, isFav, s, isDark);
+                                final offlinePath =
+                                    _resolveOfflinePath(pin, favorites, usedPins);
+                                return _buildPinCard(
+                                  pin,
+                                  isFav,
+                                  offlinePath,
+                                  s,
+                                  isDark,
+                                );
                               },
                             ),
                           ),
@@ -1044,6 +1259,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   Widget _buildPinCard(
     PinterestPin pin,
     bool isFav,
+    String? offlinePath,
     AppStrings s,
     bool isDark,
   ) {
@@ -1066,29 +1282,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               children: [
                 AspectRatio(
                   aspectRatio: pin.aspectRatio,
-                  child: Image.network(
-                    pin.thumbUrl,
+                  child: _buildPinImage(
+                    pin,
+                    offlinePath: offlinePath,
                     fit: BoxFit.cover,
-                    headers: const {'User-Agent': PinterestService.userAgent},
-                    loadingBuilder: (_, child, progress) {
-                      if (progress == null) return child;
-                      return Container(
-                        color: AppColors.chipFill(isDark),
-                        child: const Center(
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        ),
-                      );
-                    },
-                    errorBuilder: (_, __, ___) => Container(
-                      color: AppColors.chipFill(isDark),
-                      child: const Center(
-                        child: Icon(Icons.broken_image_outlined, size: 28),
-                      ),
-                    ),
+                    isDark: isDark,
                   ),
                 ),
 
@@ -1131,10 +1329,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   top: 7,
                   left: 7,
                   child: GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      ref.read(pinterestFavoritesProvider.notifier).toggle(pin);
-                    },
+                    onTap: () => _toggleFavoritePin(pin, s),
                     child: Container(
                       width: 30,
                       height: 30,
@@ -1154,6 +1349,25 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     ),
                   ),
                 ),
+                if (offlinePath != null &&
+                    (_viewMode == _PinViewMode.favorites ||
+                        _viewMode == _PinViewMode.used))
+                  Positioned(
+                    bottom: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.offline_pin_rounded,
+                        size: 13,
+                        color: Color(0xFF10B981),
+                      ),
+                    ),
+                  ),
               ],
             ),
             if (pin.title.isNotEmpty)
@@ -1178,6 +1392,58 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }
 
   Widget _buildEmptyState(AppStrings s, bool isDark, bool inSimilarMode) {
+    if (_viewMode == _PinViewMode.favorites) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.favorite_border_rounded,
+                  size: 46, color: AppColors.textMuted(isDark)),
+              const SizedBox(height: 10),
+              Text(
+                s.isAr
+                    ? 'مفيش صور في المفضلة لسه — أي صورة تضيفها للمفضلة هتتحفظ على الهاتف وتشتغل بدون إنترنت'
+                    : 'No favorites yet — any photo you favorite is saved locally on your phone for offline use',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMuted(isDark),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_viewMode == _PinViewMode.used) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.history_rounded,
+                  size: 48, color: AppColors.textMuted(isDark)),
+              const SizedBox(height: 10),
+              Text(
+                s.isAr
+                    ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا تلقائيًا وتعمل بدون إنترنت'
+                    : 'No used photos yet — any photo you add to a design or save appears here and works offline',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMuted(isDark),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (_errorMsg != null) {
       return Center(
         child: Padding(
@@ -1206,54 +1472,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   if (_activeQuery.isNotEmpty) _runSearch(_activeQuery);
                 },
                 child: Text(s.isAr ? 'إعادة المحاولة' : 'Retry'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (_viewMode == _PinViewMode.favorites) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.favorite_border_rounded,
-                size: 46, color: AppColors.textMuted(isDark)),
-            const SizedBox(height: 10),
-            Text(
-              s.isAr
-                  ? 'مفيش صور في المفضلة لسه'
-                  : 'No favorite photos saved yet',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textMuted(isDark),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    if (_viewMode == _PinViewMode.used) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.history_rounded,
-                  size: 48, color: AppColors.textMuted(isDark)),
-              const SizedBox(height: 10),
-              Text(
-                s.isAr
-                    ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا تلقائيًا'
-                    : 'No used photos yet — any photo you add to a design or save appears here automatically',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textMuted(isDark),
-                ),
               ),
             ],
           ),
