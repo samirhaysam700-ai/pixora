@@ -534,7 +534,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       ];
     }
 
-    // 4. SHAPE SELECTED -> Shape-ONLY tools + Common Element
+    // 4. SHAPE SELECTED -> Shape-ONLY tools + Pro Effects + Common Element
     if (selected.type == LayerType.shape) {
       return [
         BottomBarToolItem(
@@ -552,18 +552,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openContextualTab(1),
         ),
         BottomBarToolItem(
+          id: 'shp_fx',
+          label: s.effects,
+          icon: Icons.auto_awesome_rounded,
+          active: isTabActive(2),
+          onTap: () => _openContextualTab(2),
+        ),
+        BottomBarToolItem(
           id: 'shp_nudge',
           label: s.isAr ? 'تحريك' : 'Nudge',
           icon: Icons.open_with_rounded,
-          active: isTabActive(2),
-          onTap: () => _openContextualTab(2),
+          active: isTabActive(3),
+          onTap: () => _openContextualTab(3),
         ),
         BottomBarToolItem(
           id: 'shp_el',
           label: s.isAr ? 'العنصر' : 'Element',
           icon: Icons.layers_outlined,
-          active: isTabActive(3),
-          onTap: () => _openContextualTab(3),
+          active: isTabActive(4),
+          onTap: () => _openContextualTab(4),
         ),
         BottomBarToolItem(
           id: 'done_sel',
@@ -578,28 +585,35 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       ];
     }
 
-    // 5. STICKER SELECTED -> Sticker-ONLY tools + Nudge + Common Element
+    // 5. STICKER SELECTED -> Color/Gradient + Pro Effects + Nudge + Common Element
     return [
       BottomBarToolItem(
-        id: 'stk_style',
-        label: s.isAr ? 'المظهر' : 'Style',
-        icon: Icons.auto_awesome_rounded,
+        id: 'stk_color',
+        label: s.isAr ? 'اللون' : 'Color',
+        icon: Icons.palette_outlined,
         active: isTabActive(0),
         onTap: () => _openContextualTab(0),
+      ),
+      BottomBarToolItem(
+        id: 'stk_fx',
+        label: s.effects,
+        icon: Icons.auto_awesome_rounded,
+        active: isTabActive(1),
+        onTap: () => _openContextualTab(1),
       ),
       BottomBarToolItem(
         id: 'stk_nudge',
         label: s.isAr ? 'تحريك' : 'Nudge',
         icon: Icons.open_with_rounded,
-        active: isTabActive(1),
-        onTap: () => _openContextualTab(1),
+        active: isTabActive(2),
+        onTap: () => _openContextualTab(2),
       ),
       BottomBarToolItem(
         id: 'stk_el',
         label: s.isAr ? 'العنصر' : 'Element',
         icon: Icons.layers_outlined,
-        active: isTabActive(2),
-        onTap: () => _openContextualTab(2),
+        active: isTabActive(3),
+        onTap: () => _openContextualTab(3),
       ),
       BottomBarToolItem(
         id: 'done_sel',

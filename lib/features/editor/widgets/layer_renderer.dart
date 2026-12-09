@@ -346,39 +346,213 @@ class LayerContentWidget extends StatelessWidget {
 
   Widget _buildSticker() {
     final glyph = layer.stickerGlyph ?? '✨';
+    final scaledSize = layer.fontSize * canvasScale;
+    final fx = layer.textEffect;
+    final fxColor = Color(layer.effectColor);
+    final intensity = layer.effectIntensity.clamp(0.1, 1.0);
+
+    final bool isNeon = fx == 'neon' || layer.hasGlow;
+    final bool isShadow = fx == 'shadow' || layer.hasShadow;
+    final bool isLift = fx == 'lift';
+    final bool is3d = fx == 'extrude3d' || layer.extrude3d;
+    final bool isEcho = fx == 'echo';
+    final bool isGlitch = fx == 'glitch';
+    final bool isStickerOutline = fx == 'stickerOutline' || fx == 'doubleOutline';
+
+    final shadows = <Shadow>[];
+    if (isNeon) {
+      shadows.addAll([
+        Shadow(
+          color: fxColor.withValues(alpha: 0.98),
+          blurRadius: 10 * canvasScale * intensity,
+        ),
+        Shadow(
+          color: fxColor.withValues(alpha: 0.85),
+          blurRadius: 22 * canvasScale * intensity,
+        ),
+        Shadow(
+          color: fxColor.withValues(alpha: 0.55),
+          blurRadius: 38 * canvasScale * intensity,
+        ),
+      ]);
+    } else if (isLift) {
+      shadows.add(
+        Shadow(
+          color: Colors.black.withValues(alpha: 0.36 * intensity),
+          blurRadius: 18 * canvasScale,
+          offset: Offset(0, 6 * canvasScale),
+        ),
+      );
+    } else if (isShadow) {
+      shadows.add(
+        Shadow(
+          color: fxColor.withValues(alpha: 0.65 * intensity),
+          blurRadius: 10 * canvasScale,
+          offset: Offset(3.5 * canvasScale, 4.5 * canvasScale),
+        ),
+      );
+    }
+
+    if (isStickerOutline) {
+      final d = 2.8 * canvasScale * (0.7 + intensity * 0.8);
+      final outlineColor = fxColor;
+      for (final off in [
+        Offset(-d, 0),
+        Offset(d, 0),
+        Offset(0, -d),
+        Offset(0, d),
+        Offset(-d * 0.72, -d * 0.72),
+        Offset(d * 0.72, -d * 0.72),
+        Offset(-d * 0.72, d * 0.72),
+        Offset(d * 0.72, d * 0.72),
+      ]) {
+        shadows.add(Shadow(color: outlineColor, offset: off, blurRadius: 1.5 * canvasScale));
+      }
+    }
+
+    if (is3d) {
+      final depth = (4 + (intensity * 5)).round();
+      for (int i = 1; i <= depth; i++) {
+        shadows.add(
+          Shadow(
+            color: fxColor.withValues(alpha: (0.88 - i * 0.07).clamp(0.25, 0.9)),
+            offset: Offset(i * 1.3 * canvasScale, i * 1.4 * canvasScale),
+            blurRadius: 0.6,
+          ),
+        );
+      }
+    }
+
+    if (isEcho) {
+      final step = 5.5 * canvasScale * intensity;
+      shadows.addAll([
+        Shadow(color: fxColor.withValues(alpha: 0.55), offset: Offset(step, step)),
+        Shadow(color: fxColor.withValues(alpha: 0.28), offset: Offset(step * 2, step * 2)),
+      ]);
+    }
+
+    if (isGlitch) {
+      final off = 4.0 * canvasScale * intensity;
+      shadows.addAll([
+        Shadow(color: const Color(0xFF00F0FF).withValues(alpha: 0.92), offset: Offset(-off, -off * 0.2)),
+        Shadow(color: const Color(0xFFFF2E93).withValues(alpha: 0.92), offset: Offset(off, off * 0.2)),
+      ]);
+    }
+
+    final bool hasGradient =
+        layer.gradientColors != null && layer.gradientColors!.length >= 2;
+    final bool hasCustomSolidTint = !hasGradient && layer.color != 0xFFFFFFFF;
+
+    Widget glyphWidget = Text(
+      glyph,
+      style: TextStyle(
+        fontSize: scaledSize,
+        color: hasCustomSolidTint ? Color(layer.color) : null,
+        shadows: shadows.isEmpty ? null : shadows,
+      ),
+    );
+
+    if (hasGradient) {
+      final colors = layer.gradientColors!.map(Color.new).toList();
+      glyphWidget = ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (bounds) => LinearGradient(
+          colors: colors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ).createShader(bounds),
+        child: glyphWidget,
+      );
+    } else if (hasCustomSolidTint) {
+      // Recolor both monochrome symbols AND full-color emojis cleanly!
+      glyphWidget = ColorFiltered(
+        colorFilter: ColorFilter.mode(Color(layer.color), BlendMode.srcIn),
+        child: glyphWidget,
+      );
+    }
+
+    // Re-apply outer neon / sticker glow AFTER tinting so glow color stays independent of fill tint!
+    if ((hasGradient || hasCustomSolidTint) && shadows.isNotEmpty) {
+      glyphWidget = Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          Text(
+            glyph,
+            style: TextStyle(
+              fontSize: scaledSize,
+              color: Colors.transparent,
+              shadows: shadows,
+            ),
+          ),
+          glyphWidget,
+        ],
+      );
+    }
+
+    if (layer.imageFlipH || layer.imageFlipV) {
+      glyphWidget = Transform.scale(
+        scaleX: layer.imageFlipH ? -1.0 : 1.0,
+        scaleY: layer.imageFlipV ? -1.0 : 1.0,
+        child: glyphWidget,
+      );
+    }
+
+    if (layer.imageBlur > 0.01) {
+      final sigma = layer.imageBlur * 10.0 * canvasScale;
+      glyphWidget = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: glyphWidget,
+      );
+    }
+
     return Container(
-      padding: const EdgeInsets.all(6),
-      child: Text(
-        glyph,
-        style: TextStyle(
-          fontSize: layer.fontSize * canvasScale,
-          shadows: layer.hasGlow
-              ? [
-                  const Shadow(color: Color(0xFF7C5CFF), blurRadius: 18),
-                  const Shadow(color: Color(0xFFFF5CA8), blurRadius: 28),
-                ]
-              : layer.hasShadow
+      padding: EdgeInsets.all((layer.backgroundColor != null ? 10 : 6) * canvasScale),
+      decoration: layer.backgroundColor != null
+          ? BoxDecoration(
+              color: Color(layer.backgroundColor!),
+              shape: BoxShape.circle,
+              boxShadow: isShadow || isLift
                   ? [
-                      Shadow(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
+                      BoxShadow(
+                        color: fxColor.withValues(alpha: 0.35),
+                        blurRadius: 12 * canvasScale,
+                        offset: Offset(0, 4 * canvasScale),
                       ),
                     ]
                   : null,
-        ),
-      ),
+            )
+          : null,
+      child: glyphWidget,
     );
   }
 
   Widget _buildShape() {
-    return SizedBox(
+    Widget shape = SizedBox(
       width: layer.width * canvasScale,
       height: layer.height * canvasScale,
       child: CustomPaint(
         painter: _VectorShapePainter(layer: layer, scale: canvasScale),
       ),
     );
+
+    if (layer.imageFlipH || layer.imageFlipV) {
+      shape = Transform.scale(
+        scaleX: layer.imageFlipH ? -1.0 : 1.0,
+        scaleY: layer.imageFlipV ? -1.0 : 1.0,
+        child: shape,
+      );
+    }
+
+    if (layer.imageBlur > 0.01) {
+      final sigma = layer.imageBlur * 12.0 * canvasScale;
+      shape = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: shape,
+      );
+    }
+
+    return shape;
   }
 
   Widget _buildText() {
@@ -1001,8 +1175,20 @@ class _VectorShapePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final fillPaint = Paint()..style = PaintingStyle.fill;
+    final fx = layer.textEffect;
+    final fxColor = Color(layer.effectColor);
+    final intensity = layer.effectIntensity.clamp(0.1, 1.0);
 
+    final bool isNeon = fx == 'neon' || layer.hasGlow;
+    final bool isShadow = fx == 'shadow' || layer.hasShadow;
+    final bool isLift = fx == 'lift';
+    final bool is3d = fx == 'extrude3d' || layer.extrude3d;
+    final bool isEcho = fx == 'echo';
+    final bool isGlitch = fx == 'glitch';
+    final bool isHollow = fx == 'hollow';
+    final bool isDoubleOutline = fx == 'doubleOutline';
+
+    final fillPaint = Paint()..style = PaintingStyle.fill;
     if (layer.gradientColors != null && layer.gradientColors!.length >= 2) {
       fillPaint.shader = LinearGradient(
         colors: layer.gradientColors!.map(Color.new).toList(),
@@ -1013,14 +1199,11 @@ class _VectorShapePainter extends CustomPainter {
       fillPaint.color = Color(layer.color);
     }
 
-    if (layer.hasShadow) {
-      fillPaint.maskFilter = MaskFilter.blur(BlurStyle.normal, 8 * scale);
-    }
-
     final strokePaint = (layer.strokeWidth > 0 && layer.strokeColor != null)
         ? (Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = layer.strokeWidth * scale
+          ..strokeJoin = StrokeJoin.round
           ..color = Color(layer.strokeColor!))
         : null;
 
@@ -1035,14 +1218,38 @@ class _VectorShapePainter extends CustomPainter {
       case ShapeKind.circle:
         path = Path()..addOval(rect);
       case ShapeKind.line:
+        final lineW = math.max(4 * scale, size.height * 0.6);
         final p = Paint()
           ..color = Color(layer.color)
-          ..strokeWidth = math.max(4 * scale, size.height * 0.6)
+          ..strokeWidth = lineW
           ..strokeCap = StrokeCap.round;
         if (layer.gradientColors != null && layer.gradientColors!.length >= 2) {
           p.shader = LinearGradient(
             colors: layer.gradientColors!.map(Color.new).toList(),
           ).createShader(rect);
+        }
+        if (isNeon) {
+          final gPaint = Paint()
+            ..color = fxColor.withValues(alpha: 0.78 * intensity)
+            ..strokeWidth = lineW * 2.1
+            ..strokeCap = StrokeCap.round
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, 14 * scale * intensity);
+          canvas.drawLine(
+            Offset(0, size.height / 2),
+            Offset(size.width, size.height / 2),
+            gPaint,
+          );
+        } else if (isShadow || isLift) {
+          final sPaint = Paint()
+            ..color = (isLift ? Colors.black : fxColor).withValues(alpha: 0.42 * intensity)
+            ..strokeWidth = lineW
+            ..strokeCap = StrokeCap.round
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, 8 * scale);
+          canvas.drawLine(
+            Offset(2 * scale, size.height / 2 + 4 * scale),
+            Offset(size.width + 2 * scale, size.height / 2 + 4 * scale),
+            sPaint,
+          );
         }
         canvas.drawLine(
           Offset(0, size.height / 2),
@@ -1075,23 +1282,139 @@ class _VectorShapePainter extends CustomPainter {
             (Paint()
               ..style = PaintingStyle.stroke
               ..strokeWidth = 3 * scale
-              ..color = Color(layer.strokeColor ?? 0xFFFFD166));
+              ..color = Color(layer.strokeColor ?? layer.color));
+        if (isNeon) {
+          final glowP = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = framePaint.strokeWidth * 2.4
+            ..color = fxColor.withValues(alpha: 0.75 * intensity)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, 12 * scale * intensity);
+          canvas.drawRRect(outer, glowP);
+        }
         canvas.drawRRect(outer, framePaint);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             rect.deflate(8 * scale),
             Radius.circular((layer.cornerRadius - 4).clamp(0, 60) * scale),
           ),
-          framePaint..strokeWidth = framePaint.strokeWidth * 0.45,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = framePaint.strokeWidth * 0.45
+            ..color = framePaint.color,
         );
         return;
     }
 
-    if (layer.color != 0 || layer.gradientColors != null) {
+    // ---- BEHIND-SHAPE PRO EFFECTS (Never blur the crisp shape itself!) ----
+    if (isNeon) {
+      for (final blurMult in [2.2, 1.0]) {
+        final glowPaint = Paint()
+          ..style = isHollow ? PaintingStyle.stroke : PaintingStyle.fill
+          ..strokeWidth = (layer.strokeWidth > 0 ? layer.strokeWidth : 5.0) * scale * 1.8
+          ..color = fxColor.withValues(alpha: (blurMult > 1.5 ? 0.52 : 0.85) * intensity)
+          ..maskFilter =
+              MaskFilter.blur(BlurStyle.normal, 12 * blurMult * scale * intensity);
+        canvas.drawPath(path, glowPaint);
+      }
+    }
+
+    if (isShadow || isLift) {
+      final shadowPaint = Paint()
+        ..style = isHollow ? PaintingStyle.stroke : PaintingStyle.fill
+        ..strokeWidth = (layer.strokeWidth > 0 ? layer.strokeWidth : 4.0) * scale
+        ..color = (isLift ? Colors.black : fxColor)
+            .withValues(alpha: (isLift ? 0.34 : 0.52) * intensity)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (isLift ? 14.0 : 9.0) * scale * (0.6 + intensity * 0.5),
+        );
+      canvas.save();
+      canvas.translate(
+        (isLift ? 0.0 : 4.0) * scale,
+        (isLift ? 7.0 : 6.0) * scale,
+      );
+      canvas.drawPath(path, shadowPaint);
+      canvas.restore();
+    }
+
+    if (is3d) {
+      final steps = (5 + (intensity * 6)).round();
+      for (int i = steps; i >= 1; i--) {
+        canvas.save();
+        canvas.translate(i * 1.5 * scale, i * 1.6 * scale);
+        final p3d = Paint()
+          ..style = PaintingStyle.fill
+          ..color = fxColor.withValues(alpha: (0.92 - i * 0.05).clamp(0.25, 0.95));
+        canvas.drawPath(path, p3d);
+        canvas.restore();
+      }
+    }
+
+    if (isEcho) {
+      final step = 7.0 * scale * intensity;
+      for (int i = 2; i >= 1; i--) {
+        canvas.save();
+        canvas.translate(step * i, step * i);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.fill
+            ..color = fxColor.withValues(alpha: i == 1 ? 0.45 : 0.22),
+        );
+        canvas.restore();
+      }
+    }
+
+    if (isGlitch) {
+      final off = 4.5 * scale * intensity;
+      canvas.save();
+      canvas.translate(-off, -off * 0.25);
+      canvas.drawPath(
+        path,
+        Paint()..color = const Color(0xFF00F0FF).withValues(alpha: 0.78),
+      );
+      canvas.restore();
+      canvas.save();
+      canvas.translate(off, off * 0.25);
+      canvas.drawPath(
+        path,
+        Paint()..color = const Color(0xFFFF2E93).withValues(alpha: 0.78),
+      );
+      canvas.restore();
+    }
+
+    // ---- FOREGROUND CRISP SHAPE FILL & STROKES ----
+    if (!isHollow && (layer.color != 0 || layer.gradientColors != null)) {
       canvas.drawPath(path, fillPaint);
     }
-    if (strokePaint != null) {
+
+    if (isHollow) {
+      final hollowPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(3.5, layer.strokeWidth) * scale
+        ..strokeJoin = StrokeJoin.round
+        ..color = Color(layer.strokeColor ?? layer.color);
+      canvas.drawPath(path, hollowPaint);
+    } else if (strokePaint != null) {
       canvas.drawPath(path, strokePaint);
+    }
+
+    if (isDoubleOutline) {
+      final outerP = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (layer.strokeWidth > 0 ? layer.strokeWidth + 6.0 : 7.0) * scale * (0.7 + intensity * 0.5)
+        ..strokeJoin = StrokeJoin.round
+        ..color = fxColor;
+      final innerP = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (layer.strokeWidth > 0 ? layer.strokeWidth + 2.0 : 3.0) * scale
+        ..strokeJoin = StrokeJoin.round
+        ..color = Colors.white;
+      canvas.drawPath(path, outerP);
+      canvas.drawPath(path, innerP);
+      if (!isHollow && (layer.color != 0 || layer.gradientColors != null)) {
+        canvas.drawPath(path, fillPaint);
+      }
     }
   }
 

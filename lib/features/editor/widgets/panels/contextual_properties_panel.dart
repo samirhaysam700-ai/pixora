@@ -178,7 +178,7 @@ class _ContextualPropertiesPanelState
                 LayerType.text => _buildTextProperties(context, s, selected),
                 LayerType.image => _buildImageProperties(context, s, selected),
                 LayerType.shape => _buildShapeProperties(context, s, selected),
-                LayerType.sticker => _buildStickerProperties(s, selected),
+                LayerType.sticker => _buildStickerProperties(context, s, selected),
               },
       ),
     );
@@ -1488,7 +1488,7 @@ class _ContextualPropertiesPanelState
   }
 
   // ===========================================================================
-  // 4. SHAPE SELECTED -> SHAPE PROPERTIES ONLY + COMMON ELEMENT
+  // 4. SHAPE SELECTED -> FILL/GRADIENT, STROKE, PRO EFFECTS, NUDGE, ELEMENT
   // ===========================================================================
   Widget _buildShapeProperties(
     BuildContext context,
@@ -1506,8 +1506,9 @@ class _ContextualPropertiesPanelState
           tabs: [
             (s.isAr ? 'التعبئة والتدرج' : 'Fill', 0),
             (s.isAr ? 'الحدود والزوايا' : 'Stroke & Radius', 1),
-            (s.isAr ? 'تحريك' : 'Nudge', 2),
-            (s.isAr ? 'العنصر' : 'Element', 3),
+            (s.effects, 2),
+            (s.isAr ? 'تحريك' : 'Nudge', 3),
+            (s.isAr ? 'العنصر' : 'Element', 4),
           ],
         ),
         const SizedBox(height: 8),
@@ -1547,14 +1548,29 @@ class _ContextualPropertiesPanelState
                       );
                     },
                   ),
-                  const Spacer(),
-                  _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
-                    notifier.updateLayer(
-                        layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
-                  }),
+                  const SizedBox(width: 6),
+                  _toggleIconBtn(
+                    Icons.flip_rounded,
+                    s.isAr ? 'قلب أفقي' : 'Flip H',
+                    layer.imageFlipH,
+                    () => notifier.updateLayer(
+                      layer.id,
+                      (l) => l.copyWith(imageFlipH: !l.imageFlipH),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  _toggleIconBtn(
+                    Icons.flip_camera_android_rounded,
+                    s.isAr ? 'قلب رأسي' : 'Flip V',
+                    layer.imageFlipV,
+                    () => notifier.updateLayer(
+                      layer.id,
+                      (l) => l.copyWith(imageFlipV: !l.imageFlipV),
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _quickColorAndGradientStrip(
                 selectedColor: layer.gradientColors == null ? layer.color : null,
                 onColor: (c) => notifier.updateLayer(
@@ -1567,6 +1583,34 @@ class _ContextualPropertiesPanelState
                     gradientColors: g.map((c) => c.toArgbInt()).toList(),
                   ),
                 ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Text(
+                    '${s.opacity} ${(layer.opacity * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted(_isDark),
+                    ),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: layer.opacity.clamp(0.05, 1.0),
+                      min: 0.05,
+                      max: 1.0,
+                      onChangeStart: (_) => notifier.beginTransientEdit(),
+                      onChanged: (v) => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(opacity: v),
+                        commit: false,
+                      ),
+                      onChangeEnd: (_) =>
+                          notifier.commitTransientEdit('Shape Opacity'),
+                    ),
+                  ),
+                ],
               ),
             ],
           )
@@ -1657,6 +1701,14 @@ class _ContextualPropertiesPanelState
             ],
           )
         else if (_subTab == 2)
+          _buildElementEffectsTab(
+            context,
+            notifier,
+            layer,
+            s,
+            isSticker: false,
+          )
+        else if (_subTab == 3)
           const NudgePanel()
         else
           _buildCommonElementTab(notifier, layer, s),
@@ -1665,10 +1717,16 @@ class _ContextualPropertiesPanelState
   }
 
   // ===========================================================================
-  // 5. STICKER SELECTED -> STICKER PROPERTIES ONLY + COMMON ELEMENT
+  // 5. STICKER SELECTED -> COLOR/GRADIENT, PRO EFFECTS, NUDGE, ELEMENT
   // ===========================================================================
-  Widget _buildStickerProperties(AppStrings s, EditorLayer layer) {
+  Widget _buildStickerProperties(
+    BuildContext context,
+    AppStrings s,
+    EditorLayer layer,
+  ) {
     final notifier = ref.read(editorProvider.notifier);
+    final isOriginalColor =
+        layer.gradientColors == null && layer.color == 0xFFFFFFFF;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1677,9 +1735,10 @@ class _ContextualPropertiesPanelState
           icon: Icons.emoji_emotions_outlined,
           title: s.isAr ? 'خصائص الملصق' : 'Sticker',
           tabs: [
-            (s.isAr ? 'المظهر' : 'Style', 0),
-            (s.isAr ? 'تحريك' : 'Nudge', 1),
-            (s.isAr ? 'العنصر' : 'Element', 2),
+            (s.isAr ? 'اللون والمظهر' : 'Color & Style', 0),
+            (s.effects, 1),
+            (s.isAr ? 'تحريك' : 'Nudge', 2),
+            (s.isAr ? 'العنصر' : 'Element', 3),
           ],
         ),
         const SizedBox(height: 8),
@@ -1687,40 +1746,470 @@ class _ContextualPropertiesPanelState
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _toggleIconBtn(
+                      Icons.restore_rounded,
+                      s.isAr ? 'اللون الأصلي' : 'Original',
+                      isOriginalColor,
+                      () => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(
+                          color: 0xFFFFFFFF,
+                          clearGradient: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    _pillAction(
+                      Icons.palette_outlined,
+                      s.isAr ? 'لون / تدرج' : 'Color / Gradient',
+                      () {
+                        showModalBottomSheet(
+                          context: context,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => ColorPickerSheet(
+                            initialColor: Color(
+                              isOriginalColor ? 0xFF7C3AED : layer.color,
+                            ),
+                            allowGradient: true,
+                            onColorSelected: (c) => notifier.updateLayer(
+                              layer.id,
+                              (l) => l.copyWith(
+                                color: c.toArgbInt(),
+                                clearGradient: true,
+                              ),
+                              commit: false,
+                            ),
+                            onGradientSelected: (colors) => notifier.updateLayer(
+                              layer.id,
+                              (l) => l.copyWith(
+                                gradientColors:
+                                    colors.map((c) => c.toArgbInt()).toList(),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _toggleIconBtn(
+                      Icons.circle_outlined,
+                      s.isAr ? 'خلفية شارة' : 'Badge',
+                      layer.backgroundColor != null,
+                      () => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(
+                          backgroundColor:
+                              l.backgroundColor != null ? null : 0xFFF3E8FF,
+                          clearBackground: l.backgroundColor != null,
+                        ),
+                      ),
+                    ),
+                    if (layer.backgroundColor != null) ...[
+                      const SizedBox(width: 5),
+                      GestureDetector(
+                        onTap: () {
+                          showModalBottomSheet(
+                            context: context,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) => ColorPickerSheet(
+                              initialColor: Color(layer.backgroundColor!),
+                              onColorSelected: (c) => notifier.updateLayer(
+                                layer.id,
+                                (l) => l.copyWith(backgroundColor: c.toArgbInt()),
+                                commit: false,
+                              ),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: Color(layer.backgroundColor!),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.primaryViolet,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    _toggleIconBtn(
+                      Icons.flip_rounded,
+                      s.isAr ? 'قلب أفقي' : 'Flip H',
+                      layer.imageFlipH,
+                      () => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(imageFlipH: !l.imageFlipH),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    _toggleIconBtn(
+                      Icons.flip_camera_android_rounded,
+                      s.isAr ? 'قلب رأسي' : 'Flip V',
+                      layer.imageFlipV,
+                      () => notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(imageFlipV: !l.imageFlipV),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _quickColorAndGradientStrip(
+                selectedColor: isOriginalColor ? null : layer.color,
+                onColor: (c) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(color: c.toArgbInt(), clearGradient: true),
+                ),
+                onGradient: (g) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(
+                    gradientColors: g.map((c) => c.toArgbInt()).toList(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
               Row(
                 children: [
-                  Text(s.opacity,
-                      style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark))),
+                  Text(
+                    '${s.opacity} ${(layer.opacity * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted(_isDark),
+                    ),
+                  ),
                   Expanded(
                     child: Slider(
                       value: layer.opacity.clamp(0.1, 1.0),
                       min: 0.1,
                       max: 1.0,
+                      onChangeStart: (_) => notifier.beginTransientEdit(),
                       onChanged: (v) => notifier.updateLayer(
                         layer.id,
                         (l) => l.copyWith(opacity: v),
                         commit: false,
                       ),
-                      onChangeEnd: (_) => notifier.commitTransientEdit('Opacity'),
+                      onChangeEnd: (_) =>
+                          notifier.commitTransientEdit('Sticker Opacity'),
                     ),
                   ),
-                  _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
-                    notifier.updateLayer(
-                        layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
-                  }),
-                  const SizedBox(width: 6),
-                  _toggleIconBtn(Icons.auto_awesome_rounded, s.glow, layer.hasGlow, () {
-                    notifier.updateLayer(
-                        layer.id, (l) => l.copyWith(hasGlow: !l.hasGlow));
-                  }),
                 ],
               ),
             ],
           )
         else if (_subTab == 1)
+          _buildElementEffectsTab(
+            context,
+            notifier,
+            layer,
+            s,
+            isSticker: true,
+          )
+        else if (_subTab == 2)
           const NudgePanel()
         else
           _buildCommonElementTab(notifier, layer, s),
+      ],
+    );
+  }
+
+  /// Pro Visual Effects Tab shared by Shapes AND Stickers:
+  /// Neon (customizable color!), Die-Cut Sticker Outline / Double Border,
+  /// Drop Shadow, Soft Lift, 3D Block, Echo, Glitch, Hollow + Intensity & Blur!
+  Widget _buildElementEffectsTab(
+    BuildContext context,
+    EditorNotifier notifier,
+    EditorLayer layer,
+    AppStrings s, {
+    required bool isSticker,
+  }) {
+    final activeFx = layer.textEffect != 'none'
+        ? layer.textEffect
+        : layer.hasGlow
+            ? 'neon'
+            : layer.extrude3d
+                ? 'extrude3d'
+                : layer.hasShadow
+                    ? 'shadow'
+                    : 'none';
+
+    final effects = <(String, String, IconData, bool, int)>[
+      ('none', s.isAr ? 'بدون' : 'None', Icons.block_rounded, false, 0xFF000000),
+      ('neon', s.isAr ? 'نيون' : 'Neon', Icons.bolt_rounded, true, 0xFFFF2EE6),
+      if (isSticker)
+        (
+          'stickerOutline',
+          s.isAr ? 'إطار ملصق' : 'Outline',
+          Icons.border_style_rounded,
+          true,
+          0xFFFFFFFF,
+        )
+      else ...[
+        (
+          'hollow',
+          s.isAr ? 'مفرّغ' : 'Hollow',
+          Icons.crop_square_rounded,
+          false,
+          0xFF7C3AED,
+        ),
+        (
+          'doubleOutline',
+          s.isAr ? 'حدود مزدوجة' : 'Double',
+          Icons.border_style_rounded,
+          true,
+          0xFF7C3AED,
+        ),
+      ],
+      ('shadow', s.isAr ? 'ظل' : 'Shadow', Icons.layers_rounded, true, 0xFF1A1625),
+      ('lift', s.isAr ? 'بروز ناعم' : 'Lift', Icons.blur_on_rounded, false, 0xFF000000),
+      ('extrude3d', s.isAr ? '3D بارز' : '3D Block', Icons.view_in_ar_rounded, true, 0xFF4C1D95),
+      ('echo', s.isAr ? 'صدى' : 'Echo', Icons.dynamic_feed_rounded, true, 0xFF7C3AED),
+      ('glitch', s.isAr ? 'جليتش' : 'Glitch', Icons.broken_image_outlined, false, 0xFF00F0FF),
+    ];
+
+    final activeInfo = effects.firstWhere(
+      (e) => e.$1 == activeFx,
+      orElse: () => effects.first,
+    );
+    final supportsColor = activeInfo.$4;
+
+    const fxPalette = <Color>[
+      Color(0xFFFF2EE6),
+      Color(0xFF00F0FF),
+      Color(0xFF7C3AED),
+      Color(0xFF39FF14),
+      Color(0xFFFFD60A),
+      Color(0xFFFF5400),
+      Color(0xFFFF0054),
+      Color(0xFF3B82F6),
+      Color(0xFFFFFFFF),
+      Color(0xFF1A1625),
+    ];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 58,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: effects.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 7),
+            itemBuilder: (_, idx) {
+              final fx = effects[idx];
+              final sel = activeFx == fx.$1;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(
+                      textEffect: fx.$1,
+                      hasShadow: fx.$1 == 'shadow',
+                      hasGlow: fx.$1 == 'neon',
+                      extrude3d: fx.$1 == 'extrude3d',
+                      effectColor:
+                          fx.$1 != activeFx && fx.$4 ? fx.$5 : l.effectColor,
+                    ),
+                  );
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 72,
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                  decoration: BoxDecoration(
+                    gradient: sel ? AppColors.primaryGradient : null,
+                    color: sel ? null : AppColors.chipFill(_isDark),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: sel
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        fx.$3,
+                        size: 18,
+                        color: sel ? Colors.white : AppColors.primaryViolet,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        fx.$2,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
+                          color: sel
+                              ? Colors.white
+                              : AppColors.textPrimary(_isDark),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        if (supportsColor) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 32,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                GestureDetector(
+                  onTap: () {
+                    showModalBottomSheet(
+                      context: context,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => ColorPickerSheet(
+                        initialColor: Color(layer.effectColor),
+                        onColorSelected: (c) => notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(effectColor: c.toArgbInt()),
+                          commit: false,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    margin: const EdgeInsetsDirectional.only(end: 7),
+                    decoration: BoxDecoration(
+                      color: AppColors.chipFill(_isDark),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: AppColors.primaryViolet),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: Color(layer.effectColor),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          activeFx == 'neon'
+                              ? (s.isAr ? 'لون النيون' : 'Neon Color')
+                              : (s.isAr ? 'لون التأثير' : 'Effect Color'),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryViolet,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                ...fxPalette.map((c) {
+                  final isSel = layer.effectColor == c.toArgbInt();
+                  return Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(effectColor: c.toArgbInt()),
+                        );
+                      },
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isSel
+                                ? AppColors.primaryViolet
+                                : AppColors.borderSubtle(_isDark),
+                            width: isSel ? 2.6 : 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
+        if (activeFx != 'none')
+          Row(
+            children: [
+              Text(
+                s.isAr
+                    ? 'شدة التأثير ${(layer.effectIntensity * 100).round()}%'
+                    : 'Intensity ${(layer.effectIntensity * 100).round()}%',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMuted(_isDark),
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  value: layer.effectIntensity.clamp(0.1, 1.0),
+                  min: 0.1,
+                  max: 1.0,
+                  onChangeStart: (_) => notifier.beginTransientEdit(),
+                  onChanged: (v) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(effectIntensity: v),
+                    commit: false,
+                  ),
+                  onChangeEnd: (_) =>
+                      notifier.commitTransientEdit('Effect Intensity'),
+                ),
+              ),
+            ],
+          ),
+        Row(
+          children: [
+            Text(
+              '${s.blur} ${(layer.imageBlur * 100).round()}%',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textMuted(_isDark),
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: layer.imageBlur.clamp(0.0, 1.0),
+                min: 0.0,
+                max: 1.0,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(imageBlur: v),
+                  commit: false,
+                ),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Element Blur'),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
