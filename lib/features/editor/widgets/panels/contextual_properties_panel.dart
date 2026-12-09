@@ -14,6 +14,7 @@ import '../layer_renderer.dart';
 import 'background_panel.dart';
 import 'canvas_size_panel.dart';
 import 'inner_crop_panel.dart';
+import 'nudge_panel.dart';
 
 /// Smart Contextual Properties Panel for warda editor.
 /// Strictly shows ONLY the properties relevant to the current selection:
@@ -224,7 +225,8 @@ class _ContextualPropertiesPanelState
             (s.isAr ? 'الألوان' : 'Color', 2),
             (s.isAr ? 'التباعد' : 'Spacing', 3),
             (s.isAr ? 'التأثيرات' : 'Effects', 4),
-            (s.isAr ? 'العنصر' : 'Element', 5),
+            (s.isAr ? 'تحريك' : 'Nudge', 5),
+            (s.isAr ? 'العنصر' : 'Element', 6),
           ],
         ),
         const SizedBox(height: 8),
@@ -239,6 +241,8 @@ class _ContextualPropertiesPanelState
           _buildTextSpacingTab(notifier, layer, s)
         else if (_subTab == 4)
           _buildTextEffectsTab(context, notifier, layer, s)
+        else if (_subTab == 5)
+          const NudgePanel()
         else
           _buildCommonElementTab(notifier, layer, s),
       ],
@@ -707,7 +711,8 @@ class _ContextualPropertiesPanelState
             (s.isAr ? 'قص وتدوير' : 'Crop', 0),
             (s.isAr ? 'تعديل' : 'Adjust', 1),
             (s.isAr ? 'إطار ومظهر' : 'Style', 2),
-            (s.isAr ? 'العنصر' : 'Element', 3),
+            (s.isAr ? 'تحريك' : 'Nudge', 3),
+            (s.isAr ? 'العنصر' : 'Element', 4),
           ],
         ),
         const SizedBox(height: 8),
@@ -718,6 +723,8 @@ class _ContextualPropertiesPanelState
           _buildImageAdjustTab(notifier, layer, s)
         else if (_subTab == 2)
           _buildImageStyleTab(context, notifier, layer, s)
+        else if (_subTab == 3)
+          const NudgePanel()
         else
           _buildCommonElementTab(notifier, layer, s),
       ],
@@ -1055,7 +1062,8 @@ class _ContextualPropertiesPanelState
           tabs: [
             (s.isAr ? 'التعبئة والتدرج' : 'Fill', 0),
             (s.isAr ? 'الحدود والزوايا' : 'Stroke & Radius', 1),
-            (s.isAr ? 'العنصر' : 'Element', 2),
+            (s.isAr ? 'تحريك' : 'Nudge', 2),
+            (s.isAr ? 'العنصر' : 'Element', 3),
           ],
         ),
         const SizedBox(height: 8),
@@ -1204,6 +1212,8 @@ class _ContextualPropertiesPanelState
               ),
             ],
           )
+        else if (_subTab == 2)
+          const NudgePanel()
         else
           _buildCommonElementTab(notifier, layer, s),
       ],
@@ -1224,7 +1234,8 @@ class _ContextualPropertiesPanelState
           title: s.isAr ? 'خصائص الملصق' : 'Sticker',
           tabs: [
             (s.isAr ? 'المظهر' : 'Style', 0),
-            (s.isAr ? 'العنصر' : 'Element', 1),
+            (s.isAr ? 'تحريك' : 'Nudge', 1),
+            (s.isAr ? 'العنصر' : 'Element', 2),
           ],
         ),
         const SizedBox(height: 8),
@@ -1262,6 +1273,8 @@ class _ContextualPropertiesPanelState
               ),
             ],
           )
+        else if (_subTab == 1)
+          const NudgePanel()
         else
           _buildCommonElementTab(notifier, layer, s),
       ],
@@ -1274,6 +1287,12 @@ class _ContextualPropertiesPanelState
   // ===========================================================================
   Widget _buildCommonElementTab(
       EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final layers = ref.watch(editorProvider.select((e) => e.layers));
+    final layerIdx = layers.indexWhere((l) => l.id == layer.id);
+    final total = layers.length;
+    final canMoveUp = layerIdx >= 0 && layerIdx < total - 1;
+    final canMoveDown = layerIdx > 0;
+
     final alignItems = [
       (Icons.align_horizontal_left_rounded, s.isAr ? 'يسار' : 'Left', LayerAlignment.left),
       (Icons.align_horizontal_center_rounded, s.isAr ? 'وسط أفقي' : 'Center X', LayerAlignment.centerH),
@@ -1287,26 +1306,61 @@ class _ContextualPropertiesPanelState
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        // Live Z-Order badge when multiple layers exist
+        if (total > 1 && layerIdx >= 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                Text(
+                  s.isAr
+                      ? 'ترتيب الطبقة: ${layerIdx + 1} من $total'
+                      : 'Layer Order: ${layerIdx + 1} of $total',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryViolet,
+                  ),
+                ),
+              ],
+            ),
+          ),
         // Row 1: Layer Z-Order + Lock + Hide + Group + Duplicate + Delete
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              _toggleIconBtn(Icons.flip_to_front_rounded,
-                  s.isAr ? 'للمقدمة' : 'Front', false,
-                  () => notifier.bringLayerToFront(layer.id)),
+              Opacity(
+                opacity: canMoveUp ? 1.0 : 0.38,
+                child: _toggleIconBtn(Icons.flip_to_front_rounded,
+                    s.isAr ? 'للمقدمة' : 'Front', false, () {
+                  if (canMoveUp) notifier.bringLayerToFront(layer.id);
+                }),
+              ),
               const SizedBox(width: 5),
-              _toggleIconBtn(Icons.arrow_upward_rounded,
-                  s.isAr ? 'أمام' : 'Up', false,
-                  () => notifier.moveLayerForward(layer.id)),
+              Opacity(
+                opacity: canMoveUp ? 1.0 : 0.38,
+                child: _toggleIconBtn(Icons.arrow_upward_rounded,
+                    s.isAr ? 'أمام' : 'Up', false, () {
+                  if (canMoveUp) notifier.moveLayerForward(layer.id);
+                }),
+              ),
               const SizedBox(width: 5),
-              _toggleIconBtn(Icons.arrow_downward_rounded,
-                  s.isAr ? 'خلف' : 'Down', false,
-                  () => notifier.moveLayerBackward(layer.id)),
+              Opacity(
+                opacity: canMoveDown ? 1.0 : 0.38,
+                child: _toggleIconBtn(Icons.arrow_downward_rounded,
+                    s.isAr ? 'خلف' : 'Down', false, () {
+                  if (canMoveDown) notifier.moveLayerBackward(layer.id);
+                }),
+              ),
               const SizedBox(width: 5),
-              _toggleIconBtn(Icons.flip_to_back_rounded,
-                  s.isAr ? 'للخلفية' : 'Back', false,
-                  () => notifier.sendLayerToBack(layer.id)),
+              Opacity(
+                opacity: canMoveDown ? 1.0 : 0.38,
+                child: _toggleIconBtn(Icons.flip_to_back_rounded,
+                    s.isAr ? 'للخلفية' : 'Back', false, () {
+                  if (canMoveDown) notifier.sendLayerToBack(layer.id);
+                }),
+              ),
               const SizedBox(width: 8),
               _toggleIconBtn(
                 layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
@@ -1403,41 +1457,51 @@ class _ContextualPropertiesPanelState
     required List<(String, int)> tabs,
     Widget? extraAction,
   }) {
+    // When controlled by the bottom contextual dock, do NOT repeat the tabs!
+    // Show ONLY the active tab label + optional quick action (e.g. Edit / Replace).
+    final activeMatches = tabs.where((t) => t.$2 == _subTab);
+    final activeLabel =
+        activeMatches.isNotEmpty ? activeMatches.first.$1 : title;
+    final hideDuplicateTabs = widget.controlledSubTab != null;
+
     return Row(
       children: [
         Icon(icon, size: 16, color: AppColors.primaryViolet),
         const SizedBox(width: 6),
         Text(
-          title,
+          hideDuplicateTabs ? '$title • $activeLabel' : title,
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
             color: AppColors.textPrimary(_isDark),
           ),
         ),
+        if (hideDuplicateTabs) const Spacer(),
         if (extraAction != null) ...[
           const SizedBox(width: 8),
           extraAction,
         ],
-        const SizedBox(width: 8),
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            reverse: true,
-            child: Row(
-              children: tabs
-                  .map((t) => Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 4),
-                        child: _smallTabChip(
-                          t.$1,
-                          _subTab == t.$2,
-                          () => _selectSubTab(t.$2),
-                        ),
-                      ))
-                  .toList(),
+        if (!hideDuplicateTabs) ...[
+          const SizedBox(width: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              reverse: true,
+              child: Row(
+                children: tabs
+                    .map((t) => Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 4),
+                          child: _smallTabChip(
+                            t.$1,
+                            _subTab == t.$2,
+                            () => _selectSubTab(t.$2),
+                          ),
+                        ))
+                    .toList(),
+              ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }

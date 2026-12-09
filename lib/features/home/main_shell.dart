@@ -13,7 +13,6 @@ import '../editor/screens/editor_screen.dart';
 import '../projects/data/atomic_project_storage.dart';
 import '../projects/providers/projects_provider.dart';
 import '../projects/screens/projects_screen.dart';
-import '../templates/screens/templates_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 
@@ -193,16 +192,15 @@ class _MainShellState extends ConsumerState<MainShell> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pages = [
       HomeScreen(
-        onOpenTemplatesTab: () => setState(() => _index = 2),
         onOpenProjectsTab: () => setState(() => _index = 1),
       ),
       const ProjectsScreen(),
-      const TemplatesScreen(),
       const ProfileScreen(),
     ];
+    final safeIndex = _index.clamp(0, pages.length - 1);
 
     return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
+      body: IndexedStack(index: safeIndex, children: pages),
       floatingActionButton: FloatingActionButton(
         onPressed: _openCreateSheet,
         backgroundColor: AppColors.primaryViolet,
@@ -228,10 +226,8 @@ class _MainShellState extends ConsumerState<MainShell> {
                 _navItem(Icons.home_rounded, Icons.home_outlined, s.navHome, 0, isDark),
                 _navItem(Icons.folder_rounded, Icons.folder_outlined,
                     s.isAr ? 'تصاميمك' : s.navProjects, 1, isDark),
-                _navItem(Icons.dashboard_customize_rounded,
-                    Icons.dashboard_customize_outlined, s.navTemplates, 2, isDark),
                 _navItem(Icons.settings_rounded, Icons.settings_outlined,
-                    s.navProfile, 3, isDark),
+                    s.navProfile, 2, isDark),
               ],
             ),
           ),

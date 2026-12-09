@@ -928,37 +928,69 @@ class EditorNotifier extends StateNotifier<EditorState> {
     updateLayer(id, (_) => next);
   }
 
+  /// Nudges selected layer(s) by exact canvas pixel offsets (Canva-style Nudge buttons!).
+  void nudgeSelectedLayers(double dxPx, double dyPx, {bool commit = true}) {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    final dxNorm = dxPx / math.max(1, state.canvasWidth);
+    final dyNorm = dyPx / math.max(1, state.canvasHeight);
+    final updated = state.layers.map((l) {
+      if (!ids.contains(l.id) || l.locked) return l;
+      return l.copyWith(
+        x: (l.x + dxNorm).clamp(0.01, 0.99),
+        y: (l.y + dyNorm).clamp(0.01, 0.99),
+      );
+    }).toList();
+    if (commit) {
+      _commit('Nudge Element', state.copyWith(layers: updated));
+    } else {
+      updateTransient(state.copyWith(layers: updated));
+    }
+  }
+
   void bringLayerToFront(String id) {
-    final matches = state.layers.where((l) => l.id == id);
-    if (matches.isEmpty) return;
-    final target = matches.first;
-    final rest = state.layers.where((l) => l.id != id).toList();
-    _commit('Bring to Front', state.copyWith(layers: [...rest, target]));
+    final idx = state.layers.indexWhere((l) => l.id == id);
+    if (idx < 0 || idx == state.layers.length - 1) return;
+    final next = [...state.layers];
+    final target = next.removeAt(idx);
+    next.add(target);
+    _commit('Bring to Front', state.copyWith(layers: next));
   }
 
   void sendLayerToBack(String id) {
-    final matches = state.layers.where((l) => l.id == id);
-    if (matches.isEmpty) return;
-    final target = matches.first;
-    final rest = state.layers.where((l) => l.id != id).toList();
-    _commit('Send to Back', state.copyWith(layers: [target, ...rest]));
+    final idx = state.layers.indexWhere((l) => l.id == id);
+    if (idx <= 0) return;
+    final next = [...state.layers];
+    final target = next.removeAt(idx);
+    next.insert(0, target);
+    _commit('Send to Back', state.copyWith(layers: next));
   }
 
   void moveLayerForward(String id) {
     final idx = state.layers.indexWhere((l) => l.id == id);
     if (idx < 0 || idx >= state.layers.length - 1) return;
+    // Skip past any hidden layers so every tap produces an immediate visible swap
+    int dest = idx + 1;
+    while (dest < state.layers.length - 1 && !state.layers[dest].visible) {
+      dest++;
+    }
     final next = [...state.layers];
     final item = next.removeAt(idx);
-    next.insert(idx + 1, item);
+    next.insert(dest, item);
     _commit('Move Layer Forward', state.copyWith(layers: next));
   }
 
   void moveLayerBackward(String id) {
     final idx = state.layers.indexWhere((l) => l.id == id);
     if (idx <= 0) return;
+    // Skip past any hidden layers so every tap produces an immediate visible swap
+    int dest = idx - 1;
+    while (dest > 0 && !state.layers[dest].visible) {
+      dest--;
+    }
     final next = [...state.layers];
     final item = next.removeAt(idx);
-    next.insert(idx - 1, item);
+    next.insert(dest, item);
     _commit('Move Layer Backward', state.copyWith(layers: next));
   }
 

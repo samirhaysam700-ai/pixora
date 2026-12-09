@@ -285,13 +285,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openGlobalOverlay(EditorTool.shapes),
         ),
         BottomBarToolItem(
-          id: 'templates',
-          label: s.isAr ? 'قوالب' : 'Templates',
-          icon: Icons.dashboard_customize_outlined,
-          active: state.activeTool == EditorTool.templates,
-          onTap: () => _openGlobalOverlay(EditorTool.templates),
-        ),
-        BottomBarToolItem(
           id: 'collage',
           label: s.toolCollage,
           icon: Icons.grid_view_rounded,
@@ -402,11 +395,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openContextualTab(4),
         ),
         BottomBarToolItem(
+          id: 'txt_nudge',
+          label: s.isAr ? 'تحريك' : 'Nudge',
+          icon: Icons.open_with_rounded,
+          active: isTabActive(5),
+          onTap: () => _openContextualTab(5),
+        ),
+        BottomBarToolItem(
           id: 'txt_el',
           label: s.isAr ? 'العنصر' : 'Element',
           icon: Icons.layers_outlined,
-          active: isTabActive(5),
-          onTap: () => _openContextualTab(5),
+          active: isTabActive(6),
+          onTap: () => _openContextualTab(6),
         ),
         BottomBarToolItem(
           id: 'done_sel',
@@ -452,11 +452,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _replaceSelectedImage(selected),
         ),
         BottomBarToolItem(
+          id: 'img_nudge',
+          label: s.isAr ? 'تحريك' : 'Nudge',
+          icon: Icons.open_with_rounded,
+          active: isTabActive(3),
+          onTap: () => _openContextualTab(3),
+        ),
+        BottomBarToolItem(
           id: 'img_el',
           label: s.isAr ? 'العنصر' : 'Element',
           icon: Icons.layers_outlined,
-          active: isTabActive(3),
-          onTap: () => _openContextualTab(3),
+          active: isTabActive(4),
+          onTap: () => _openContextualTab(4),
         ),
         BottomBarToolItem(
           id: 'done_sel',
@@ -489,11 +496,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openContextualTab(1),
         ),
         BottomBarToolItem(
+          id: 'shp_nudge',
+          label: s.isAr ? 'تحريك' : 'Nudge',
+          icon: Icons.open_with_rounded,
+          active: isTabActive(2),
+          onTap: () => _openContextualTab(2),
+        ),
+        BottomBarToolItem(
           id: 'shp_el',
           label: s.isAr ? 'العنصر' : 'Element',
           icon: Icons.layers_outlined,
-          active: isTabActive(2),
-          onTap: () => _openContextualTab(2),
+          active: isTabActive(3),
+          onTap: () => _openContextualTab(3),
         ),
         BottomBarToolItem(
           id: 'done_sel',
@@ -508,7 +522,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       ];
     }
 
-    // 5. STICKER SELECTED -> Sticker-ONLY tools + Common Element
+    // 5. STICKER SELECTED -> Sticker-ONLY tools + Nudge + Common Element
     return [
       BottomBarToolItem(
         id: 'stk_style',
@@ -518,11 +532,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         onTap: () => _openContextualTab(0),
       ),
       BottomBarToolItem(
+        id: 'stk_nudge',
+        label: s.isAr ? 'تحريك' : 'Nudge',
+        icon: Icons.open_with_rounded,
+        active: isTabActive(1),
+        onTap: () => _openContextualTab(1),
+      ),
+      BottomBarToolItem(
         id: 'stk_el',
         label: s.isAr ? 'العنصر' : 'Element',
         icon: Icons.layers_outlined,
-        active: isTabActive(1),
-        onTap: () => _openContextualTab(1),
+        active: isTabActive(2),
+        onTap: () => _openContextualTab(2),
       ),
       BottomBarToolItem(
         id: 'done_sel',

@@ -2,35 +2,29 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/constants/canvas_presets.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/utils/image_helper.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/image_helper.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
-import '../templates/data/sample_templates.dart';
-import '../templates/screens/templates_screen.dart';
 
-/// Clean, serene, Canva-inspired Home Studio screen:
-/// - Soft airy mint-to-lavender header wash
-/// - Centered greeting + clean pill search bar
-/// - "متابعة التصميم" horizontal recent design cards with real thumbnails
-/// - "بدء التصميم" iconic colorful 2-row format tiles (A4 300 DPI, IG, Collage, Photo, Custom Size...)
-/// - Clean Templates discovery section
+/// Signature Royal-Violet Home Studio for warda editor:
+/// - Soft floral lavender wash + bold "خلينا نشوف ابداعك" greeting
+/// - REAL working live search across all canvas sizes (A4, YouTube, IG, Story, cm...) AND saved projects
+/// - "متابعة التصميم" recent projects with real thumbnails
+/// - "بدء التصميم" quick format tiles + exact 300 DPI print/social catalog
 class HomeScreen extends ConsumerStatefulWidget {
-  final VoidCallback onOpenTemplatesTab;
   final VoidCallback onOpenProjectsTab;
 
   const HomeScreen({
     super.key,
-    required this.onOpenTemplatesTab,
     required this.onOpenProjectsTab,
   });
 
@@ -39,7 +33,14 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _pickAndEditPhoto() async {
     HapticFeedback.lightImpact();
@@ -117,49 +118,84 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// Rich bilingual search matcher for presets (matches A4, YouTube, IG, Story, cm, px, Arabic & English terms).
+  bool _matchesPreset(CanvasPreset p, String q) {
+    final hay = <String>[
+      p.id,
+      p.nameAr,
+      p.nameEn,
+      p.cmLabel ?? '',
+      '${p.width}x${p.height}',
+      '${p.width}×${p.height}',
+      if (p.id == 'a4') 'a4 ورق مستند طباعة print cv سيرة ذاتية 21 29.7',
+      if (p.id == 'a5') 'a5 ورق مطوية فلاير flyer 14.8 21',
+      if (p.id == 'a3') 'a3 بوستر لوحة poster 29.7 42',
+      if (p.id == 'ig_post' || p.id == 'ig_portrait')
+        'انستا انستغرام انستقرام instagram ig post منشور مربع',
+      if (p.id == 'story') 'ستوري ريلز تيك توك story reels tiktok 9:16',
+      if (p.id == 'yt_thumb') 'يوتيوب youtube thumbnail غلاف فيديو hd 16:9',
+      if (p.id == 'fb_cover') 'فيس فيسبوك facebook cover غلاف',
+      if (p.id == 'photo_10x15') '10x15 10×15 صورة فوتو طباعة 10 15',
+      if (p.id == 'square_5x5') '5x5 5×5 مربع لوجو شعار logo',
+      if (p.id == 'card_9x5') 'كارت بطاقة عمل business card 9x5 9×5',
+      if (p.id == 'logo') 'شعار لوجو logo',
+    ].join(' ').toLowerCase();
+
+    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+    return tokens.every(hay.contains);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final projects = ref.watch(projectsProvider);
     final q = _search.trim().toLowerCase();
+    final isSearching = q.isNotEmpty;
 
-    final filteredTemplates = SampleTemplates.all
-        .where((t) =>
-            q.isEmpty ||
-            t.titleAr.toLowerCase().contains(q) ||
-            t.titleEn.toLowerCase().contains(q))
-        .take(8)
-        .toList();
+    final matchingPresets = isSearching
+        ? CanvasPresets.all.where((p) => _matchesPreset(p, q)).toList()
+        : const <CanvasPreset>[];
 
-    // Quick colorful Canva-style format tiles
+    final matchingProjects = isSearching
+        ? projects.where((p) {
+            final hay = '${p.name} ${p.canvasWidth}x${p.canvasHeight} ${p.canvasWidth}×${p.canvasHeight}'
+                .toLowerCase();
+            return hay.contains(q);
+          }).toList()
+        : const <ProjectModel>[];
+
+    final bool matchesCollageQuery = isSearching &&
+        ('كولاج شبكات صور collage grid'.contains(q) || q.contains('كولاج'));
+
+    // Quick colorful format tiles (Royal Violet & rich jewel tones — distinct from Canva!)
     final startTiles = [
       (
         s.isAr ? 'مستند A4' : 'A4 Doc',
         '21×29.7 cm',
         Icons.description_outlined,
-        const [Color(0xFF3B82F6), Color(0xFF7D2AE8)],
+        const [Color(0xFF6D28D9), Color(0xFF9333EA)],
         () => _openPresetCanvas(CanvasPresets.all[0], s.isAr),
       ),
       (
         s.collage,
         s.isAr ? 'شبكات صور' : 'Photo Grid',
         Icons.grid_view_rounded,
-        const [Color(0xFF00C4CC), Color(0xFF5E2BFF)],
+        const [Color(0xFF9333EA), Color(0xFFC026D3)],
         () => _openSizeSheet(collageMode: true),
       ),
       (
         s.editPhoto,
         s.isAr ? 'من المعرض' : 'From Gallery',
         Icons.photo_library_outlined,
-        const [Color(0xFF8B5CF6), Color(0xFFEC4899)],
+        const [Color(0xFF7C3AED), Color(0xFFEC4899)],
         _pickAndEditPhoto,
       ),
       (
         s.blankCanvas,
         'px / cm',
         Icons.aspect_ratio_rounded,
-        const [Color(0xFF6366F1), Color(0xFF0EA5E9)],
+        const [Color(0xFF5B21B6), Color(0xFF7C3AED)],
         () => _openSizeSheet(collageMode: false),
       ),
       (
@@ -173,49 +209,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         s.isAr ? 'ستوري' : 'Story',
         '1080×1920',
         Icons.amp_stories_rounded,
-        const [Color(0xFFFF4D6D), Color(0xFFFF758F)],
+        const [Color(0xFFE11D48), Color(0xFF9333EA)],
         () => _openPresetCanvas(CanvasPresets.all[3], s.isAr),
       ),
       (
         s.isAr ? 'صورة 10×15' : '10×15 cm',
         '300 DPI',
         Icons.photo_size_select_actual_outlined,
-        const [Color(0xFF00C4CC), Color(0xFF10B981)],
+        const [Color(0xFF10B981), Color(0xFF059669)],
         () => _openPresetCanvas(CanvasPresets.all[4], s.isAr),
       ),
       (
         s.isAr ? 'مربع 5×5' : '5×5 cm',
         '300 DPI',
         Icons.crop_square_rounded,
-        const [Color(0xFF10B981), Color(0xFF06B6D4)],
+        const [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
         () => _openPresetCanvas(CanvasPresets.all[5], s.isAr),
       ),
       (
         s.isAr ? 'ورق A5' : 'A5 Flyer',
         '14.8×21 cm',
         Icons.article_outlined,
-        const [Color(0xFF0EA5E9), Color(0xFF6366F1)],
+        const [Color(0xFFA855F7), Color(0xFF7C3AED)],
         () => _openPresetCanvas(CanvasPresets.all[6], s.isAr),
       ),
       (
         s.isAr ? 'بوستر A3' : 'A3 Poster',
         '29.7×42 cm',
         Icons.crop_portrait_rounded,
-        const [Color(0xFFF97316), Color(0xFFEF4444)],
+        const [Color(0xFFF97316), Color(0xFFE11D48)],
         () => _openPresetCanvas(CanvasPresets.all[7], s.isAr),
       ),
       (
         s.isAr ? 'يوتيوب HD' : 'YouTube',
         '1920×1080',
         Icons.play_circle_outline_rounded,
-        const [Color(0xFFEF4444), Color(0xFFF97316)],
+        const [Color(0xFFDC2626), Color(0xFFF97316)],
         () => _openPresetCanvas(CanvasPresets.all[9], s.isAr),
       ),
       (
         s.isAr ? 'كارت 9×5' : 'Card 9×5',
         '9×5 cm',
         Icons.badge_outlined,
-        const [Color(0xFF7D2AE8), Color(0xFF3B82F6)],
+        const [Color(0xFF7E22CE), Color(0xFFA855F7)],
         () => _openPresetCanvas(CanvasPresets.all[10], s.isAr),
       ),
     ];
@@ -223,7 +259,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       body: CustomScrollView(
         slivers: [
-          // ---- SERENE CANVA-STYLE PASTEL HEADER + SEARCH ----
+          // ---- ROYAL VIOLET LAVENDER HEADER + REAL SEARCH BAR ----
           SliverToBoxAdapter(
             child: Container(
               decoration: BoxDecoration(
@@ -237,13 +273,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 10, 20, 18),
                   child: Column(
                     children: [
-                      // Subtle top row: Brand + Theme switch
                       Row(
                         children: [
                           Text(
                             s.appName,
-                            style: TextStyle(
-                              fontSize: 15,
+                            style: const TextStyle(
+                              fontSize: 15.5,
                               fontWeight: FontWeight.w900,
                               color: AppColors.primaryViolet,
                               letterSpacing: 0.3,
@@ -266,47 +301,63 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      // Iconic centered Canva-style headline
                       Text(
-                        s.isAr ? 'ماذا ستبتكر اليوم؟' : 'What will you design today?',
+                        s.isAr ? 'خلينا نشوف ابداعك' : "Let's see your creativity",
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 27,
                           fontWeight: FontWeight.w900,
-                          color: isDark ? Colors.white : const Color(0xFF4A25D1),
+                          color: isDark ? Colors.white : const Color(0xFF5B21B6),
                         ),
                       ),
                       const SizedBox(height: 16),
-                      // Clean elevated pill search bar
                       Container(
                         decoration: BoxDecoration(
                           color: AppColors.cardSurface(isDark),
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(
-                            color: AppColors.borderSubtle(isDark),
+                            color: isSearching
+                                ? AppColors.primaryViolet
+                                : AppColors.borderSubtle(isDark),
+                            width: isSearching ? 1.5 : 1.0,
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+                              color: AppColors.primaryViolet
+                                  .withValues(alpha: isDark ? 0.14 : 0.08),
                               blurRadius: 16,
                               offset: const Offset(0, 5),
                             ),
                           ],
                         ),
                         child: TextField(
+                          controller: _searchCtrl,
                           onChanged: (v) => setState(() => _search = v),
                           decoration: InputDecoration(
                             hintText: s.isAr
-                                ? 'ما الذي ترغب في إنشائه؟'
-                                : 'Search templates or designs...',
+                                ? 'ابحث عن مقاس (A4، يوتيوب...) أو اسم مشروع'
+                                : 'Search sizes (A4, YouTube...) or projects',
                             hintStyle: TextStyle(
                               color: AppColors.textMuted(isDark),
-                              fontSize: 14,
+                              fontSize: 13.5,
                             ),
                             prefixIcon: Icon(
                               Icons.search_rounded,
-                              color: AppColors.textPrimary(isDark),
+                              color: AppColors.primaryViolet,
                             ),
+                            suffixIcon: isSearching
+                                ? IconButton(
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      size: 20,
+                                      color: AppColors.textMuted(isDark),
+                                    ),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() => _search = '');
+                                    },
+                                  )
+                                : null,
                             border: InputBorder.none,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
@@ -322,296 +373,582 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
 
-          // ---- CONTINUE DESIGNING (RECENT PROJECTS WITH REAL THUMBNAILS) ----
-          if (projects.isNotEmpty) ...[
+          // ---- LIVE REAL SEARCH RESULTS VIEW ----
+          if (isSearching) ...[
+            if (matchingProjects.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                  child: Text(
+                    s.isAr
+                        ? 'مشاريعك (${matchingProjects.length})'
+                        : 'Your Projects (${matchingProjects.length})',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primaryViolet,
+                        ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: SliverList.separated(
+                  itemCount: matchingProjects.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    final p = matchingProjects[idx];
+                    return _searchProjectTile(p, isDark);
+                  },
+                ),
+              ),
+            ],
+
+            if (matchingPresets.isNotEmpty || matchesCollageQuery) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  child: Text(
+                    s.isAr ? 'مقاسات وتصاميم مطابقة' : 'Matching Canvas Sizes',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primaryViolet,
+                        ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+                sliver: SliverList.separated(
+                  itemCount:
+                      matchingPresets.length + (matchesCollageQuery ? 1 : 0),
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    if (matchesCollageQuery && idx == 0) {
+                      return _searchActionTile(
+                        title: s.collage,
+                        subtitle: s.isAr
+                            ? 'إنشاء شبكة صور بمقاسك المفضل'
+                            : 'Create a photo grid in any size',
+                        icon: Icons.grid_view_rounded,
+                        isDark: isDark,
+                        onTap: () => _openSizeSheet(collageMode: true),
+                      );
+                    }
+                    final preset =
+                        matchingPresets[idx - (matchesCollageQuery ? 1 : 0)];
+                    return _searchPresetTile(preset, s.isAr, isDark);
+                  },
+                ),
+              ),
+            ],
+
+            if (matchingProjects.isEmpty &&
+                matchingPresets.isEmpty &&
+                !matchesCollageQuery)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 34, 24, 100),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.search_off_rounded,
+                        size: 48,
+                        color: AppColors.textMuted(isDark).withValues(alpha: 0.45),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        s.isAr
+                            ? 'لا توجد نتائج مطابقة لـ "$_search"'
+                            : 'No results for "$_search"',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textMuted(isDark),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: () => _openSizeSheet(collageMode: false),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primaryViolet,
+                        ),
+                        icon: const Icon(Icons.aspect_ratio_rounded, size: 18),
+                        label: Text(
+                          s.isAr ? 'إنشاء مقاس مخصص' : 'Create Custom Size',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ] else ...[
+            // ---- CONTINUE DESIGNING (RECENT PROJECTS WITH REAL THUMBNAILS) ----
+            if (projects.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        s.isAr ? 'متابعة التصميم' : 'Continue Designing',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: widget.onOpenProjectsTab,
+                        child: Text(s.seeAll),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 186,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: projects.take(10).length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 14),
+                    itemBuilder: (_, idx) {
+                      final p = projects[idx];
+                      return GestureDetector(
+                        onTap: () {
+                          ref.read(editorProvider.notifier).openProject(p);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const EditorScreen()),
+                          );
+                        },
+                        child: SizedBox(
+                          width: 144,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppColors.chipFill(isDark),
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: AppColors.borderSubtle(isDark),
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (p.thumbnailPath != null &&
+                                          File(p.thumbnailPath!).existsSync())
+                                        Padding(
+                                          padding: const EdgeInsets.all(8),
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(10),
+                                            child: Image.file(
+                                              File(p.thumbnailPath!),
+                                              key: ValueKey(
+                                                  '${p.id}_${p.updatedAt.millisecondsSinceEpoch}'),
+                                              fit: BoxFit.contain,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Center(
+                                          child: Text(
+                                            '${p.canvasWidth}×${p.canvasHeight}',
+                                            textDirection: TextDirection.ltr,
+                                            style: TextStyle(
+                                              color: AppColors.textMuted(isDark),
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      Positioned(
+                                        top: 8,
+                                        left: 8,
+                                        child: Container(
+                                          width: 30,
+                                          height: 30,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.cardSurface(isDark)
+                                                .withValues(alpha: 0.92),
+                                            shape: BoxShape.circle,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withValues(alpha: 0.10),
+                                                blurRadius: 6,
+                                              ),
+                                            ],
+                                          ),
+                                          child: PopupMenuButton<String>(
+                                            icon: Icon(
+                                              Icons.more_horiz_rounded,
+                                              size: 18,
+                                              color: AppColors.textPrimary(isDark),
+                                            ),
+                                            padding: EdgeInsets.zero,
+                                            onSelected: (val) {
+                                              if (val == 'rename') {
+                                                _renameProject(p);
+                                              } else if (val == 'dup') {
+                                                ref
+                                                    .read(projectsProvider.notifier)
+                                                    .duplicate(p.id);
+                                              } else if (val == 'del') {
+                                                ref
+                                                    .read(projectsProvider.notifier)
+                                                    .delete(p.id);
+                                              }
+                                            },
+                                            itemBuilder: (_) => [
+                                              PopupMenuItem(
+                                                  value: 'rename', child: Text(s.rename)),
+                                              PopupMenuItem(
+                                                  value: 'dup', child: Text(s.duplicate)),
+                                              PopupMenuItem(
+                                                value: 'del',
+                                                child: Text(
+                                                  s.delete,
+                                                  style: const TextStyle(
+                                                      color: AppColors.danger),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                p.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+
+            // ---- START DESIGNING (2-ROW COLORFUL FORMAT GRID) ----
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-                child: Row(
-                  children: [
-                    Text(
-                      s.isAr ? 'متابعة التصميم' : 'Continue Designing',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: widget.onOpenProjectsTab,
-                      child: Text(s.seeAll),
-                    ),
-                  ],
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                child: Text(
+                  s.isAr ? 'بدء التصميم' : 'Start Designing',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
                 ),
               ),
             ),
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 186,
-                child: ListView.separated(
+                height: 214,
+                child: GridView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   scrollDirection: Axis.horizontal,
-                  itemCount: projects.take(10).length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 14),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 1.05,
+                  ),
+                  itemCount: startTiles.length,
                   itemBuilder: (_, idx) {
-                    final p = projects[idx];
+                    final tile = startTiles[idx];
                     return GestureDetector(
-                      onTap: () {
-                        ref.read(editorProvider.notifier).openProject(p);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const EditorScreen()),
-                        );
-                      },
-                      child: SizedBox(
-                        width: 144,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: AppColors.chipFill(isDark),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: AppColors.borderSubtle(isDark),
-                                  ),
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (p.thumbnailPath != null &&
-                                        File(p.thumbnailPath!).existsSync())
-                                      Padding(
-                                        padding: const EdgeInsets.all(8),
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(10),
-                                          child: Image.file(
-                                            File(p.thumbnailPath!),
-                                            key: ValueKey(
-                                                '${p.id}_${p.updatedAt.millisecondsSinceEpoch}'),
-                                            fit: BoxFit.contain,
-                                          ),
-                                        ),
-                                      )
-                                    else
-                                      Center(
-                                        child: Text(
-                                          '${p.canvasWidth}×${p.canvasHeight}',
-                                          textDirection: TextDirection.ltr,
-                                          style: TextStyle(
-                                            color: AppColors.textMuted(isDark),
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                    // Canva-style floating white 3-dot pill button
-                                    Positioned(
-                                      top: 8,
-                                      left: 8,
-                                      child: Container(
-                                        width: 30,
-                                        height: 30,
-                                        decoration: BoxDecoration(
-                                          color: AppColors.cardSurface(isDark)
-                                              .withValues(alpha: 0.92),
-                                          shape: BoxShape.circle,
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withValues(alpha: 0.10),
-                                              blurRadius: 6,
-                                            ),
-                                          ],
-                                        ),
-                                        child: PopupMenuButton<String>(
-                                          icon: Icon(
-                                            Icons.more_horiz_rounded,
-                                            size: 18,
-                                            color: AppColors.textPrimary(isDark),
-                                          ),
-                                          padding: EdgeInsets.zero,
-                                          onSelected: (val) {
-                                            if (val == 'rename') {
-                                              _renameProject(p);
-                                            } else if (val == 'dup') {
-                                              ref
-                                                  .read(projectsProvider.notifier)
-                                                  .duplicate(p.id);
-                                            } else if (val == 'del') {
-                                              ref
-                                                  .read(projectsProvider.notifier)
-                                                  .delete(p.id);
-                                            }
-                                          },
-                                          itemBuilder: (_) => [
-                                            PopupMenuItem(
-                                                value: 'rename', child: Text(s.rename)),
-                                            PopupMenuItem(
-                                                value: 'dup', child: Text(s.duplicate)),
-                                            PopupMenuItem(
-                                              value: 'del',
-                                              child: Text(
-                                                s.delete,
-                                                style: const TextStyle(
-                                                    color: AppColors.danger),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                      onTap: tile.$5,
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 64,
+                            height: 64,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: tile.$4,
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: tile.$4.first.withValues(alpha: 0.24),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              p.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                              ),
+                            child: Icon(tile.$3, color: Colors.white, size: 28),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            tile.$1,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                          ],
-                        ),
+                          ),
+                          Text(
+                            tile.$2,
+                            maxLines: 1,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              color: AppColors.textMuted(isDark),
+                            ),
+                          ),
+                        ],
                       ),
                     );
                   },
                 ),
               ),
             ),
-          ],
 
-          // ---- START DESIGNING (2-ROW COLORFUL CANVA FORMAT GRID) ----
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-              child: Text(
-                s.isAr ? 'بدء التصميم' : 'Start Designing',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
+            // ---- ALL EXACT PRINT & SOCIAL SIZES (300 DPI) ----
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 10),
+                child: Row(
+                  children: [
+                    Text(
+                      s.isAr ? 'مقاسات الطباعة والسوشيال' : 'Print & Social Sizes',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
                     ),
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 214,
-              child: GridView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                scrollDirection: Axis.horizontal,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 1.05,
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => _openSizeSheet(collageMode: false),
+                      child: Text(s.isAr ? 'مقاس مخصص' : 'Custom'),
+                    ),
+                  ],
                 ),
-                itemCount: startTiles.length,
-                itemBuilder: (_, idx) {
-                  final tile = startTiles[idx];
-                  return GestureDetector(
-                    onTap: tile.$5,
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 64,
-                          height: 64,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: tile.$4,
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: [
-                              BoxShadow(
-                                color: tile.$4.first.withValues(alpha: 0.25),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Icon(tile.$3, color: Colors.white, size: 28),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          tile.$1,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          tile.$2,
-                          maxLines: 1,
-                          textDirection: TextDirection.ltr,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            color: AppColors.textMuted(isDark),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
               ),
             ),
-          ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+              sliver: SliverList.separated(
+                itemCount: CanvasPresets.all.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, idx) =>
+                    _searchPresetTile(CanvasPresets.all[idx], s.isAr, isDark),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
-          // ---- READY TEMPLATES ----
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 22, 20, 10),
-              child: Row(
+  Widget _searchPresetTile(CanvasPreset preset, bool isAr, bool isDark) {
+    final dimSubtitle = preset.cmLabel != null
+        ? '${preset.cmLabel}  •  ${preset.width}×${preset.height} px'
+        : '${preset.width}×${preset.height} px';
+    return GestureDetector(
+      onTap: () => _openPresetCanvas(preset, isAr),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.borderSubtle(isDark)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: AppColors.primaryViolet.withValues(alpha: isDark ? 0.22 : 0.10),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(preset.icon, color: AppColors.primaryViolet, size: 21),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    s.trendingTemplates,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                    preset.label(isAr),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary(isDark),
+                    ),
                   ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: widget.onOpenTemplatesTab,
-                    child: Text(s.seeAll),
+                  const SizedBox(height: 2),
+                  Text(
+                    dimSubtitle,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted(isDark),
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
-            sliver: SliverMasonryGrid.count(
-              crossAxisCount: 2,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childCount: filteredTemplates.length,
-              itemBuilder: (_, idx) {
-                final tpl = filteredTemplates[idx];
-                return TemplatePreviewCard(
-                  template: tpl,
-                  isAr: s.isAr,
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    ref
-                        .read(editorProvider.notifier)
-                        .startFromTemplate(tpl, isAr: s.isAr);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const EditorScreen()),
-                    );
-                  },
-                );
-              },
+            Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 15,
+              color: AppColors.textMuted(isDark),
             ),
-          ),
-        ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _searchActionTile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.borderSubtle(isDark)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                gradient: AppColors.primaryGradient,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: Colors.white, size: 21),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary(isDark),
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted(isDark),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 15,
+              color: AppColors.textMuted(isDark),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _searchProjectTile(ProjectModel p, bool isDark) {
+    return GestureDetector(
+      onTap: () {
+        ref.read(editorProvider.notifier).openProject(p);
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EditorScreen()),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.borderSubtle(isDark)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: AppColors.chipFill(isDark),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: p.thumbnailPath != null && File(p.thumbnailPath!).existsSync()
+                  ? Image.file(
+                      File(p.thumbnailPath!),
+                      fit: BoxFit.cover,
+                    )
+                  : Icon(
+                      Icons.design_services_outlined,
+                      color: AppColors.primaryViolet,
+                    ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    p.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary(isDark),
+                    ),
+                  ),
+                  Text(
+                    '${p.canvasWidth}×${p.canvasHeight} px',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted(isDark),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 15,
+              color: AppColors.textMuted(isDark),
+            ),
+          ],
+        ),
       ),
     );
   }

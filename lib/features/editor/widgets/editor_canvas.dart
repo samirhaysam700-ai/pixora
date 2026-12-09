@@ -130,7 +130,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required Size boxSize,
     required Size canvasSize,
   }) {
-    const double threshold = 0.026;
+    const double threshold = 0.011;
     final halfW = (boxSize.width / 2.0) / math.max(1.0, canvasSize.width);
     final halfH = (boxSize.height / 2.0) / math.max(1.0, canvasSize.height);
 
@@ -673,6 +673,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final cy = padY + layer.y * canvasSize.height;
 
     return Positioned(
+      key: ValueKey('target_${layer.id}'),
       left: cx - box.width / 2,
       top: cy - box.height / 2,
       width: box.width,
@@ -1639,6 +1640,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         for (final layer in state.layers)
           if (layer.visible)
             Positioned(
+              key: ValueKey('art_layer_${layer.id}'),
               left: layer.x * canvasSize.width,
               top: layer.y * canvasSize.height,
               child: FractionalTranslation(
