@@ -73,6 +73,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   bool _showingPinchPagesHint = false;
   bool _pinchPagesReady = false;
   double _interactionStartZoom = 1.0;
+
+  // Canva-style horizontal page swipe state (1-finger swipe between pages at 100% zoom)
+  int _activePointers = 0;
+  double _pageSwipeOffsetX = 0.0;
+  bool _isSwipingPage = false;
+  int _pageEnterSlideDir = 0; // -1 or +1 for smooth glide-in after switching page
+  int _pageEnterAnimSeq = 0;
   double _handleStartDist = 1.0;
   double _handleStartScale = 1.0;
   double _handleStartAngle = 0.0;
@@ -604,12 +611,134 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               ),
             );
 
-            return Stack(
+            final bool canSwipePages = !isDrawMode &&
+                !isInnerCropActive &&
+                !_isMovingLayer &&
+                !_isResizingHandle &&
+                !_isRotatingHandle &&
+                state.canvasZoom <= 1.05;
+            final bool isRtl = Directionality.of(context) == TextDirection.rtl;
+            final int curIdx = state.currentPageIndex.clamp(0, state.pageCount - 1);
+            final bool hasPrevPage = curIdx > 0;
+            final bool hasNextPage = curIdx < state.pageCount - 1;
+
+            return Listener(
+              onPointerDown: (_) {
+                _activePointers++;
+                if (_activePointers >= 2 && (_isSwipingPage || _pageSwipeOffsetX != 0)) {
+                  setState(() {
+                    _isSwipingPage = false;
+                    _pageSwipeOffsetX = 0.0;
+                  });
+                }
+              },
+              onPointerUp: (_) {
+                _activePointers = math.max(0, _activePointers - 1);
+              },
+              onPointerCancel: (_) {
+                _activePointers = math.max(0, _activePointers - 1);
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: canSwipePages
+                    ? (_) {
+                        if (_activePointers >= 2) return;
+                        setState(() {
+                          _isSwipingPage = true;
+                          _pageSwipeOffsetX = 0.0;
+                        });
+                      }
+                    : null,
+                onHorizontalDragUpdate: canSwipePages
+                    ? (details) {
+                        if (!_isSwipingPage || _activePointers >= 2) return;
+                        final rawNext = _pageSwipeOffsetX + details.delta.dx;
+                        final goingNext = isRtl ? rawNext > 0 : rawNext < 0;
+                        final hasTarget = goingNext ? hasNextPage : hasPrevPage;
+                        // Full 1:1 follow when a target page exists; smooth rubber-band when at edge
+                        final factor = hasTarget ? 0.88 : 0.30;
+                        setState(() {
+                          _pageSwipeOffsetX =
+                              (_pageSwipeOffsetX + details.delta.dx * factor)
+                                  .clamp(-180.0, 180.0);
+                        });
+                      }
+                    : null,
+                onHorizontalDragEnd: canSwipePages
+                    ? (details) {
+                        if (!_isSwipingPage) return;
+                        final dx = _pageSwipeOffsetX;
+                        final vx = details.primaryVelocity ?? 0.0;
+                        final bool triggered = dx.abs() > 54.0 || vx.abs() > 380.0;
+                        final double dirSign = dx.abs() > 8.0 ? dx : vx;
+                        final bool goingNext =
+                            isRtl ? dirSign > 0 : dirSign < 0;
+
+                        if (triggered && goingNext && hasNextPage) {
+                          HapticFeedback.selectionClick();
+                          notifier.switchToPage(curIdx + 1);
+                          setState(() {
+                            _isSwipingPage = false;
+                            _pageSwipeOffsetX = 0.0;
+                            _pageEnterSlideDir = isRtl ? -1 : 1;
+                            _pageEnterAnimSeq++;
+                          });
+                        } else if (triggered && !goingNext && hasPrevPage) {
+                          HapticFeedback.selectionClick();
+                          notifier.switchToPage(curIdx - 1);
+                          setState(() {
+                            _isSwipingPage = false;
+                            _pageSwipeOffsetX = 0.0;
+                            _pageEnterSlideDir = isRtl ? 1 : -1;
+                            _pageEnterAnimSeq++;
+                          });
+                        } else if (goingNext && !hasNextPage && dx.abs() > 110.0) {
+                          // Deep Canva pull past the last page -> smoothly create & jump to a new page!
+                          HapticFeedback.mediumImpact();
+                          notifier.addBlankPage();
+                          setState(() {
+                            _isSwipingPage = false;
+                            _pageSwipeOffsetX = 0.0;
+                            _pageEnterSlideDir = isRtl ? -1 : 1;
+                            _pageEnterAnimSeq++;
+                          });
+                        } else {
+                          setState(() {
+                            _isSwipingPage = false;
+                            _pageSwipeOffsetX = 0.0;
+                          });
+                        }
+                      }
+                    : null,
+                onHorizontalDragCancel: canSwipePages
+                    ? () {
+                        if (_isSwipingPage || _pageSwipeOffsetX != 0.0) {
+                          setState(() {
+                            _isSwipingPage = false;
+                            _pageSwipeOffsetX = 0.0;
+                          });
+                        }
+                      }
+                    : null,
+                child: Stack(
               clipBehavior: Clip.none,
               children: [
-                InteractiveViewer(
+                TweenAnimationBuilder<double>(
+                  key: ValueKey('page_slide_$_pageEnterAnimSeq'),
+                  tween: Tween<double>(
+                    begin: _pageEnterSlideDir * 44.0,
+                    end: 0.0,
+                  ),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, animDx, child) => Transform.translate(
+                    offset: Offset(_pageSwipeOffsetX + animDx, 0),
+                    child: child,
+                  ),
+                  child: InteractiveViewer(
                   transformationController: _viewerController,
-                  panEnabled: !isDrawMode && !isInnerCropActive,
+                  panEnabled:
+                      !isDrawMode && !isInnerCropActive && state.canvasZoom > 1.05,
                   scaleEnabled: !isDrawMode && !isInnerCropActive,
                   minScale: 0.38,
                   maxScale: 4.5,
@@ -693,6 +822,71 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ),
                   ),
                 ),
+                ),
+
+                // Subtle pull-past-last-page "+ New Page" cue while dragging deeply past end
+                if (_isSwipingPage &&
+                    !hasNextPage &&
+                    (isRtl ? _pageSwipeOffsetX > 46 : _pageSwipeOffsetX < -46))
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    left: isRtl ? 14 : null,
+                    right: isRtl ? null : 14,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 120),
+                          opacity:
+                              (_pageSwipeOffsetX.abs() / 110.0).clamp(0.25, 1.0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: (_pageSwipeOffsetX.abs() > 110.0
+                                      ? AppColors.primaryViolet
+                                      : AppColors.cardSurface(isDark))
+                                  .withValues(alpha: 0.94),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: AppColors.primaryViolet
+                                    .withValues(alpha: 0.45),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.16),
+                                  blurRadius: 10,
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.add_rounded,
+                                  size: 16,
+                                  color: _pageSwipeOffsetX.abs() > 110.0
+                                      ? Colors.white
+                                      : AppColors.primaryViolet,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  s.isAr ? 'صفحة جديدة' : 'New Page',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: _pageSwipeOffsetX.abs() > 110.0
+                                        ? Colors.white
+                                        : AppColors.primaryViolet,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
 
                 // ZOOM-INVARIANT VIEWPORT OVERLAYS:
                 // Always razor-sharp, constant readable size, and strictly inside the screen
@@ -703,12 +897,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     return Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        // 5. Minimal Canva-Style Floating Mini-Bar (hides automatically while moving, resizing, or rotating!)
+                        // 5. Minimal Canva-Style Floating Mini-Bar (hides automatically while moving, resizing, rotating, or swiping pages!)
                         if (!isDrawMode &&
                             selectedLayer != null &&
                             selectedLayer.visible &&
                             state.innerCropLayerId != selectedLayer.id &&
                             !_isMovingLayer &&
+                            !_isSwipingPage &&
                             !_isResizingHandle &&
                             !_isRotatingHandle)
                           _buildFlexibleMiniBar(
@@ -901,6 +1096,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   },
                 ),
               ],
+            ),
+              ),
             );
           },
         ),
@@ -970,73 +1167,116 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             ),
           ),
 
-        // Canva-Style Floating Page Switcher Pill (bottom-right: 1/3 + Quick Add Page!)
+        // Canva-Style Centered Page Indicator Dots (replaces corner button! Swipe right/left or tap dots)
         if (!isInnerCropActive && widget.onOpenPagesOverview != null)
           Positioned(
-            bottom: 12,
-            right: 14,
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.cardSurface(isDark).withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(99),
-                border: Border.all(color: AppColors.borderSubtle(isDark)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
+            bottom: 10,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface(isDark).withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: AppColors.borderSubtle(isDark).withValues(alpha: 0.7),
                   ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      widget.onOpenPagesOverview!.call();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 11, vertical: 6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.auto_awesome_motion_rounded,
-                              size: 14.5, color: AppColors.primaryViolet),
-                          const SizedBox(width: 5),
-                          Text(
-                            '${state.currentPageIndex + 1} / ${state.pageCount}',
-                            textDirection: TextDirection.ltr,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.textPrimary(isDark),
-                            ),
-                          ),
-                        ],
+                  boxShadow: [
+                    BoxShadow(
+                      color:
+                          Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(state.pageCount, (idx) {
+                            final active = idx == state.currentPageIndex;
+                            return GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                if (active) {
+                                  widget.onOpenPagesOverview!.call();
+                                } else {
+                                  final isRtl = Directionality.of(context) ==
+                                      TextDirection.rtl;
+                                  final goingNext =
+                                      idx > state.currentPageIndex;
+                                  notifier.switchToPage(idx);
+                                  setState(() {
+                                    _pageEnterSlideDir = goingNext
+                                        ? (isRtl ? -1 : 1)
+                                        : (isRtl ? 1 : -1);
+                                    _pageEnterAnimSeq++;
+                                  });
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 3.5, vertical: 4),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOutCubic,
+                                  width: active ? 20.0 : 7.0,
+                                  height: 7.0,
+                                  decoration: BoxDecoration(
+                                    gradient: active
+                                        ? AppColors.primaryGradient
+                                        : null,
+                                    color: active
+                                        ? null
+                                        : AppColors.textMuted(isDark)
+                                            .withValues(alpha: 0.42),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                  Container(
-                    width: 1,
-                    height: 18,
-                    color: AppColors.borderSubtle(isDark),
-                  ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      notifier.addBlankPage();
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                      child: Icon(Icons.add_rounded,
-                          size: 16, color: AppColors.primaryViolet),
+                    const SizedBox(width: 4),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        final isRtl =
+                            Directionality.of(context) == TextDirection.rtl;
+                        notifier.addBlankPage();
+                        setState(() {
+                          _pageEnterSlideDir = isRtl ? -1 : 1;
+                          _pageEnterAnimSeq++;
+                        });
+                      },
+                      child: Container(
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          size: 14,
+                          color: AppColors.primaryViolet,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
