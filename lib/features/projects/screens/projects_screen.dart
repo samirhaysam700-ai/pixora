@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/app_spacing.dart';
 import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
 import '../models/project_model.dart';

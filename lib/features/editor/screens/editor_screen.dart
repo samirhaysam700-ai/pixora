@@ -579,8 +579,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       (p) => p.width == state.canvasWidth && p.height == state.canvasHeight,
     );
     final dimLabel = matchingPresets.isNotEmpty &&
-            matchingPresets.first.subtitle(s.isAr).isNotEmpty
-        ? '${matchingPresets.first.label(s.isAr)} • ${matchingPresets.first.subtitle(s.isAr)}'
+            matchingPresets.first.cmLabel != null
+        ? '${matchingPresets.first.label(s.isAr)} • ${matchingPresets.first.cmLabel!}'
         : '${state.canvasWidth}×${state.canvasHeight}';
 
     return PopScope(
