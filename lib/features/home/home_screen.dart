@@ -193,7 +193,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       (
         s.blankCanvas,
-        'px / cm',
+        s.isAr ? 'بالسنتي (سم)' : 'cm / px',
         Icons.aspect_ratio_rounded,
         const [Color(0xFF5B21B6), Color(0xFF7C3AED)],
         () => _openSizeSheet(collageMode: false),
@@ -760,9 +760,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _searchPresetTile(CanvasPreset preset, bool isAr, bool isDark) {
-    final dimSubtitle = preset.cmLabel != null
-        ? '${preset.cmLabel}  •  ${preset.width}×${preset.height} px'
-        : '${preset.width}×${preset.height} px';
+    final dimSubtitle =
+        '${preset.cmText(isAr)}  •  ${preset.width}×${preset.height} px';
     return GestureDetector(
       onTap: () => _openPresetCanvas(preset, isAr),
       child: Container(
@@ -932,7 +931,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
                   Text(
-                    '${p.canvasWidth}×${p.canvasHeight} px',
+                    CanvasPresets.formatCm(
+                      p.canvasWidth,
+                      p.canvasHeight,
+                      AppStrings.of(context).isAr,
+                    ),
                     textDirection: TextDirection.ltr,
                     style: TextStyle(
                       fontSize: 11.5,

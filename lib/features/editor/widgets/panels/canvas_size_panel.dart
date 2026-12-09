@@ -15,7 +15,7 @@ class CanvasSizePanel extends ConsumerStatefulWidget {
 }
 
 class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
-  bool _useCm = false; // false = px, true = cm (exact 300 DPI = 118.110236 px/cm)
+  bool _useCm = true; // Centimeters (cm / سم) is the default unit (300 DPI)
   static const double _pxPerCm = CanvasPresets.pxPerCm300Dpi;
 
   late final TextEditingController _wCtrl;
@@ -25,8 +25,8 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
   void initState() {
     super.initState();
     final st = ref.read(editorProvider);
-    _wCtrl = TextEditingController(text: '${st.canvasWidth}');
-    _hCtrl = TextEditingController(text: '${st.canvasHeight}');
+    _wCtrl = TextEditingController(text: (st.canvasWidth / _pxPerCm).toStringAsFixed(1));
+    _hCtrl = TextEditingController(text: (st.canvasHeight / _pxPerCm).toStringAsFixed(1));
   }
 
   @override
@@ -89,13 +89,13 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
       children: [
         Row(
           children: [
-            _unitBtn('px', !_useCm, isDark, () {
-              setState(() => _useCm = false);
+            _unitBtn(s.isAr ? 'سم' : 'cm', _useCm, isDark, () {
+              setState(() => _useCm = true);
               _syncControllers(state.canvasWidth, state.canvasHeight);
             }),
             const SizedBox(width: 4),
-            _unitBtn('cm', _useCm, isDark, () {
-              setState(() => _useCm = true);
+            _unitBtn('px', !_useCm, isDark, () {
+              setState(() => _useCm = false);
               _syncControllers(state.canvasWidth, state.canvasHeight);
             }),
             const SizedBox(width: 8),
@@ -225,7 +225,9 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                         ),
                       ),
                       Text(
-                        '${p.$2}×${p.$3} px',
+                        _useCm
+                            ? CanvasPresets.formatCm(p.$2, p.$3, s.isAr)
+                            : '${p.$2}×${p.$3} px',
                         textDirection: TextDirection.ltr,
                         style: TextStyle(
                           color: active ? Colors.white70 : mutedColor,

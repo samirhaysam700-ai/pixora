@@ -24,7 +24,8 @@ class CanvasPreset {
   String label(bool isAr) => isAr ? nameAr : nameEn;
   Color get accent => gradient.first;
   double get aspectRatio => width / height;
-  String get dimensionsText => cmLabel ?? '$width × $height px';
+  String get dimensionsText => cmLabel ?? CanvasPresets.formatCm(width, height, false);
+  String cmText(bool isAr) => CanvasPresets.formatCm(width, height, isAr);
 }
 
 /// Exact ISO-216 (300 DPI, 118.110236 px/cm) print sizes & standard social formats.
@@ -32,6 +33,19 @@ class CanvasPresets {
   CanvasPresets._();
 
   static const double pxPerCm300Dpi = 118.110236;
+
+  static String _fmtNum(double v) {
+    final s = v.toStringAsFixed(1);
+    return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
+  }
+
+  /// Formats any pixel width × height cleanly in exact centimeters (at 300 DPI).
+  static String formatCm(int widthPx, int heightPx, bool isAr) {
+    final wCm = widthPx / pxPerCm300Dpi;
+    final hCm = heightPx / pxPerCm300Dpi;
+    final unit = isAr ? 'سم' : 'cm';
+    return '${_fmtNum(wCm)} × ${_fmtNum(hCm)} $unit';
+  }
 
   static const List<CanvasPreset> all = [
     CanvasPreset(

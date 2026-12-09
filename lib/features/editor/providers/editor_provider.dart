@@ -157,8 +157,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   void startBlank({
     String name = 'New Design',
-    int width = 1080,
-    int height = 1080,
+    int width = 2480,
+    int height = 3508,
     BackgroundState? background,
   }) {
     _undoStack.clear();

@@ -23,9 +23,9 @@ class SizeAndCollageSheet extends ConsumerStatefulWidget {
 
 class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
   static const double _pxPerCm = CanvasPresets.pxPerCm300Dpi;
-  bool _useCm = false;
-  int _widthPx = 1080;
-  int _heightPx = 1080;
+  bool _useCm = true; // Centimeters (cm / سم) is the default unit!
+  int _widthPx = 2480; // Default A4 (21.0 × 29.7 cm at 300 DPI)
+  int _heightPx = 3508;
   CollageLayout _layout = CollageLayouts.all[11];
 
   late final TextEditingController _wCtrl;
@@ -34,8 +34,8 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
   @override
   void initState() {
     super.initState();
-    _wCtrl = TextEditingController(text: '$_widthPx');
-    _hCtrl = TextEditingController(text: '$_heightPx');
+    _wCtrl = TextEditingController(text: (_widthPx / _pxPerCm).toStringAsFixed(1));
+    _hCtrl = TextEditingController(text: (_heightPx / _pxPerCm).toStringAsFixed(1));
   }
 
   @override
@@ -69,19 +69,21 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
   void _launchEditor() {
     _readFields();
     HapticFeedback.mediumImpact();
+    final s = AppStrings.of(context);
+    final cmBadge = CanvasPresets.formatCm(_widthPx, _heightPx, s.isAr);
     final notifier = ref.read(editorProvider.notifier);
     if (widget.collageMode) {
       notifier.startCollageProject(
         width: _widthPx,
         height: _heightPx,
         layout: _layout,
-        name: 'Collage ${_widthPx}x$_heightPx',
+        name: s.isAr ? 'كولاج $cmBadge' : 'Collage $cmBadge',
       );
     } else {
       notifier.startBlank(
         width: _widthPx,
         height: _heightPx,
-        name: 'Design ${_widthPx}x$_heightPx',
+        name: s.isAr ? 'تصميم $cmBadge' : 'Design $cmBadge',
       );
     }
     Navigator.pop(context);
@@ -146,15 +148,15 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
-                  _unitToggle('px', !_useCm, isDark, () {
+                  _unitToggle(s.isAr ? 'سم' : 'cm', _useCm, isDark, () {
                     _readFields();
-                    setState(() => _useCm = false);
+                    setState(() => _useCm = true);
                     _syncFields();
                   }),
                   const SizedBox(width: 6),
-                  _unitToggle('cm', _useCm, isDark, () {
+                  _unitToggle('px', !_useCm, isDark, () {
                     _readFields();
-                    setState(() => _useCm = true);
+                    setState(() => _useCm = false);
                     _syncFields();
                   }),
                 ],
@@ -168,7 +170,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                       controller: _wCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
-                        labelText: '${s.width} (${_useCm ? 'cm' : 'px'})',
+                        labelText: '${s.width} (${_useCm ? (s.isAr ? 'سم' : 'cm') : 'px'})',
                         filled: true,
                         fillColor: AppColors.chipFill(isDark),
                         border: OutlineInputBorder(
@@ -195,7 +197,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                       controller: _hCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
-                        labelText: '${s.height} (${_useCm ? 'cm' : 'px'})',
+                        labelText: '${s.height} (${_useCm ? (s.isAr ? 'سم' : 'cm') : 'px'})',
                         filled: true,
                         fillColor: AppColors.chipFill(isDark),
                         border: OutlineInputBorder(
@@ -252,7 +254,9 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                               ),
                             ),
                             Text(
-                              '${p.$2}×${p.$3} px',
+                              _useCm
+                                  ? CanvasPresets.formatCm(p.$2, p.$3, s.isAr)
+                                  : '${p.$2}×${p.$3} px',
                               textDirection: TextDirection.ltr,
                               style: TextStyle(
                                 fontSize: 9.5,

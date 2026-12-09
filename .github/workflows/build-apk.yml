@@ -37,14 +37,37 @@ jobs:
           cp -f /tmp/pixora_scaffold/android/build.gradle android/build.gradle
           chmod +x android/gradlew
 
+      - name: Configure Permanent Release Signing
+        env:
+          WARDA_KEYSTORE_B64: ${{ secrets.WARDA_KEYSTORE_B64 }}
+          WARDA_KEY_ALIAS: ${{ secrets.WARDA_KEY_ALIAS }}
+          WARDA_STORE_PASSWORD: ${{ secrets.WARDA_STORE_PASSWORD }}
+          WARDA_KEY_PASSWORD: ${{ secrets.WARDA_KEY_PASSWORD }}
+        run: |
+          if [ -z "$WARDA_KEYSTORE_B64" ]; then
+            echo "ERROR: WARDA_KEYSTORE_B64 secret is missing!"
+            exit 1
+          fi
+          printf '%s' "$WARDA_KEYSTORE_B64" | base64 -d > android/app/warda-release.jks
+          cat > android/key.properties <<EOF
+          storePassword=$WARDA_STORE_PASSWORD
+          keyPassword=$WARDA_KEY_PASSWORD
+          keyAlias=$WARDA_KEY_ALIAS
+          storeFile=warda-release.jks
+          EOF
+
       - name: Install dependencies
         run: flutter pub get
 
       - name: Run Flutter Analyze
         run: flutter analyze --no-fatal-infos
 
-      - name: Build Release APK
+      - name: Build Signed Release APK
         run: flutter build apk --release
+
+      - name: Verify APK Release Signature
+        run: |
+          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "Owner:|SHA256:"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

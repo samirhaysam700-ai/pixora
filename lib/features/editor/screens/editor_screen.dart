@@ -597,14 +597,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       showGlobalTool: showGlobalTool,
     );
 
-    // Friendly dimension badge (shows preset name + cm for exact print presets like A4)
+    // Friendly dimension badge (ALWAYS shows centimeters by default at 300 DPI!)
     final matchingPresets = CanvasPresets.all.where(
       (p) => p.width == state.canvasWidth && p.height == state.canvasHeight,
     );
-    final dimLabel = matchingPresets.isNotEmpty &&
-            matchingPresets.first.cmLabel != null
-        ? '${matchingPresets.first.label(s.isAr)} • ${matchingPresets.first.cmLabel!}'
-        : '${state.canvasWidth}×${state.canvasHeight}';
+    final cmStr =
+        CanvasPresets.formatCm(state.canvasWidth, state.canvasHeight, s.isAr);
+    final dimLabel = matchingPresets.isNotEmpty
+        ? '${matchingPresets.first.label(s.isAr)} • $cmStr'
+        : cmStr;
 
     return PopScope(
       canPop: false,

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../editor/providers/editor_provider.dart';
@@ -164,7 +165,11 @@ class ProjectsScreen extends ConsumerWidget {
                                               borderRadius: BorderRadius.circular(8),
                                             ),
                                             child: Text(
-                                              '${p.canvasWidth}×${p.canvasHeight}',
+                                              CanvasPresets.formatCm(
+                                                p.canvasWidth,
+                                                p.canvasHeight,
+                                                s.isAr,
+                                              ),
                                               textDirection: TextDirection.ltr,
                                               style: const TextStyle(
                                                 color: Colors.white,
