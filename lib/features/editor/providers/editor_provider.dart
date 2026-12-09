@@ -1049,6 +1049,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
       name: text.split('\n').first,
       type: LayerType.text,
       text: text,
+      width: 280,
+      height: 1,
       fontFamily: fontFamily,
       fontSize: 38,
       fontWeight: 800,

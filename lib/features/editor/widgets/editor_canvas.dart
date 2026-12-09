@@ -86,6 +86,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   double _handleStartRotation = 0.0;
   double _edgeStartWidth = 200.0;
   double _edgeStartHeight = 200.0;
+  double _edgeStartExtraTextH = 0.0;
   double _edgeStartX = 0.5;
   double _edgeStartY = 0.5;
   Offset _edgeStartGlobalPos = Offset.zero;
@@ -354,10 +355,14 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     double rawW;
     double rawH;
     if (layer.type == LayerType.text) {
-      final lines = (layer.text ?? 'Text').split('\n');
-      final maxChars = lines.fold<int>(4, (m, line) => math.max(m, line.length));
-      rawW = math.max(120.0, maxChars * layer.fontSize * 0.56 + 24);
-      rawH = math.max(54.0, lines.length * layer.fontSize * 1.45 + 16);
+      if (layer.curveAmount.abs() > 0.05) {
+        rawW = layer.width + 60.0;
+        rawH = layer.height + 60.0;
+      } else {
+        final measured = measureTextLayerBox(layer);
+        rawW = measured.width;
+        rawH = measured.height;
+      }
     } else if (layer.type == LayerType.sticker) {
       rawW = math.max(72.0, layer.fontSize * 1.45);
       rawH = math.max(72.0, layer.fontSize * 1.45);
@@ -1504,8 +1509,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final cy = padY + layer.y * canvasSize.height;
     final boxCenterOffsetY = handlePadTop + box.height / 2;
 
-    final supportsEdgeResize =
-        !isInnerCrop && (layer.type == LayerType.image || layer.type == LayerType.shape);
+    final supportsEdgeResize = !isInnerCrop &&
+        (layer.type == LayerType.image ||
+            layer.type == LayerType.shape ||
+            (layer.type == LayerType.text && layer.curveAmount.abs() <= 0.05));
     final isMulti = state.selectedCount > 1;
     // Keep handles & selection outline sleek and constant visual size when zoomed in!
     final double invZoom = (1.0 / math.max(1.0, state.canvasZoom)).clamp(0.28, 1.0).toDouble();
@@ -1761,8 +1768,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
               ),
 
-              // Anchored One-Sided Edge Crop Handles (constant visual size when zoomed!)
-              if (supportsEdgeResize && box.width > 44 && box.height > 44) ...[
+              // Anchored One-Sided Edge Handles (Photo crop, Shape resize, & Canva Text-Box wrapping!)
+              if (supportsEdgeResize && box.width > 34 && box.height > 26) ...[
                 Positioned(
                   left: boxLeftInTotal + box.width - 14,
                   top: handlePadTop + box.height / 2 - 18,
@@ -1992,8 +1999,19 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
         _edgeStartGlobalPos = d.globalPosition;
-        _edgeStartWidth = layer.width;
-        _edgeStartHeight = layer.height;
+        if (layer.type == LayerType.text) {
+          final startBox = measureTextLayerBox(layer);
+          final naturalBox =
+              measureTextLayerBox(layer, overrideHeight: 1.0);
+          _edgeStartWidth = startBox.width;
+          _edgeStartHeight = startBox.height;
+          _edgeStartExtraTextH =
+              math.max(0.0, startBox.height - naturalBox.height);
+        } else {
+          _edgeStartWidth = layer.width;
+          _edgeStartHeight = layer.height;
+          _edgeStartExtraTextH = 0.0;
+        }
         _edgeStartX = layer.x;
         _edgeStartY = layer.y;
         // Snapshot exact uncropped photo geometry in layer units so dragging
@@ -2043,8 +2061,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         double finalY = _edgeStartY;
 
         if (horizontal) {
-          final rawW =
-              (_edgeStartWidth + (localDx * sign) / denom).clamp(24.0, 1400.0).toDouble();
+          final double minW = layer.type == LayerType.text
+              ? math.max(36.0, layer.fontSize * 0.95 + 18.0)
+              : 24.0;
+          final rawW = (_edgeStartWidth + (localDx * sign) / denom)
+              .clamp(minW, 1400.0)
+              .toDouble();
           finalW = rawW;
 
           if (isUnrotated) {
@@ -2073,9 +2095,21 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               final candSpan =
                   sign > 0 ? (bestTarget - anchorEdge) : (anchorEdge - bestTarget);
               finalW = ((candSpan * canvasSize.width) / denom)
-                  .clamp(24.0, 1400.0)
+                  .clamp(minW, 1400.0)
                   .toDouble();
             }
+          }
+
+          // For Text layers: dynamically recompute wrapped line height as width narrows/widens!
+          if (layer.type == LayerType.text) {
+            final wrapped = measureTextLayerBox(
+              layer,
+              overrideWidth: finalW,
+              overrideHeight: 1.0,
+            );
+            finalH = (wrapped.height + _edgeStartExtraTextH)
+                .clamp(28.0, 2000.0)
+                .toDouble();
           }
 
           final shiftLocalX = (finalW - _edgeStartWidth) * 0.5 * sign;
@@ -2103,8 +2137,16 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             _updateSnapGuides(matchedXs, const []);
           }
         } else {
-          final rawH =
-              (_edgeStartHeight + (localDy * sign) / denom).clamp(24.0, 1400.0).toDouble();
+          final double minH = layer.type == LayerType.text
+              ? measureTextLayerBox(
+                  layer,
+                  overrideWidth: _edgeStartWidth,
+                  overrideHeight: 1.0,
+                ).height
+              : 24.0;
+          final rawH = (_edgeStartHeight + (localDy * sign) / denom)
+              .clamp(minH, 2000.0)
+              .toDouble();
           finalH = rawH;
 
           if (isUnrotated) {
@@ -2133,7 +2175,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               final candSpan =
                   sign > 0 ? (bestTarget - anchorEdge) : (anchorEdge - bestTarget);
               finalH = ((candSpan * canvasSize.height) / denom)
-                  .clamp(24.0, 1400.0)
+                  .clamp(minH, 2000.0)
                   .toDouble();
             }
           }

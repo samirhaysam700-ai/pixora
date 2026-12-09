@@ -573,8 +573,15 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
+    final box = measureTextLayerBox(layer);
+    final double hPad = (layer.backgroundColor != null ? 13.0 : 7.0) * canvasScale;
+    final double vPad = (layer.backgroundColor != null ? 7.0 : 5.0) * canvasScale;
+    final double innerTextW = math.max(12.0, box.width * canvasScale - hPad * 2);
+
     final textDir = layer.isRtl == null
-        ? null
+        ? (RegExp(r'[\u0600-\u06FF]').hasMatch(content)
+            ? TextDirection.rtl
+            : TextDirection.ltr)
         : (layer.isRtl! ? TextDirection.rtl : TextDirection.ltr);
     final fx = layer.textEffect;
     final fxColor = Color(layer.effectColor);
@@ -803,9 +810,21 @@ class LayerContentWidget extends StatelessWidget {
         ),
     ];
 
+    Widget wrapText(Text t) => SizedBox(width: innerTextW, child: t);
+
     Widget textCore = Stack(
       alignment: Alignment.center,
-      children: stackChildren,
+      children: stackChildren.map((w) {
+        if (w is Text) return wrapText(w);
+        if (w is Transform && w.child is Text) {
+          return Transform(
+            transform: w.transform,
+            alignment: w.alignment,
+            child: wrapText(w.child! as Text),
+          );
+        }
+        return w;
+      }).toList(),
     );
 
     if (layer.gradientColors != null &&
@@ -821,22 +840,70 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
-    if (layer.backgroundColor != null) {
-      textCore = Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: 14 * canvasScale,
-          vertical: 6 * canvasScale,
-        ),
-        decoration: BoxDecoration(
-          color: Color(layer.backgroundColor!),
-          borderRadius: BorderRadius.circular(12 * canvasScale),
-        ),
-        child: textCore,
-      );
-    }
-
-    return textCore;
+    return Container(
+      width: box.width * canvasScale,
+      height: box.height * canvasScale,
+      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+      alignment: Alignment.center,
+      decoration: layer.backgroundColor != null
+          ? BoxDecoration(
+              color: Color(layer.backgroundColor!),
+              borderRadius: BorderRadius.circular(12 * canvasScale),
+            )
+          : null,
+      child: textCore,
+    );
   }
+}
+
+/// Measures the exact Canva-style wrapped text box dimensions in design-space units
+/// (before `canvasScale * layer.scale`) using Flutter's real [TextPainter].
+///
+/// - Dragging Left/Right handles changes `layer.width`, wrapping text word-by-word
+///   (all the way down to 1 word per line) and dynamically growing height as lines wrap!
+/// - Dragging Top/Bottom handles adjusts `layer.height` (never smaller than the wrapped text).
+Size measureTextLayerBox(
+  EditorLayer layer, {
+  double? overrideWidth,
+  double? overrideHeight,
+}) {
+  final content =
+      (layer.text == null || layer.text!.isEmpty) ? 'warda editor' : layer.text!;
+  final double hPad = layer.backgroundColor != null ? 28.0 : 16.0;
+  final double vPad = layer.backgroundColor != null ? 16.0 : 12.0;
+
+  final double targetW =
+      (overrideWidth ?? layer.width).clamp(36.0, 1400.0).toDouble();
+  final double innerMaxW = math.max(12.0, targetW - hPad);
+
+  final textDir = layer.isRtl == null
+      ? (RegExp(r'[\u0600-\u06FF]').hasMatch(content)
+          ? TextDirection.rtl
+          : TextDirection.ltr)
+      : (layer.isRtl! ? TextDirection.rtl : TextDirection.ltr);
+
+  final style = resolvePixoraFont(
+    layer.fontFamily,
+    fontSize: layer.fontSize,
+    fontWeight: layer.flutterFontWeight,
+    italic: layer.italic,
+    underline: layer.underline,
+    letterSpacing: layer.letterSpacing,
+    height: layer.lineHeight,
+  );
+
+  final tp = TextPainter(
+    text: TextSpan(text: content, style: style),
+    textAlign: layer.flutterTextAlign,
+    textDirection: textDir,
+  )..layout(minWidth: 0, maxWidth: innerMaxW);
+
+  final double naturalH = math.max(layer.fontSize * 1.2 + vPad, tp.height + vPad);
+  final double requestedH = overrideHeight ?? layer.height;
+  final double effectiveH =
+      requestedH > naturalH ? requestedH : naturalH;
+
+  return Size(targetW, effectiveH.clamp(28.0, 2000.0).toDouble());
 }
 
 /// Static cache of true natural width/height aspect ratios per image file path.

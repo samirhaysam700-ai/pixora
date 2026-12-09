@@ -1,11 +1,11 @@
 ### بالعربية
-- إخفاء الشريط العائم تلقائياً أثناء تحريك أو تدوير أو تغيير حجم العنصر وظهوره فور الإفلات
-- تبسيط الشريط العائم ليضم القفل والنسخ والحذف وزر المزيد (⋮) فقط مثل كانفا
-- إضافة قائمة «خيارات العنصر» الكاملة (نسخ، قص، لصق بين الصفحات، ترتيب الطبقات، والمحاذاة)
-- استبدال زر الصفحات بنقاط صفحات سفلية أنيقة مع إمكانية السحب يميناً ويساراً للتنقل بين صفحات المشروع بسلاسة
+- إضافة مقابض التحكم الأربعة (يمين، يسار، أعلى، أسفل) لصندوق النص مثل كانفا
+- سحب الجانبين يضيق أو يوسع مساحة النص ويقسم الجمل تلقائياً على عدة سطور حتى كلمة واحدة في كل سطر
+- سحب الأعلى والأسفل يتحكم بارتفاع ومساحة صندوق النص مع الحفاظ على ثبات الجهة المقابلة
+- يشمل كل مزايا الشريط العائم المختصر ونقاط الصفحات والسحب بين صفحات المشروع
 
 ### English
-- Floating toolbar auto-hides while moving, resizing, or rotating elements and reappears on release
-- Simplified floating bar to Lock, Duplicate, Delete, and More (⋮) just like Canva
-- Full Element Options menu with Copy, Cut, Paste across pages, Layer Order, and Page Alignment
-- Replaced corner pages button with sleek Canva-style page dots & smooth horizontal swipe between pages
+- Added Canva-style 4-side pill handles (left, right, top, bottom) on text boxes
+- Dragging left or right handles resizes text box width and wraps lines dynamically down to single words
+- Dragging top or bottom handles adjusts text box vertical space while keeping the opposite edge anchored
+- Includes the minimal floating toolbar, More (⋮) menu, and Canva-style page dots & horizontal swipe
