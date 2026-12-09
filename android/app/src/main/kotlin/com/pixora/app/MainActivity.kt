@@ -102,12 +102,13 @@ class MainActivity : FlutterActivity() {
                                 )
                             }
                             val sessionId = installer.createSession(params)
-                            session = installer.openSession(sessionId)
+                            val activeSession = installer.openSession(sessionId)
+                            session = activeSession
 
                             FileInputStream(apkFile).use { input ->
-                                session.openWrite("warda_update.apk", 0, apkFile.length()).use { output ->
+                                activeSession.openWrite("warda_update.apk", 0, apkFile.length()).use { output ->
                                     input.copyTo(output, 65536)
-                                    session.fsync(output)
+                                    activeSession.fsync(output)
                                 }
                             }
 
@@ -123,8 +124,8 @@ class MainActivity : FlutterActivity() {
                                 callbackIntent,
                                 piFlags
                             )
-                            session.commit(pendingIntent.intentSender)
-                            session.close()
+                            activeSession.commit(pendingIntent.intentSender)
+                            activeSession.close()
                             session = null
                             runOnUiThread { result.success("opened") }
                         } catch (e: Exception) {
