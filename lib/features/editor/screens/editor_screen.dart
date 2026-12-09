@@ -206,6 +206,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
   }
 
+  void _openPicsartSearch() {
+    HapticFeedback.lightImpact();
+    ref.read(editorProvider.notifier).closeTool();
+    showPicsartEditorSheet(
+      context,
+      onInsertLocalFile: (localPath, pin) async {
+        final dim = await ImageHelper.readImageDimensions(localPath);
+        ref.read(editorProvider.notifier).addMultipleImageLayers([
+          (
+            path: localPath,
+            pixelW: dim.width,
+            pixelH: dim.height,
+            aspectRatio: dim.aspectRatio,
+          ),
+        ]);
+      },
+    );
+  }
+
   Future<void> _addPhotoOverlay() async {
     try {
       final picker = ImagePicker();
@@ -372,6 +391,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           label: s.isAr ? 'بنترست' : 'Pinterest',
           icon: Icons.image_search_rounded,
           onTap: _openPinterestSearch,
+        ),
+        BottomBarToolItem(
+          id: 'picsart_search',
+          label: s.isAr ? 'بيكس ارت' : 'Picsart',
+          icon: Icons.auto_awesome_rounded,
+          onTap: _openPicsartSearch,
         ),
         BottomBarToolItem(
           id: 'add_text',

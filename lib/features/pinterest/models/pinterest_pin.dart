@@ -25,7 +25,7 @@ class PinterestPin {
     if (p == null || p.isEmpty) return false;
     try {
       final f = File(p);
-      return f.existsSync() && f.lengthSync() > 1024;
+      return f.existsSync() && f.lengthSync() > 512;
     } catch (_) {
       return false;
     }

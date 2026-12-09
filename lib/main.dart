@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'app.dart';
 import 'features/editor/providers/custom_fonts_provider.dart';
+import 'features/pinterest/services/picsart_service.dart';
 import 'features/pinterest/services/pinterest_service.dart';
 import 'features/projects/data/atomic_project_storage.dart';
 
@@ -48,6 +49,8 @@ Future<void> _cleanupUnusedPinterestFiles() async {
     addValues(Hive.box('pixora_settings').values);
     addValues(Hive.box<String>('pixora_projects').values);
     addValues(Hive.box<String>('warda_custom_assets').values);
-    await PinterestService.cleanupUnusedDesignFiles(buf.toString());
+    final referenced = buf.toString();
+    await PinterestService.cleanupUnusedDesignFiles(referenced);
+    await PicsartService.cleanupUnusedDesignFiles(referenced);
   } catch (_) {}
 }

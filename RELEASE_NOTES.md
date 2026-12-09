@@ -1,11 +1,11 @@
 ### بالعربية
-- بنترست: الحفظ على الهاتف بدون إنترنت أصبح للمفضلة فقط
-- قائمة «المستخدمة» أصبحت سجل روابط فقط ولا تنزّل أو تحفظ أي صور على الهاتف
-- حفظ صورة في المعرض لا يترك نسخة إضافية داخل التطبيق
-- تنظيف تلقائي للصور القديمة غير المستخدمة في أي تصميم لتوفير المساحة
+- إضافة زر بحث **بيكس ارت (Picsart)** داخل محرر التصميم بجانب زر بنترست لجلب ملايين الستيكرات والملصقات الشفافة (PNG) مباشرة
+- نفس مميزات بنترست بالكامل: تمرير لا نهائي، ستيكرات مشابهة، سجل البحث، قائمة المستخدمة، المفضلة المحفوظة على الهاتف بدون إنترنت، وإضافة فورية للسبورة
+- خلفية شطرنجية واضحة لمعاينة الستيكرات الشفافة قبل الإضافة
+- إزالة زر بنترست من القائمة السفلية الرئيسية لإبقاء الواجهة الرئيسية أنظف وأكثر تركيزاً
 
 ### English
-- Pinterest: offline saving on the phone is now for Favorites only
-- The "Used" list is now a link-only history and no longer downloads or stores images
-- Saving a photo to the gallery no longer leaves an extra copy inside the app
-- Automatic cleanup of old Pinterest images not used in any design to free up space
+- Added built-in **Picsart** sticker search inside the Editor right next to Pinterest for millions of transparent PNG stickers
+- Full parity with Pinterest search: infinite scroll, similar stickers, search history, link-only used history, offline Favorites saved on device, and 1-tap canvas insertion
+- Subtle checkerboard background to clearly preview transparent stickers
+- Removed Pinterest from the main bottom navigation bar for a cleaner home experience

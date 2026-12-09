@@ -3,9 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/pinterest_pin.dart';
+import '../services/picsart_service.dart';
 import '../services/pinterest_service.dart';
 
-/// Result returned when toggling a Pinterest Favorite.
+/// Supported built-in online asset search sources.
+enum MediaSearchSource { pinterest, picsart }
+
+/// Result returned when toggling a Favorite item.
 class FavoriteToggleResult {
   final bool isFavorite;
   final bool savedOffline;
@@ -17,11 +21,26 @@ class FavoriteToggleResult {
 }
 
 class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
-  static const String _boxName = 'warda_pin_favorites';
+  final MediaSearchSource source;
 
-  PinterestFavoritesNotifier() : super(const []) {
+  PinterestFavoritesNotifier({this.source = MediaSearchSource.pinterest})
+      : super(const []) {
     _load();
   }
+
+  String get _boxName => source == MediaSearchSource.picsart
+      ? 'warda_picsart_favorites'
+      : 'warda_pin_favorites';
+
+  Future<String> _downloadOffline(PinterestPin pin) =>
+      source == MediaSearchSource.picsart
+          ? PicsartService.downloadFavoriteOffline(pin)
+          : PinterestService.downloadFavoriteOffline(pin);
+
+  Future<void> _deleteOffline(String? localPath) =>
+      source == MediaSearchSource.picsart
+          ? PicsartService.deleteFavoriteOfflineFile(localPath)
+          : PinterestService.deleteFavoriteOfflineFile(localPath);
 
   Future<Box<String>> _openBox() async {
     if (Hive.isBoxOpen(_boxName)) return Hive.box<String>(_boxName);
@@ -45,8 +64,7 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
     } catch (_) {}
   }
 
-  /// Automatically caches any existing favorite whose local file is missing
-  /// (e.g. favorites added before offline caching was introduced, or added while offline).
+  /// Automatically caches any existing favorite whose local file is missing.
   Future<void> _backfillOfflineCopies() async {
     final missing = state.where((p) => !p.hasOfflineFile).toList();
     if (missing.isEmpty) return;
@@ -54,9 +72,9 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
     for (final pin in missing) {
       if (!state.any((p) => p.id == pin.id)) continue;
       try {
-        final localPath = await PinterestService.downloadFavoriteOffline(pin);
+        final localPath = await _downloadOffline(pin);
         if (!state.any((p) => p.id == pin.id)) {
-          await PinterestService.deleteFavoriteOfflineFile(localPath);
+          await _deleteOffline(localPath);
           continue;
         }
         final updated = pin.copyWith(localPath: localPath);
@@ -85,8 +103,8 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
     if (existing != null) {
       await box.delete(pin.id);
       state = state.where((p) => p.id != pin.id).toList();
-      // Free phone storage safely (never touches designs' warda_pinterest/ files).
-      await PinterestService.deleteFavoriteOfflineFile(existing.localPath);
+      // Free phone storage safely (never touches designs' local files).
+      await _deleteOffline(existing.localPath);
       return const FavoriteToggleResult(isFavorite: false, savedOffline: false);
     } else {
       // 1. Optimistically add immediately so the heart turns red with 0ms lag!
@@ -95,10 +113,10 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
 
       // 2. Permanently download & save the high-res image on phone storage for offline use!
       try {
-        final localPath = await PinterestService.downloadFavoriteOffline(pin);
+        final localPath = await _downloadOffline(pin);
         // Make sure user didn't unfavorite while downloading
         if (!state.any((p) => p.id == pin.id)) {
-          await PinterestService.deleteFavoriteOfflineFile(localPath);
+          await _deleteOffline(localPath);
           return const FavoriteToggleResult(
             isFavorite: false,
             savedOffline: false,
@@ -125,19 +143,29 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
 
 final pinterestFavoritesProvider =
     StateNotifierProvider<PinterestFavoritesNotifier, List<PinterestPin>>(
-  (ref) => PinterestFavoritesNotifier(),
+  (ref) => PinterestFavoritesNotifier(source: MediaSearchSource.pinterest),
 );
 
-/// Hive-backed history (links only, no offline files) of Pinterest photos the user
+final picsartFavoritesProvider =
+    StateNotifierProvider<PinterestFavoritesNotifier, List<PinterestPin>>(
+  (ref) => PinterestFavoritesNotifier(source: MediaSearchSource.picsart),
+);
+
+/// Hive-backed history (links only, no offline files) of items the user
 /// inserted into a design or saved to gallery (most recent first, up to 80 items).
 class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
-  static const String _boxName = 'warda_pin_used_history';
+  final MediaSearchSource source;
   static const String _listKey = 'used_pins_json';
   static const int _maxItems = 80;
 
-  PinterestUsedHistoryNotifier() : super(const []) {
+  PinterestUsedHistoryNotifier({this.source = MediaSearchSource.pinterest})
+      : super(const []) {
     _load();
   }
+
+  String get _boxName => source == MediaSearchSource.picsart
+      ? 'warda_picsart_used_history'
+      : 'warda_pin_used_history';
 
   Future<Box<String>> _openBox() async {
     if (Hive.isBoxOpen(_boxName)) return Hive.box<String>(_boxName);
@@ -168,8 +196,8 @@ class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
     } catch (_) {}
   }
 
-  /// Records a used pin as a lightweight history entry (links only).
-  /// Used pins are NEVER kept as offline copies — only Favorites are saved on the phone.
+  /// Records a used item as a lightweight history entry (links only).
+  /// Used items are NEVER kept as offline copies — only Favorites are saved on the phone.
   Future<void> recordUsed(PinterestPin pin) async {
     final storedPin = pin.copyWith(clearLocalPath: true);
     final next = [
@@ -194,18 +222,28 @@ class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
 
 final pinterestUsedHistoryProvider =
     StateNotifierProvider<PinterestUsedHistoryNotifier, List<PinterestPin>>(
-  (ref) => PinterestUsedHistoryNotifier(),
+  (ref) => PinterestUsedHistoryNotifier(source: MediaSearchSource.pinterest),
 );
 
-/// Permanent Hive-backed Pinterest Search Query History (most recent first, up to 25).
+final picsartUsedHistoryProvider =
+    StateNotifierProvider<PinterestUsedHistoryNotifier, List<PinterestPin>>(
+  (ref) => PinterestUsedHistoryNotifier(source: MediaSearchSource.picsart),
+);
+
+/// Permanent Hive-backed Search Query History (most recent first, up to 25).
 class PinterestSearchHistoryNotifier extends StateNotifier<List<String>> {
-  static const String _boxName = 'warda_pin_search_history';
+  final MediaSearchSource source;
   static const String _listKey = 'queries_json';
   static const int _maxItems = 25;
 
-  PinterestSearchHistoryNotifier() : super(const []) {
+  PinterestSearchHistoryNotifier({this.source = MediaSearchSource.pinterest})
+      : super(const []) {
     _load();
   }
+
+  String get _boxName => source == MediaSearchSource.picsart
+      ? 'warda_picsart_search_history'
+      : 'warda_pin_search_history';
 
   Future<Box<String>> _openBox() async {
     if (Hive.isBoxOpen(_boxName)) return Hive.box<String>(_boxName);
@@ -254,5 +292,10 @@ class PinterestSearchHistoryNotifier extends StateNotifier<List<String>> {
 
 final pinterestSearchHistoryProvider =
     StateNotifierProvider<PinterestSearchHistoryNotifier, List<String>>(
-  (ref) => PinterestSearchHistoryNotifier(),
+  (ref) => PinterestSearchHistoryNotifier(source: MediaSearchSource.pinterest),
+);
+
+final picsartSearchHistoryProvider =
+    StateNotifierProvider<PinterestSearchHistoryNotifier, List<String>>(
+  (ref) => PinterestSearchHistoryNotifier(source: MediaSearchSource.picsart),
 );

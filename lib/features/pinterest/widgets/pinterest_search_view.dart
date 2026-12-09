@@ -13,12 +13,39 @@ import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
 import '../models/pinterest_pin.dart';
 import '../providers/pinterest_favorites_provider.dart';
+import '../services/picsart_service.dart';
 import '../services/pinterest_service.dart';
 
 /// Opens the Canva-style in-app Pinterest Search bottom sheet directly inside the Editor.
 /// Calls [onInsertLocalFile] with the downloaded high-res local file path when user picks a photo.
 Future<void> showPinterestEditorSheet(
   BuildContext context, {
+  required Future<void> Function(String localPath, PinterestPin pin)
+      onInsertLocalFile,
+}) =>
+    _showMediaSearchEditorSheet(
+      context,
+      source: MediaSearchSource.pinterest,
+      onInsertLocalFile: onInsertLocalFile,
+    );
+
+/// Opens the in-app Picsart Stickers Search bottom sheet directly inside the Editor
+/// with the exact same features as Pinterest Search (infinite scroll, similar stickers,
+/// search history, link-only used history, offline favorites & 1-tap canvas insert).
+Future<void> showPicsartEditorSheet(
+  BuildContext context, {
+  required Future<void> Function(String localPath, PinterestPin pin)
+      onInsertLocalFile,
+}) =>
+    _showMediaSearchEditorSheet(
+      context,
+      source: MediaSearchSource.picsart,
+      onInsertLocalFile: onInsertLocalFile,
+    );
+
+Future<void> _showMediaSearchEditorSheet(
+  BuildContext context, {
+  required MediaSearchSource source,
   required Future<void> Function(String localPath, PinterestPin pin)
       onInsertLocalFile,
 }) {
@@ -37,6 +64,7 @@ Future<void> showPinterestEditorSheet(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         ),
         child: PinterestSearchView(
+          source: source,
           inEditorSheet: true,
           onInsertLocalFile: (path, pin) async {
             Navigator.of(ctx).pop();
@@ -48,15 +76,18 @@ Future<void> showPinterestEditorSheet(
   );
 }
 
-/// Reusable Native In-App Pinterest Masonry Search, Related/Similar Pins,
-/// Infinite Scroll Pagination, Favorites, Save-to-Gallery & Insert-to-Canvas View!
+/// Reusable Native In-App Masonry Search (Pinterest Photos & Picsart Stickers),
+/// Similar Items, Infinite Scroll Pagination, Offline Favorites, Used History,
+/// Search History, Save-to-Gallery & Insert-to-Canvas View!
 class PinterestSearchView extends ConsumerStatefulWidget {
+  final MediaSearchSource source;
   final bool inEditorSheet;
   final Future<void> Function(String localPath, PinterestPin pin)?
       onInsertLocalFile;
 
   const PinterestSearchView({
     super.key,
+    this.source = MediaSearchSource.pinterest,
     this.inEditorSheet = false,
     this.onInsertLocalFile,
   });
@@ -86,6 +117,61 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       [];
   bool _loadingSimilar = false;
 
+  bool get _isPicsart => widget.source == MediaSearchSource.picsart;
+
+  StateNotifierProvider<PinterestFavoritesNotifier, List<PinterestPin>>
+      get _favProvider =>
+          _isPicsart ? picsartFavoritesProvider : pinterestFavoritesProvider;
+
+  StateNotifierProvider<PinterestUsedHistoryNotifier, List<PinterestPin>>
+      get _usedProvider => _isPicsart
+          ? picsartUsedHistoryProvider
+          : pinterestUsedHistoryProvider;
+
+  StateNotifierProvider<PinterestSearchHistoryNotifier, List<String>>
+      get _historyProvider => _isPicsart
+          ? picsartSearchHistoryProvider
+          : pinterestSearchHistoryProvider;
+
+  String get _userAgent =>
+      _isPicsart ? PicsartService.userAgent : PinterestService.userAgent;
+
+  Future<PinterestSearchResult> _serviceSearch(
+    String query, {
+    String? bookmark,
+  }) =>
+      _isPicsart
+          ? PicsartService.search(query, bookmark: bookmark)
+          : PinterestService.search(query, bookmark: bookmark);
+
+  Future<List<PinterestPin>> _serviceSimilar(
+    PinterestPin pin, {
+    String? backQuery,
+  }) =>
+      _isPicsart
+          ? PicsartService.getSimilarPins(pin, backQuery: backQuery)
+          : PinterestService.getSimilarPins(pin, backQuery: backQuery);
+
+  Future<String> _serviceDownloadLocal(PinterestPin pin) => _isPicsart
+      ? PicsartService.downloadPinToLocalFile(pin)
+      : PinterestService.downloadPinToLocalFile(pin);
+
+  Future<String> _serviceDownloadTemp(PinterestPin pin) => _isPicsart
+      ? PicsartService.downloadPinToTempFile(pin)
+      : PinterestService.downloadPinToTempFile(pin);
+
+  Future<void> _serviceDeleteTemp(String? path) => _isPicsart
+      ? PicsartService.deleteTempFile(path)
+      : PinterestService.deleteTempFile(path);
+
+  void _serviceResetSession() {
+    if (_isPicsart) {
+      PicsartService.resetSession();
+    } else {
+      PinterestService.resetSession();
+    }
+  }
+
   static const _quickTagsAr = [
     'خلفيات تصميم',
     'ورود',
@@ -110,6 +196,32 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     'nature',
     'food photography',
     'product mockup',
+  ];
+
+  static const _picsartTagsAr = [
+    'ورود',
+    'قلوب',
+    'نجوم',
+    'إطارات',
+    'فراشات',
+    'زخارف',
+    'نيون',
+    'عيد ميلاد',
+    'رمضان',
+    'سهام',
+  ];
+
+  static const _picsartTagsEn = [
+    'flower',
+    'heart',
+    'frame',
+    'butterfly',
+    'sparkle',
+    'neon',
+    'gold',
+    'crown',
+    'ribbon',
+    'smoke',
   ];
 
   @override
@@ -140,7 +252,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     if (q.isEmpty) return;
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
-    ref.read(pinterestSearchHistoryProvider.notifier).addQuery(q);
+    ref.read(_historyProvider.notifier).addQuery(q);
     setState(() {
       _viewMode = _PinViewMode.search;
       _similarStack.clear();
@@ -152,7 +264,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       _nextBookmark = null;
     });
 
-    final res = await PinterestService.search(q);
+    final res = await _serviceSearch(q);
     if (!mounted) return;
     setState(() {
       _loading = false;
@@ -165,7 +277,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   Future<void> _loadMore() async {
     if (_loadingMore || _nextBookmark == null || _activeQuery.isEmpty) return;
     setState(() => _loadingMore = true);
-    final res = await PinterestService.search(
+    final res = await _serviceSearch(
       _activeQuery,
       bookmark: _nextBookmark,
     );
@@ -175,7 +287,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     setState(() {
       _loadingMore = false;
       _pins = [..._pins, ...fresh];
-      _nextBookmark = res.nextBookmark;
+      _nextBookmark = fresh.isEmpty ? null : res.nextBookmark;
     });
   }
 
@@ -185,7 +297,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       _viewMode = _PinViewMode.search;
       _loadingSimilar = true;
     });
-    final related = await PinterestService.getSimilarPins(
+    final related = await _serviceSimilar(
       pin,
       backQuery: _activeQuery,
     );
@@ -204,9 +316,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     HapticFeedback.mediumImpact();
     setState(() => _downloadingPinId = pin.id);
     try {
-      final localPath = await PinterestService.downloadPinToLocalFile(pin);
+      final localPath = await _serviceDownloadLocal(pin);
       // Used list keeps a link-only history entry (no offline copy).
-      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
+      await ref.read(_usedProvider.notifier).recordUsed(pin);
       if (!mounted) return;
       if (widget.onInsertLocalFile != null) {
         await widget.onInsertLocalFile!(localPath, pin);
@@ -215,7 +327,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
         ref.read(editorProvider.notifier).startFromPhoto(
               previewPath: localPath,
               fullResPath: localPath,
-              name: pin.title.isNotEmpty ? pin.title : 'Pinterest Photo',
+              name: pin.title.isNotEmpty
+                  ? pin.title
+                  : (_isPicsart ? 'Picsart Sticker' : 'Pinterest Photo'),
               width: dim.width,
               height: dim.height,
             );
@@ -242,7 +356,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
   Future<void> _toggleFavoritePin(PinterestPin pin, AppStrings s) async {
     HapticFeedback.selectionClick();
-    final res = await ref.read(pinterestFavoritesProvider.notifier).toggle(pin);
+    final res = await ref.read(_favProvider.notifier).toggle(pin);
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -309,14 +423,15 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     bool preferOriginal = false,
   }) {
     final primaryUrl = preferOriginal ? pin.origUrl : pin.thumbUrl;
+    final fallbackUrl = preferOriginal ? pin.thumbUrl : pin.origUrl;
     return Image.network(
       primaryUrl,
       fit: fit,
-      headers: const {'User-Agent': PinterestService.userAgent},
+      headers: {'User-Agent': _userAgent},
       loadingBuilder: (_, child, progress) {
         if (progress == null) return child;
         return Container(
-          color: AppColors.chipFill(isDark),
+          color: _isPicsart ? Colors.transparent : AppColors.chipFill(isDark),
           child: const Center(
             child: SizedBox(
               width: 18,
@@ -327,13 +442,14 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
         );
       },
       errorBuilder: (_, __, ___) {
-        if (preferOriginal && pin.thumbUrl != pin.origUrl) {
+        if (fallbackUrl.isNotEmpty && fallbackUrl != primaryUrl) {
           return Image.network(
-            pin.thumbUrl,
+            fallbackUrl,
             fit: fit,
-            headers: const {'User-Agent': PinterestService.userAgent},
+            headers: {'User-Agent': _userAgent},
             errorBuilder: (_, __, ___) => Container(
-              color: AppColors.chipFill(isDark),
+              color:
+                  _isPicsart ? Colors.transparent : AppColors.chipFill(isDark),
               child: const Center(
                 child: Icon(Icons.broken_image_outlined, size: 28),
               ),
@@ -341,7 +457,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
           );
         }
         return Container(
-          color: AppColors.chipFill(isDark),
+          color: _isPicsart ? Colors.transparent : AppColors.chipFill(isDark),
           child: const Center(
             child: Icon(Icons.broken_image_outlined, size: 28),
           ),
@@ -355,13 +471,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     HapticFeedback.lightImpact();
     setState(() => _downloadingPinId = pin.id);
     try {
-      final tempPath = await PinterestService.downloadPinToTempFile(pin);
+      final tempPath = await _serviceDownloadTemp(pin);
       try {
         await Gal.putImage(tempPath, album: 'warda editor');
       } finally {
-        await PinterestService.deleteTempFile(tempPath);
+        await _serviceDeleteTemp(tempPath);
       }
-      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
+      await ref.read(_usedProvider.notifier).recordUsed(pin);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -396,7 +512,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => Consumer(
         builder: (ctx, cRef, _) {
-          final favs = cRef.watch(pinterestFavoritesProvider);
+          final favs = cRef.watch(_favProvider);
           final isFav = favs.any((f) => f.id == pin.id);
           final offlinePath = _resolveOfflinePath(pin, favs);
           return Container(
@@ -427,13 +543,27 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(18),
-                    child: _buildPinImage(
-                      pin,
-                      offlinePath: offlinePath,
-                      fit: BoxFit.contain,
-                      isDark: isDark,
-                      preferOriginal: true,
-                    ),
+                    child: _isPicsart
+                        ? CustomPaint(
+                            painter: _StickerCheckerboardPainter(isDark: isDark),
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: _buildPinImage(
+                                pin,
+                                offlinePath: offlinePath,
+                                fit: BoxFit.contain,
+                                isDark: isDark,
+                                preferOriginal: true,
+                              ),
+                            ),
+                          )
+                        : _buildPinImage(
+                            pin,
+                            offlinePath: offlinePath,
+                            fit: BoxFit.contain,
+                            isDark: isDark,
+                            preferOriginal: true,
+                          ),
                   ),
                 ),
                 if (offlinePath != null) ...[
@@ -541,7 +671,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         icon: const Icon(Icons.auto_awesome_mosaic_outlined,
                             size: 17),
                         label: Text(
-                          s.isAr ? 'صور مشابهة' : 'Similar',
+                          _isPicsart
+                              ? (s.isAr ? 'ستيكرات مشابهة' : 'Similar')
+                              : (s.isAr ? 'صور مشابهة' : 'Similar'),
                           style: const TextStyle(
                               fontSize: 12, fontWeight: FontWeight.w700),
                         ),
@@ -603,10 +735,12 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final favorites = ref.watch(pinterestFavoritesProvider);
-    final usedPins = ref.watch(pinterestUsedHistoryProvider);
-    final searchHistory = ref.watch(pinterestSearchHistoryProvider);
-    final quickTags = s.isAr ? _quickTagsAr : _quickTagsEn;
+    final favorites = ref.watch(_favProvider);
+    final usedPins = ref.watch(_usedProvider);
+    final searchHistory = ref.watch(_historyProvider);
+    final quickTags = _isPicsart
+        ? (s.isAr ? _picsartTagsAr : _picsartTagsEn)
+        : (s.isAr ? _quickTagsAr : _quickTagsEn);
 
     final bool inSimilarMode = _similarStack.isNotEmpty;
     final List<PinterestPin> displayPins = _viewMode == _PinViewMode.favorites
@@ -658,8 +792,10 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         gradient: AppColors.primaryGradient,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(
-                        Icons.image_search_rounded,
+                      child: Icon(
+                        _isPicsart
+                            ? Icons.auto_awesome_rounded
+                            : Icons.image_search_rounded,
                         size: 17,
                         color: Colors.white,
                       ),
@@ -668,7 +804,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     Expanded(
                       child: Text(
                         inSimilarMode
-                            ? (s.isAr ? 'صور مشابهة' : 'Similar Photos')
+                            ? (_isPicsart
+                                ? (s.isAr ? 'ستيكرات مشابهة' : 'Similar Stickers')
+                                : (s.isAr ? 'صور مشابهة' : 'Similar Photos'))
                             : _viewMode == _PinViewMode.favorites
                                 ? (s.isAr
                                     ? 'المفضلة (${favorites.length})'
@@ -677,9 +815,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                     ? (s.isAr
                                         ? 'المستخدمة (${usedPins.length})'
                                         : 'Used (${usedPins.length})')
-                                    : (s.isAr
-                                        ? 'بحث صور Pinterest'
-                                        : 'Pinterest Search'),
+                                    : _isPicsart
+                                        ? (s.isAr
+                                            ? 'بحث ستيكرات Picsart'
+                                            : 'Picsart Stickers')
+                                        : (s.isAr
+                                            ? 'بحث صور Pinterest'
+                                            : 'Pinterest Search'),
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 15.5,
@@ -822,9 +964,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                           textInputAction: TextInputAction.search,
                           onSubmitted: _runSearch,
                           decoration: InputDecoration(
-                            hintText: s.isAr
-                                ? 'ابحث عن صور، خلفيات، عناصر...'
-                                : 'Search photos, backgrounds, ideas...',
+                            hintText: _isPicsart
+                                ? (s.isAr
+                                    ? 'ابحث عن ستيكرات، ملصقات، زخارف...'
+                                    : 'Search transparent stickers, icons...')
+                                : (s.isAr
+                                    ? 'ابحث عن صور، خلفيات، عناصر...'
+                                    : 'Search photos, backgrounds, ideas...'),
                             hintStyle: TextStyle(
                               fontSize: 13,
                               color: AppColors.textMuted(isDark),
@@ -903,7 +1049,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         onTap: () {
                           HapticFeedback.selectionClick();
                           ref
-                              .read(pinterestSearchHistoryProvider.notifier)
+                              .read(_historyProvider.notifier)
                               .clearAll();
                         },
                         child: Text(
@@ -963,7 +1109,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 onTap: () {
                                   HapticFeedback.selectionClick();
                                   ref
-                                      .read(pinterestSearchHistoryProvider
+                                      .read(_historyProvider
                                           .notifier)
                                       .removeQuery(qItem);
                                 },
@@ -1042,12 +1188,20 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         const SizedBox(height: 12),
                         Text(
                           _loadingSimilar
-                              ? (s.isAr
-                                  ? 'جاري جلب صور مشابهة...'
-                                  : 'Finding similar photos...')
-                              : (s.isAr
-                                  ? 'جاري البحث في Pinterest...'
-                                  : 'Searching Pinterest...'),
+                              ? (_isPicsart
+                                  ? (s.isAr
+                                      ? 'جاري جلب ستيكرات مشابهة...'
+                                      : 'Finding similar stickers...')
+                                  : (s.isAr
+                                      ? 'جاري جلب صور مشابهة...'
+                                      : 'Finding similar photos...'))
+                              : (_isPicsart
+                                  ? (s.isAr
+                                      ? 'جاري البحث في Picsart...'
+                                      : 'Searching Picsart...')
+                                  : (s.isAr
+                                      ? 'جاري البحث في Pinterest...'
+                                      : 'Searching Pinterest...')),
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -1070,9 +1224,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 padding:
                                     const EdgeInsets.fromLTRB(16, 2, 16, 8),
                                 child: Text(
-                                  s.isAr
-                                      ? '${displayPins.length} نتيجة لـ «$_activeQuery» • اضغط على أي صورة لإضافتها للتصميم'
-                                      : '${displayPins.length} results for "$_activeQuery" • Tap any photo to use',
+                                  _isPicsart
+                                      ? (s.isAr
+                                          ? '${displayPins.length} ستيكر لـ «$_activeQuery» • اضغط على أي ستيكر لإضافته للتصميم'
+                                          : '${displayPins.length} stickers for "$_activeQuery" • Tap any sticker to use')
+                                      : (s.isAr
+                                          ? '${displayPins.length} نتيجة لـ «$_activeQuery» • اضغط على أي صورة لإضافتها للتصميم'
+                                          : '${displayPins.length} results for "$_activeQuery" • Tap any photo to use'),
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
@@ -1119,7 +1277,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                             onTap: () {
                                               HapticFeedback.selectionClick();
                                               ref
-                                                  .read(pinterestFavoritesProvider
+                                                  .read(_favProvider
                                                       .notifier)
                                                   .syncAllOffline();
                                             },
@@ -1148,9 +1306,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        s.isAr
-                                            ? 'كل الصور التي استخدمتها في تصاميمك (${usedPins.length})'
-                                            : 'All photos you used in designs (${usedPins.length})',
+                                        _isPicsart
+                                            ? (s.isAr
+                                                ? 'كل الستيكرات التي استخدمتها في تصاميمك (${usedPins.length})'
+                                                : 'All stickers you used in designs (${usedPins.length})')
+                                            : (s.isAr
+                                                ? 'كل الصور التي استخدمتها في تصاميمك (${usedPins.length})'
+                                                : 'All photos you used in designs (${usedPins.length})'),
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
@@ -1162,7 +1324,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                       onTap: () {
                                         HapticFeedback.selectionClick();
                                         ref
-                                            .read(pinterestUsedHistoryProvider
+                                            .read(_usedProvider
                                                 .notifier)
                                             .clearAll();
                                       },
@@ -1276,13 +1438,26 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
             Stack(
               children: [
                 AspectRatio(
-                  aspectRatio: pin.aspectRatio,
-                  child: _buildPinImage(
-                    pin,
-                    offlinePath: offlinePath,
-                    fit: BoxFit.cover,
-                    isDark: isDark,
-                  ),
+                  aspectRatio: _isPicsart ? 1.0 : pin.aspectRatio,
+                  child: _isPicsart
+                      ? CustomPaint(
+                          painter: _StickerCheckerboardPainter(isDark: isDark),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: _buildPinImage(
+                              pin,
+                              offlinePath: offlinePath,
+                              fit: BoxFit.contain,
+                              isDark: isDark,
+                            ),
+                          ),
+                        )
+                      : _buildPinImage(
+                          pin,
+                          offlinePath: offlinePath,
+                          fit: BoxFit.cover,
+                          isDark: isDark,
+                        ),
                 ),
 
                 // Quick action pills on top corners: Insert (+) + Favorite (♥)
@@ -1398,9 +1573,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   size: 46, color: AppColors.textMuted(isDark)),
               const SizedBox(height: 10),
               Text(
-                s.isAr
-                    ? 'مفيش صور في المفضلة لسه — أي صورة تضيفها للمفضلة هتتحفظ على الهاتف وتشتغل بدون إنترنت'
-                    : 'No favorites yet — any photo you favorite is saved locally on your phone for offline use',
+                _isPicsart
+                    ? (s.isAr
+                        ? 'مفيش ستيكرات في المفضلة لسه — أي ستيكر تضيفه للمفضلة هيتحفظ على الهاتف ويشتغل بدون إنترنت'
+                        : 'No favorite stickers yet — any sticker you favorite is saved locally on your phone for offline use')
+                    : (s.isAr
+                        ? 'مفيش صور في المفضلة لسه — أي صورة تضيفها للمفضلة هتتحفظ على الهاتف وتشتغل بدون إنترنت'
+                        : 'No favorites yet — any photo you favorite is saved locally on your phone for offline use'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1424,9 +1603,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   size: 48, color: AppColors.textMuted(isDark)),
               const SizedBox(height: 10),
               Text(
-                s.isAr
-                    ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا تلقائيًا وتعمل بدون إنترنت'
-                    : 'No used photos yet — any photo you add to a design or save appears here and works offline',
+                _isPicsart
+                    ? (s.isAr
+                        ? 'مفيش ستيكرات مستخدمة لسه — أي ستيكر تضيفه لتصميمك أو تحفظه هيظهر هنا كسجل سريع'
+                        : 'No used stickers yet — any sticker you add to a design or save appears here as quick history')
+                    : (s.isAr
+                        ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا كسجل سريع'
+                        : 'No used photos yet — any photo you add to a design or save appears here as quick history'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1450,9 +1633,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   size: 46, color: AppColors.primaryViolet),
               const SizedBox(height: 10),
               Text(
-                s.isAr
-                    ? 'تعذر الاتصال بـ Pinterest، تأكد من الإنترنت وحاول مرة أخرى'
-                    : 'Could not reach Pinterest — check your connection and retry',
+                _isPicsart
+                    ? (s.isAr
+                        ? 'تعذر الاتصال بـ Picsart، تأكد من الإنترنت وحاول مرة أخرى'
+                        : 'Could not reach Picsart — check your connection and retry')
+                    : (s.isAr
+                        ? 'تعذر الاتصال بـ Pinterest، تأكد من الإنترنت وحاول مرة أخرى'
+                        : 'Could not reach Pinterest — check your connection and retry'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1463,7 +1650,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               const SizedBox(height: 12),
               FilledButton(
                 onPressed: () {
-                  PinterestService.resetSession();
+                  _serviceResetSession();
                   if (_activeQuery.isNotEmpty) _runSearch(_activeQuery);
                 },
                 child: Text(s.isAr ? 'إعادة المحاولة' : 'Retry'),
@@ -1476,7 +1663,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     if (inSimilarMode) {
       return Center(
         child: Text(
-          s.isAr ? 'مفيش صور مشابهة متاحة' : 'No similar photos found',
+          _isPicsart
+              ? (s.isAr ? 'مفيش ستيكرات مشابهة متاحة' : 'No similar stickers found')
+              : (s.isAr ? 'مفيش صور مشابهة متاحة' : 'No similar photos found'),
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
@@ -1498,17 +1687,23 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                 gradient: AppColors.primaryGradient,
                 borderRadius: BorderRadius.circular(22),
               ),
-              child: const Icon(
-                Icons.image_search_rounded,
+              child: Icon(
+                _isPicsart
+                    ? Icons.auto_awesome_rounded
+                    : Icons.image_search_rounded,
                 size: 34,
                 color: Colors.white,
               ),
             ),
             const SizedBox(height: 14),
             Text(
-              s.isAr
-                  ? 'ابحث عن ملايين الصور من Pinterest مباشرة'
-                  : 'Search millions of Pinterest photos right here',
+              _isPicsart
+                  ? (s.isAr
+                      ? 'ابحث عن ملايين ستيكرات Picsart الشفافة مباشرة'
+                      : 'Search millions of transparent Picsart stickers right here')
+                  : (s.isAr
+                      ? 'ابحث عن ملايين الصور من Pinterest مباشرة'
+                      : 'Search millions of Pinterest photos right here'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 15,
@@ -1518,9 +1713,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
             ),
             const SizedBox(height: 6),
             Text(
-              s.isAr
-                  ? 'اكتب أي كلمة فوق أو اضغط على أي تصنيف لإضافة صور عالية الجودة لتصميمك فورًا'
-                  : 'Type any keyword above or tap a quick tag to drop high-res photos straight onto your canvas',
+              _isPicsart
+                  ? (s.isAr
+                      ? 'اكتب أي كلمة فوق أو اضغط على أي تصنيف لإضافة ملصقات PNG شفافة لتصميمك فورًا'
+                      : 'Type any keyword above or tap a quick tag to drop transparent PNG stickers onto your canvas')
+                  : (s.isAr
+                      ? 'اكتب أي كلمة فوق أو اضغط على أي تصنيف لإضافة صور عالية الجودة لتصميمك فورًا'
+                      : 'Type any keyword above or tap a quick tag to drop high-res photos straight onto your canvas'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.2,
@@ -1532,4 +1731,34 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       ),
     );
   }
+}
+
+/// Subtle checkerboard pattern for transparent PNG stickers in Picsart search.
+class _StickerCheckerboardPainter extends CustomPainter {
+  final bool isDark;
+  const _StickerCheckerboardPainter({required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c1 = isDark ? const Color(0xFF232230) : const Color(0xFFF6F6FA);
+    final c2 = isDark ? const Color(0xFF2D2B3D) : const Color(0xFFEAEAF2);
+    final bgPaint = Paint()..color = c1;
+    canvas.drawRect(Offset.zero & size, bgPaint);
+
+    final cellPaint = Paint()..color = c2;
+    const double cell = 12;
+    for (double y = 0; y < size.height; y += cell) {
+      final row = (y / cell).floor();
+      for (double x = 0; x < size.width; x += cell) {
+        final col = (x / cell).floor();
+        if ((row + col).isOdd) {
+          canvas.drawRect(Rect.fromLTWH(x, y, cell, cell), cellPaint);
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StickerCheckerboardPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }
