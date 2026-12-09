@@ -92,7 +92,7 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Build Signed Release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Verify APK Release Signature
         run: |

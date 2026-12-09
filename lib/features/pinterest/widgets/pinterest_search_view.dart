@@ -64,6 +64,8 @@ class PinterestSearchView extends ConsumerStatefulWidget {
       _PinterestSearchViewState();
 }
 
+enum _PinViewMode { search, used, favorites }
+
 class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
@@ -74,7 +76,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   bool _loading = false;
   bool _loadingMore = false;
   String? _errorMsg;
-  bool _showFavoritesOnly = false;
+  _PinViewMode _viewMode = _PinViewMode.search;
   String? _downloadingPinId;
 
   // Stack for "Similar Photos" drill-down navigation (with Back button!)
@@ -123,7 +125,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }
 
   void _onScroll() {
-    if (_showFavoritesOnly || _similarStack.isNotEmpty) return;
+    if (_viewMode != _PinViewMode.search || _similarStack.isNotEmpty) return;
     if (_loadingMore || _loading || _nextBookmark == null) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 380) {
@@ -136,8 +138,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     if (q.isEmpty) return;
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
+    ref.read(pinterestSearchHistoryProvider.notifier).addQuery(q);
     setState(() {
-      _showFavoritesOnly = false;
+      _viewMode = _PinViewMode.search;
       _similarStack.clear();
       _activeQuery = q;
       _searchCtrl.text = q;
@@ -177,7 +180,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   Future<void> _openSimilar(PinterestPin pin) async {
     HapticFeedback.selectionClick();
     setState(() {
-      _showFavoritesOnly = false;
+      _viewMode = _PinViewMode.search;
       _loadingSimilar = true;
     });
     final related = await PinterestService.getSimilarPins(
@@ -200,6 +203,8 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     setState(() => _downloadingPinId = pin.id);
     try {
       final localPath = await PinterestService.downloadPinToLocalFile(pin);
+      // Save every used photo cleanly in the permanent "Used" list!
+      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
       if (!mounted) return;
       if (widget.onInsertLocalFile != null) {
         await widget.onInsertLocalFile!(localPath, pin);
@@ -239,6 +244,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     setState(() => _downloadingPinId = pin.id);
     try {
       final localPath = await PinterestService.downloadPinToLocalFile(pin);
+      await ref.read(pinterestUsedHistoryProvider.notifier).recordUsed(pin);
       await Gal.putImage(localPath, album: 'warda editor');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -455,14 +461,18 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final favorites = ref.watch(pinterestFavoritesProvider);
+    final usedPins = ref.watch(pinterestUsedHistoryProvider);
+    final searchHistory = ref.watch(pinterestSearchHistoryProvider);
     final quickTags = s.isAr ? _quickTagsAr : _quickTagsEn;
 
     final bool inSimilarMode = _similarStack.isNotEmpty;
-    final List<PinterestPin> displayPins = _showFavoritesOnly
+    final List<PinterestPin> displayPins = _viewMode == _PinViewMode.favorites
         ? favorites
-        : inSimilarMode
-            ? _similarStack.last.pins
-            : _pins;
+        : _viewMode == _PinViewMode.used
+            ? usedPins
+            : inSimilarMode
+                ? _similarStack.last.pins
+                : _pins;
 
     return SafeArea(
       top: !widget.inEditorSheet,
@@ -516,17 +526,73 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                       child: Text(
                         inSimilarMode
                             ? (s.isAr ? 'صور مشابهة' : 'Similar Photos')
-                            : _showFavoritesOnly
+                            : _viewMode == _PinViewMode.favorites
                                 ? (s.isAr
                                     ? 'المفضلة (${favorites.length})'
                                     : 'Favorites (${favorites.length})')
-                                : (s.isAr
-                                    ? 'بحث صور Pinterest'
-                                    : 'Pinterest Photo Search'),
+                                : _viewMode == _PinViewMode.used
+                                    ? (s.isAr
+                                        ? 'المستخدمة (${usedPins.length})'
+                                        : 'Used (${usedPins.length})')
+                                    : (s.isAr
+                                        ? 'بحث صور Pinterest'
+                                        : 'Pinterest Search'),
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 16,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w900,
                           color: AppColors.textPrimary(isDark),
+                        ),
+                      ),
+                    ),
+                    // Recently Used Pins Toggle Pill
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _similarStack.clear();
+                          _viewMode = _viewMode == _PinViewMode.used
+                              ? _PinViewMode.search
+                              : _PinViewMode.used;
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        margin: const EdgeInsetsDirectional.only(end: 6),
+                        decoration: BoxDecoration(
+                          color: _viewMode == _PinViewMode.used
+                              ? AppColors.primaryViolet
+                              : AppColors.chipFill(isDark),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: _viewMode == _PinViewMode.used
+                                ? AppColors.primaryViolet
+                                : AppColors.borderSubtle(isDark),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.history_rounded,
+                              size: 15,
+                              color: _viewMode == _PinViewMode.used
+                                  ? Colors.white
+                                  : AppColors.primaryViolet,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${usedPins.length}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: _viewMode == _PinViewMode.used
+                                    ? Colors.white
+                                    : AppColors.textPrimary(isDark),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -536,19 +602,21 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         HapticFeedback.selectionClick();
                         setState(() {
                           _similarStack.clear();
-                          _showFavoritesOnly = !_showFavoritesOnly;
+                          _viewMode = _viewMode == _PinViewMode.favorites
+                              ? _PinViewMode.search
+                              : _PinViewMode.favorites;
                         });
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 6),
+                            horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
-                          color: _showFavoritesOnly
+                          color: _viewMode == _PinViewMode.favorites
                               ? const Color(0xFFE60023)
                               : AppColors.chipFill(isDark),
                           borderRadius: BorderRadius.circular(99),
                           border: Border.all(
-                            color: _showFavoritesOnly
+                            color: _viewMode == _PinViewMode.favorites
                                 ? const Color(0xFFE60023)
                                 : AppColors.borderSubtle(isDark),
                           ),
@@ -557,11 +625,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              _showFavoritesOnly
+                              _viewMode == _PinViewMode.favorites
                                   ? Icons.favorite_rounded
                                   : Icons.favorite_border_rounded,
                               size: 15,
-                              color: _showFavoritesOnly
+                              color: _viewMode == _PinViewMode.favorites
                                   ? Colors.white
                                   : const Color(0xFFE60023),
                             ),
@@ -571,7 +639,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800,
-                                color: _showFavoritesOnly
+                                color: _viewMode == _PinViewMode.favorites
                                     ? Colors.white
                                     : AppColors.textPrimary(isDark),
                               ),
@@ -665,6 +733,110 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
                 const SizedBox(height: 10),
 
+                // ---- RECENT SEARCH HISTORY CHIPS (with 1-tap search + delete + clear all) ----
+                if (searchHistory.isNotEmpty &&
+                    _viewMode == _PinViewMode.search &&
+                    !inSimilarMode) ...[
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.history_rounded,
+                        size: 14,
+                        color: AppColors.textMuted(isDark),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        s.isAr ? 'سجل البحث' : 'Recent Searches',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textMuted(isDark),
+                        ),
+                      ),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          ref
+                              .read(pinterestSearchHistoryProvider.notifier)
+                              .clearAll();
+                        },
+                        child: Text(
+                          s.isAr ? 'مسح الكل' : 'Clear',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryViolet,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 30,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: searchHistory.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      itemBuilder: (_, idx) {
+                        final qItem = searchHistory[idx];
+                        final active = _activeQuery == qItem;
+                        return Container(
+                          padding: const EdgeInsetsDirectional.only(
+                              start: 10, end: 6),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? AppColors.primaryViolet
+                                    .withValues(alpha: 0.16)
+                                : AppColors.chipFill(isDark),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: active
+                                  ? AppColors.primaryViolet
+                                  : AppColors.borderSubtle(isDark),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GestureDetector(
+                                onTap: () => _runSearch(qItem),
+                                child: Text(
+                                  qItem,
+                                  style: TextStyle(
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: active
+                                        ? AppColors.primaryViolet
+                                        : AppColors.textPrimary(isDark),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              GestureDetector(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  ref
+                                      .read(pinterestSearchHistoryProvider
+                                          .notifier)
+                                      .removeQuery(qItem);
+                                },
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  size: 13.5,
+                                  color: AppColors.textMuted(isDark),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+
                 // Quick Trending Search Chips
                 SizedBox(
                   height: 32,
@@ -674,8 +846,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     separatorBuilder: (_, __) => const SizedBox(width: 7),
                     itemBuilder: (_, idx) {
                       final tag = quickTags[idx];
-                      final active =
-                          !_showFavoritesOnly && !inSimilarMode && _activeQuery == tag;
+                      final active = _viewMode == _PinViewMode.search &&
+                          !inSimilarMode &&
+                          _activeQuery == tag;
                       return GestureDetector(
                         onTap: () => _runSearch(tag),
                         child: Container(
@@ -745,7 +918,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         controller: _scrollCtrl,
                         slivers: [
                           if (_activeQuery.isNotEmpty &&
-                              !_showFavoritesOnly &&
+                              _viewMode == _PinViewMode.search &&
                               !inSimilarMode)
                             SliverToBoxAdapter(
                               child: Padding(
@@ -760,6 +933,47 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                     fontWeight: FontWeight.w600,
                                     color: AppColors.textMuted(isDark),
                                   ),
+                                ),
+                              ),
+                            ),
+                          if (_viewMode == _PinViewMode.used &&
+                              usedPins.isNotEmpty)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        s.isAr
+                                            ? 'كل الصور التي استخدمتها في تصاميمك (${usedPins.length})'
+                                            : 'All photos you used in designs (${usedPins.length})',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textMuted(isDark),
+                                        ),
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        ref
+                                            .read(pinterestUsedHistoryProvider
+                                                .notifier)
+                                            .clearAll();
+                                      },
+                                      child: Text(
+                                        s.isAr ? 'مسح السجل' : 'Clear',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: AppColors.danger,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -790,7 +1004,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 ),
                               ),
                             )
-                          else if (!_showFavoritesOnly &&
+                          else if (_viewMode == _PinViewMode.search &&
                               !inSimilarMode &&
                               _nextBookmark != null)
                             SliverToBoxAdapter(
@@ -998,7 +1212,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
         ),
       );
     }
-    if (_showFavoritesOnly) {
+    if (_viewMode == _PinViewMode.favorites) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1017,6 +1231,32 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               ),
             ),
           ],
+        ),
+      );
+    }
+    if (_viewMode == _PinViewMode.used) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.history_rounded,
+                  size: 48, color: AppColors.textMuted(isDark)),
+              const SizedBox(height: 10),
+              Text(
+                s.isAr
+                    ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا تلقائيًا'
+                    : 'No used photos yet — any photo you add to a design or save appears here automatically',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMuted(isDark),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
