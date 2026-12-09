@@ -11,6 +11,7 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/image_helper.dart';
+import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../providers/editor_provider.dart';
@@ -186,6 +187,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
   }
 
+  void _openPinterestSearch() {
+    HapticFeedback.lightImpact();
+    ref.read(editorProvider.notifier).closeTool();
+    showPinterestEditorSheet(
+      context,
+      onInsertLocalFile: (localPath, pin) async {
+        final dim = await ImageHelper.readImageDimensions(localPath);
+        ref.read(editorProvider.notifier).addMultipleImageLayers([
+          (
+            path: localPath,
+            pixelW: dim.width,
+            pixelH: dim.height,
+            aspectRatio: dim.aspectRatio,
+          ),
+        ]);
+      },
+    );
+  }
+
   Future<void> _addPhotoOverlay() async {
     try {
       final picker = ImagePicker();
@@ -346,6 +366,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             notifier.closeTool();
             _addPhotoOverlay();
           },
+        ),
+        BottomBarToolItem(
+          id: 'pinterest_search',
+          label: s.isAr ? 'بنترست' : 'Pinterest',
+          icon: Icons.image_search_rounded,
+          onTap: _openPinterestSearch,
         ),
         BottomBarToolItem(
           id: 'add_text',

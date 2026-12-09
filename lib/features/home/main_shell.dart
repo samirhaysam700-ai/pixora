@@ -10,6 +10,7 @@ import '../../core/theme/app_spacing.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
+import '../pinterest/widgets/pinterest_search_view.dart';
 import '../projects/data/atomic_project_storage.dart';
 import '../projects/providers/projects_provider.dart';
 import '../projects/screens/projects_screen.dart';
@@ -192,8 +193,9 @@ class _MainShellState extends ConsumerState<MainShell> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pages = [
       HomeScreen(
-        onOpenProjectsTab: () => setState(() => _index = 1),
+        onOpenProjectsTab: () => setState(() => _index = 2),
       ),
+      const PinterestSearchView(inEditorSheet: false),
       const ProjectsScreen(),
       const ProfileScreen(),
     ];
@@ -224,10 +226,12 @@ class _MainShellState extends ConsumerState<MainShell> {
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _navItem(Icons.home_rounded, Icons.home_outlined, s.navHome, 0, isDark),
+                _navItem(Icons.image_search_rounded, Icons.image_search_outlined,
+                    s.isAr ? 'بنترست' : 'Pinterest', 1, isDark),
                 _navItem(Icons.folder_rounded, Icons.folder_outlined,
-                    s.isAr ? 'تصاميمك' : s.navProjects, 1, isDark),
+                    s.isAr ? 'تصاميمك' : s.navProjects, 2, isDark),
                 _navItem(Icons.settings_rounded, Icons.settings_outlined,
-                    s.navProfile, 2, isDark),
+                    s.navProfile, 3, isDark),
               ],
             ),
           ),
