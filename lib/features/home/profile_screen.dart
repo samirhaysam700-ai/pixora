@@ -138,7 +138,7 @@ class ProfileScreen extends ConsumerWidget {
                   ListTile(
                     leading: const Icon(Icons.cloud_done_outlined),
                     title: Text(s.storageInfo),
-                    subtitle: const Text('warda editor • v2.4.1'),
+                    subtitle: const Text('warda editor • v2.5.0'),
                   ),
                 ],
               ),

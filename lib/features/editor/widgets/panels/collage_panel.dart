@@ -96,7 +96,44 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                notifier.addCollagePage(
+                  activeLayout,
+                  spacing: state.collageSpacing,
+                  radius: state.collageRadius,
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryViolet.withValues(alpha: isDark ? 0.22 : 0.11),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: AppColors.primaryViolet.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.note_add_outlined,
+                        size: 14, color: AppColors.primaryViolet),
+                    const SizedBox(width: 4),
+                    Text(
+                      s.isAr ? '+ صفحة كولاج' : '+ Collage Page',
+                      style: const TextStyle(
+                        color: AppColors.primaryViolet,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 s.doubleTapHint,

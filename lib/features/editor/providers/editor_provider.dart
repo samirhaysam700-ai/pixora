@@ -16,6 +16,7 @@ import '../models/crop_state.dart';
 import '../models/draw_stroke.dart';
 import '../models/editor_command.dart';
 import '../models/editor_layer.dart';
+import '../models/editor_page.dart';
 import '../models/editor_state.dart';
 import '../models/effect_state.dart';
 
@@ -308,16 +309,28 @@ class EditorNotifier extends StateNotifier<EditorState> {
     return result;
   }
 
-  /// Applies or updates a collage grid directly inside the active canvas while
-  /// keeping any photos already picked AND any text/sticker overlays on top!
+  /// Applies or updates a collage grid.
+  /// If the current page already has non-collage content (and is NOT a collage page),
+  /// automatically creates a NEW page in the same project for the collage so existing
+  /// artwork is NEVER overwritten!
   void applyCollageLayout(
     CollageLayout layout, {
     double? spacing,
     double? radius,
     bool commit = true,
+    bool forceNewPage = false,
   }) {
     final sp = spacing ?? state.collageSpacing;
     final rad = radius ?? state.collageRadius;
+    final hasNonCollageDesign =
+        state.activeCollageLayoutId == null &&
+        (state.layers.isNotEmpty || state.strokes.isNotEmpty);
+
+    if (forceNewPage || (commit && hasNonCollageDesign)) {
+      addCollagePage(layout, spacing: sp, radius: rad);
+      return;
+    }
+
     final existingCollageCells =
         state.layers.where((l) => l.isCollageCell).toList();
     final nonCollageLayers =
@@ -343,6 +356,134 @@ class EditorNotifier extends StateNotifier<EditorState> {
     } else {
       updateTransient(next);
     }
+  }
+
+  // ---- Multi-Page Project Engine (Canva-style!) ----
+
+  EditorState _loadPageIntoState(
+    EditorState base,
+    List<EditorPage> pages,
+    int targetIndex,
+  ) {
+    final safeIdx = targetIndex.clamp(0, pages.length - 1);
+    final page = pages[safeIdx];
+    return base.copyWith(
+      baseImagePath: page.baseImagePath,
+      clearBaseImage: page.baseImagePath == null,
+      baseFullResPath: page.baseFullResPath,
+      background: page.background,
+      adjustments: page.adjustments,
+      activeFilterId: page.activeFilterId,
+      filterIntensity: page.filterIntensity,
+      effects: page.effects,
+      crop: page.crop,
+      layers: page.layers,
+      strokes: page.strokes,
+      activeCollageLayoutId: page.activeCollageLayoutId,
+      clearCollageLayout: page.activeCollageLayoutId == null,
+      collageSpacing: page.collageSpacing,
+      collageRadius: page.collageRadius,
+      pages: pages,
+      currentPageIndex: safeIdx,
+      clearSelection: true,
+      clearInnerCrop: true,
+    );
+  }
+
+  void switchToPage(int index) {
+    final pages = state.resolvedPages;
+    if (index < 0 || index >= pages.length) return;
+    if (index == state.currentPageIndex && state.pages.isNotEmpty) return;
+    state = _loadPageIntoState(state, pages, index);
+    _scheduleDebouncedSave();
+  }
+
+  void addBlankPage({String? name}) {
+    final pages = state.resolvedPages;
+    final newPage = EditorPage(
+      id: const Uuid().v4(),
+      name: name ?? 'Page ${pages.length + 1}',
+      background: const BackgroundState(
+        type: BackgroundType.solid,
+        solidColor: 0xFFFFFFFF,
+      ),
+    );
+    final insertIdx = (state.currentPageIndex + 1).clamp(0, pages.length);
+    final updated = [...pages]..insert(insertIdx, newPage);
+    _commit('Add Blank Page', _loadPageIntoState(state, updated, insertIdx));
+  }
+
+  void addCollagePage(
+    CollageLayout layout, {
+    double spacing = 8.0,
+    double radius = 10.0,
+  }) {
+    final pages = state.resolvedPages;
+    final cells = _buildCollageLayers(
+      width: state.canvasWidth,
+      height: state.canvasHeight,
+      layout: layout,
+      spacing: spacing,
+      radius: radius,
+      existingImages: const [],
+    );
+    final newPage = EditorPage(
+      id: const Uuid().v4(),
+      name: 'Collage ${pages.length + 1}',
+      background: const BackgroundState(
+        type: BackgroundType.solid,
+        solidColor: 0xFFFFFFFF,
+      ),
+      layers: cells,
+      activeCollageLayoutId: layout.id,
+      collageSpacing: spacing,
+      collageRadius: radius,
+    );
+    final insertIdx = (state.currentPageIndex + 1).clamp(0, pages.length);
+    final updated = [...pages]..insert(insertIdx, newPage);
+    _commit(
+      'New Collage Page',
+      _loadPageIntoState(state, updated, insertIdx)
+          .copyWith(activeTool: EditorTool.collage),
+    );
+  }
+
+  void duplicatePage(int index) {
+    final pages = state.resolvedPages;
+    if (index < 0 || index >= pages.length) return;
+    final src = pages[index];
+    final copy = src.copyWith(
+      id: const Uuid().v4(),
+      name: '${src.name} Copy',
+      layers: src.layers.map((l) => l.copyWith(id: const Uuid().v4())).toList(),
+    );
+    final insertIdx = index + 1;
+    final updated = [...pages]..insert(insertIdx, copy);
+    _commit('Duplicate Page', _loadPageIntoState(state, updated, insertIdx));
+  }
+
+  void deletePage(int index) {
+    final pages = state.resolvedPages;
+    if (pages.length <= 1 || index < 0 || index >= pages.length) return;
+    final updated = [...pages]..removeAt(index);
+    final nextIdx = index >= updated.length ? updated.length - 1 : index;
+    _commit('Delete Page', _loadPageIntoState(state, updated, nextIdx));
+  }
+
+  void reorderPages(int oldIndex, int newIndex) {
+    final pages = state.resolvedPages;
+    if (oldIndex < 0 || oldIndex >= pages.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    final clampedNew = newIndex.clamp(0, pages.length - 1);
+    final activeId = pages[state.currentPageIndex.clamp(0, pages.length - 1)].id;
+    final updated = [...pages];
+    final moved = updated.removeAt(oldIndex);
+    updated.insert(clampedNew, moved);
+    final nextActiveIdx = updated.indexWhere((p) => p.id == activeId);
+    _commit(
+      'Reorder Pages',
+      _loadPageIntoState(state, updated, nextActiveIdx < 0 ? 0 : nextActiveIdx),
+    );
   }
 
   /// Fills collage cells with a list of picked image paths.
@@ -434,15 +575,35 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   void applyTemplateToCurrent(TemplateModel template) {
+    final tplLayers = template.layers
+        .map((l) => l.copyWith(id: const Uuid().v4()))
+        .toList();
+
+    // If current page already has content, insert template as a NEW page in this project!
+    if (state.layers.isNotEmpty || state.strokes.isNotEmpty) {
+      final pages = state.resolvedPages;
+      final newPage = EditorPage(
+        id: const Uuid().v4(),
+        name: template.titleAr,
+        background: template.background,
+        layers: tplLayers,
+      );
+      final insertIdx = (state.currentPageIndex + 1).clamp(0, pages.length);
+      final updated = [...pages]..insert(insertIdx, newPage);
+      _commit(
+        'Add Template Page',
+        _loadPageIntoState(state, updated, insertIdx),
+      );
+      return;
+    }
+
     _commit(
       'Apply Template',
       state.copyWith(
         canvasWidth: template.width,
         canvasHeight: template.height,
         background: template.background,
-        layers: template.layers
-            .map((l) => l.copyWith(id: const Uuid().v4()))
-            .toList(),
+        layers: tplLayers,
         clearSelection: true,
         clearInnerCrop: true,
         clearCollageLayout: true,

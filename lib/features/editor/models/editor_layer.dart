@@ -99,6 +99,9 @@ class EditorLayer {
   final int? backgroundColor;
   final double curveAmount; // -1..1 curved text
   final bool extrude3d;
+  final String textEffect; // none, neon, shadow, lift, hollow, splice, echo, glitch, extrude3d, retro, doubleOutline
+  final int effectColor; // Customizable color for Neon glow, Shadow, Echo, 3D, Splice, Retro, Double Outline
+  final double effectIntensity; // 0.1..1.0 intensity / spread / depth
   final String? textAnimation;
 
   // Shape payload
@@ -157,6 +160,9 @@ class EditorLayer {
     this.backgroundColor,
     this.curveAmount = 0.0,
     this.extrude3d = false,
+    this.textEffect = 'none',
+    this.effectColor = 0xFFFF2EE6,
+    this.effectIntensity = 0.75,
     this.textAnimation,
     this.shapeKind = ShapeKind.rect,
     this.cornerRadius = 14.0,
@@ -239,6 +245,9 @@ class EditorLayer {
     bool clearBackground = false,
     double? curveAmount,
     bool? extrude3d,
+    String? textEffect,
+    int? effectColor,
+    double? effectIntensity,
     String? textAnimation,
     ShapeKind? shapeKind,
     double? cornerRadius,
@@ -293,6 +302,9 @@ class EditorLayer {
       backgroundColor: clearBackground ? null : (backgroundColor ?? this.backgroundColor),
       curveAmount: curveAmount ?? this.curveAmount,
       extrude3d: extrude3d ?? this.extrude3d,
+      textEffect: textEffect ?? this.textEffect,
+      effectColor: effectColor ?? this.effectColor,
+      effectIntensity: effectIntensity ?? this.effectIntensity,
       textAnimation: textAnimation ?? this.textAnimation,
       shapeKind: shapeKind ?? this.shapeKind,
       cornerRadius: cornerRadius ?? this.cornerRadius,
@@ -349,6 +361,9 @@ class EditorLayer {
         'backgroundColor': backgroundColor,
         'curveAmount': curveAmount,
         'extrude3d': extrude3d,
+        'textEffect': textEffect,
+        'effectColor': effectColor,
+        'effectIntensity': effectIntensity,
         'textAnimation': textAnimation,
         'shapeKind': shapeKind.name,
         'cornerRadius': cornerRadius,
@@ -416,6 +431,9 @@ class EditorLayer {
       backgroundColor: json['backgroundColor'] as int?,
       curveAmount: (json['curveAmount'] as num?)?.toDouble() ?? 0.0,
       extrude3d: (json['extrude3d'] as bool?) ?? false,
+      textEffect: (json['textEffect'] as String?) ?? 'none',
+      effectColor: (json['effectColor'] as int?) ?? 0xFFFF2EE6,
+      effectIntensity: (json['effectIntensity'] as num?)?.toDouble() ?? 0.75,
       textAnimation: json['textAnimation'] as String?,
       shapeKind: ShapeKind.values.firstWhere(
         (e) => e.name == json['shapeKind'],

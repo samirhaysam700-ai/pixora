@@ -8,8 +8,9 @@ import '../../../core/utils/image_helper.dart';
 import '../models/draw_stroke.dart';
 import '../models/editor_layer.dart';
 import '../models/effect_state.dart';
+import '../providers/custom_fonts_provider.dart';
 
-/// Resolves any of warda editor's 96 Arabic & Latin font families safely via GoogleFonts.
+/// Resolves any of warda editor's built-in 96 Google Fonts OR user-imported TTF/OTF fonts.
 TextStyle resolvePixoraFont(
   String fontFamily, {
   required double fontSize,
@@ -34,6 +35,9 @@ TextStyle resolvePixoraFont(
     height: height,
     shadows: shadows,
   );
+  if (CustomFontsNotifier.loadedFamilies.contains(fontFamily)) {
+    return base.copyWith(fontFamily: fontFamily);
+  }
   try {
     return GoogleFonts.getFont(fontFamily, textStyle: base);
   } catch (_) {
@@ -395,78 +399,245 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
-    final shadows = <Shadow>[
-      if (layer.hasShadow)
-        Shadow(
-          color: Colors.black.withValues(alpha: 0.55),
-          blurRadius: 12 * canvasScale,
-          offset: Offset(0, 4 * canvasScale),
-        ),
-      if (layer.hasGlow) ...[
-        Shadow(
-          color: Color(layer.color).withValues(alpha: 0.85),
-          blurRadius: 18 * canvasScale,
-        ),
-        Shadow(
-          color: const Color(0xFFFF5CA8).withValues(alpha: 0.7),
-          blurRadius: 30 * canvasScale,
-        ),
-      ],
-      if (layer.extrude3d)
-        for (int i = 1; i <= 5; i++)
-          Shadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            offset: Offset(i * 1.4 * canvasScale, i * 1.6 * canvasScale),
-          ),
-    ];
-
     final textDir = layer.isRtl == null
         ? null
         : (layer.isRtl! ? TextDirection.rtl : TextDirection.ltr);
+    final fx = layer.textEffect;
+    final fxColor = Color(layer.effectColor);
+    final intensity = layer.effectIntensity.clamp(0.1, 1.0);
 
-    Widget textCore = Stack(
-      alignment: Alignment.center,
-      children: [
-        if (layer.strokeWidth > 0 && layer.strokeColor != null)
-          Text(
+    final bool isNeon = fx == 'neon' || layer.hasGlow;
+    final bool isShadow = fx == 'shadow' || layer.hasShadow;
+    final bool is3d = fx == 'extrude3d' || layer.extrude3d;
+    final bool isLift = fx == 'lift';
+    final bool isHollow = fx == 'hollow';
+    final bool isSplice = fx == 'splice';
+    final bool isEcho = fx == 'echo';
+    final bool isGlitch = fx == 'glitch';
+    final bool isRetro = fx == 'retro';
+    final bool isDoubleOutline = fx == 'doubleOutline';
+
+    final shadows = <Shadow>[
+      if (isShadow)
+        Shadow(
+          color: (fx == 'shadow' ? fxColor : Colors.black)
+              .withValues(alpha: (0.35 + intensity * 0.55).clamp(0.0, 1.0)),
+          blurRadius: (4.0 + intensity * 18.0) * canvasScale,
+          offset: Offset(
+            (1.5 + intensity * 3.5) * canvasScale,
+            (2.5 + intensity * 5.5) * canvasScale,
+          ),
+        ),
+      if (isLift)
+        Shadow(
+          color: Colors.black.withValues(alpha: (0.3 + intensity * 0.45).clamp(0.0, 1.0)),
+          blurRadius: (12.0 + intensity * 24.0) * canvasScale,
+          offset: Offset(0, 2.0 * canvasScale),
+        ),
+      if (isNeon) ...[
+        Shadow(
+          color: fxColor.withValues(alpha: 0.98),
+          blurRadius: (4.0 + intensity * 6.0) * canvasScale,
+        ),
+        Shadow(
+          color: fxColor.withValues(alpha: (0.65 + intensity * 0.30).clamp(0.0, 1.0)),
+          blurRadius: (12.0 + intensity * 18.0) * canvasScale,
+        ),
+        Shadow(
+          color: fxColor.withValues(alpha: (0.35 + intensity * 0.45).clamp(0.0, 1.0)),
+          blurRadius: (24.0 + intensity * 32.0) * canvasScale,
+        ),
+      ],
+      if (is3d)
+        for (int i = 1; i <= (3 + (intensity * 5).round()); i++)
+          Shadow(
+            color: (fx == 'extrude3d' ? fxColor : Colors.black)
+                .withValues(alpha: 0.72),
+            offset: Offset(i * 1.3 * canvasScale, i * 1.5 * canvasScale),
+          ),
+      if (isRetro)
+        for (int i = 1; i <= (3 + (intensity * 4).round()); i++)
+          Shadow(
+            color: fxColor.withValues(alpha: 0.92),
+            offset: Offset(-i * 1.2 * canvasScale, i * 1.4 * canvasScale),
+          ),
+    ];
+
+    TextStyle buildStyle({
+      Color? overrideColor,
+      List<Shadow>? overrideShadows,
+      Paint? foreground,
+    }) {
+      return resolvePixoraFont(
+        layer.fontFamily,
+        fontSize: scaledSize,
+        fontWeight: layer.flutterFontWeight,
+        color: overrideColor ?? Color(layer.color),
+        italic: layer.italic,
+        underline: layer.underline,
+        letterSpacing: layer.letterSpacing * canvasScale,
+        height: layer.lineHeight,
+        shadows: overrideShadows,
+        foreground: foreground,
+      );
+    }
+
+    final double offsetUnit = (2.5 + intensity * 5.5) * canvasScale;
+
+    final stackChildren = <Widget>[
+      // Echo: two cascading soft offset copies behind main text
+      if (isEcho) ...[
+        Transform.translate(
+          offset: Offset(offsetUnit * 1.8, offsetUnit * 1.8),
+          child: Text(
             content,
             textAlign: layer.flutterTextAlign,
             textDirection: textDir,
-            style: resolvePixoraFont(
-              layer.fontFamily,
-              fontSize: scaledSize,
-              fontWeight: layer.flutterFontWeight,
-              color: Color(layer.strokeColor!),
-              italic: layer.italic,
-              underline: layer.underline,
-              letterSpacing: layer.letterSpacing * canvasScale,
-              height: layer.lineHeight,
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = layer.strokeWidth * canvasScale
-                ..color = Color(layer.strokeColor!),
-            ),
+            style: buildStyle(overrideColor: fxColor.withValues(alpha: 0.32)),
           ),
+        ),
+        Transform.translate(
+          offset: Offset(offsetUnit * 0.9, offsetUnit * 0.9),
+          child: Text(
+            content,
+            textAlign: layer.flutterTextAlign,
+            textDirection: textDir,
+            style: buildStyle(overrideColor: fxColor.withValues(alpha: 0.60)),
+          ),
+        ),
+      ],
+
+      // Glitch: opposing Cyan + Magenta chromatic split
+      if (isGlitch) ...[
+        Transform.translate(
+          offset: Offset(-offsetUnit * 0.75, -offsetUnit * 0.2),
+          child: Text(
+            content,
+            textAlign: layer.flutterTextAlign,
+            textDirection: textDir,
+            style: buildStyle(overrideColor: const Color(0xFF00F0FF)),
+          ),
+        ),
+        Transform.translate(
+          offset: Offset(offsetUnit * 0.75, offsetUnit * 0.2),
+          child: Text(
+            content,
+            textAlign: layer.flutterTextAlign,
+            textDirection: textDir,
+            style: buildStyle(overrideColor: const Color(0xFFFF006E)),
+          ),
+        ),
+      ],
+
+      // Splice: shifted solid shadow fill behind crisp outline
+      if (isSplice)
+        Transform.translate(
+          offset: Offset(offsetUnit * 0.85, offsetUnit * 0.85),
+          child: Text(
+            content,
+            textAlign: layer.flutterTextAlign,
+            textDirection: textDir,
+            style: buildStyle(overrideColor: fxColor),
+          ),
+        ),
+
+      // Double Outline: wide outer sticker stroke + crisp contrasting inner stroke
+      if (isDoubleOutline) ...[
         Text(
           content,
           textAlign: layer.flutterTextAlign,
           textDirection: textDir,
-          style: resolvePixoraFont(
-            layer.fontFamily,
-            fontSize: scaledSize,
-            fontWeight: layer.flutterFontWeight,
-            color: Color(layer.color),
-            italic: layer.italic,
-            underline: layer.underline,
-            letterSpacing: layer.letterSpacing * canvasScale,
-            height: layer.lineHeight,
-            shadows: shadows.isEmpty ? null : shadows,
+          style: buildStyle(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = (6.0 + intensity * 10.0) * canvasScale
+              ..color = fxColor,
+          ),
+        ),
+        Text(
+          content,
+          textAlign: layer.flutterTextAlign,
+          textDirection: textDir,
+          style: buildStyle(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = (2.5 + intensity * 4.0) * canvasScale
+              ..color = Colors.white,
           ),
         ),
       ],
+
+      // Retro outer crisp border
+      if (isRetro)
+        Text(
+          content,
+          textAlign: layer.flutterTextAlign,
+          textDirection: textDir,
+          style: buildStyle(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = (2.4 + intensity * 2.4) * canvasScale
+              ..color = const Color(0xFF1A1625),
+          ),
+        ),
+
+      // Standard customizable stroke
+      if (layer.strokeWidth > 0 && layer.strokeColor != null)
+        Text(
+          content,
+          textAlign: layer.flutterTextAlign,
+          textDirection: textDir,
+          style: buildStyle(
+            overrideColor: Color(layer.strokeColor!),
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = layer.strokeWidth * canvasScale
+              ..color = Color(layer.strokeColor!),
+          ),
+        ),
+
+      // Main Text Fill (or Hollow/Splice crisp outline)
+      if (isHollow || isSplice)
+        Text(
+          content,
+          textAlign: layer.flutterTextAlign,
+          textDirection: textDir,
+          style: buildStyle(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = (1.8 + intensity * 3.8) * canvasScale
+              ..color = Color(layer.color),
+            overrideShadows: shadows.isEmpty ? null : shadows,
+          ),
+        )
+      else
+        Text(
+          content,
+          textAlign: layer.flutterTextAlign,
+          textDirection: textDir,
+          style: buildStyle(
+            overrideColor: isNeon && layer.gradientColors == null
+                ? Color.lerp(Color(layer.color), Colors.white, 0.35 * intensity)
+                : Color(layer.color),
+            overrideShadows: shadows.isEmpty ? null : shadows,
+          ),
+        ),
+    ];
+
+    Widget textCore = Stack(
+      alignment: Alignment.center,
+      children: stackChildren,
     );
 
-    if (layer.gradientColors != null && layer.gradientColors!.length >= 2) {
+    if (layer.gradientColors != null &&
+        layer.gradientColors!.length >= 2 &&
+        !isHollow &&
+        !isSplice) {
       textCore = ShaderMask(
         blendMode: BlendMode.srcIn,
         shaderCallback: (bounds) => LinearGradient(

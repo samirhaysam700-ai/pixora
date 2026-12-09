@@ -31,11 +31,13 @@ import 'layer_renderer.dart';
 class EditorCanvas extends ConsumerStatefulWidget {
   final GlobalKey exportBoundaryKey;
   final VoidCallback? onEditSelectedText;
+  final VoidCallback? onOpenPagesOverview;
 
   const EditorCanvas({
     super.key,
     required this.exportBoundaryKey,
     this.onEditSelectedText,
+    this.onOpenPagesOverview,
   });
 
   @override
@@ -47,13 +49,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   final GlobalKey _artboardBoxKey = GlobalKey();
   ui.FragmentProgram? _shaderProgram;
 
-  // Magnetic snap guide flags
-  bool _snapCenterX = false;
-  bool _snapCenterY = false;
-  bool _snapLeftEdge = false;
-  bool _snapRightEdge = false;
-  bool _snapTopEdge = false;
-  bool _snapBottomEdge = false;
+  // Smart magnetic alignment guide lines (normalized 0..1 on the artboard)
+  List<double> _snapGuideXs = const [];
+  List<double> _snapGuideYs = const [];
 
   // Draggable mini-bar manual offset (resets cleanly when selection changes)
   String? _miniBarLayerId;
@@ -71,6 +69,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   // Handle resize/rotate scratch + live floating dimension tooltip state
   bool _isResizingHandle = false;
   bool _isRotatingHandle = false;
+  bool _pinchOverviewTriggered = false;
   double _handleStartDist = 1.0;
   double _handleStartScale = 1.0;
   double _handleStartAngle = 0.0;
@@ -79,6 +78,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   double _edgeStartHeight = 200.0;
   double _edgeStartX = 0.5;
   double _edgeStartY = 0.5;
+  Offset _edgeStartGlobalPos = Offset.zero;
+  double _edgeStartDrawnW = 200.0;
+  double _edgeStartDrawnH = 200.0;
+  double _edgeStartDx = 0.0;
+  double _edgeStartDy = 0.0;
+  Offset _cornerAnchorCanvasPx = Offset.zero;
+  Offset _cornerAnchorGlobalPx = Offset.zero;
   Offset _layerGlobalCenter = Offset.zero;
 
   @override
@@ -104,95 +110,180 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   }
 
   void _clearSnapGuides() {
-    if (_snapCenterX ||
-        _snapCenterY ||
-        _snapLeftEdge ||
-        _snapRightEdge ||
-        _snapTopEdge ||
-        _snapBottomEdge) {
+    if (_snapGuideXs.isNotEmpty || _snapGuideYs.isNotEmpty) {
       setState(() {
-        _snapCenterX = false;
-        _snapCenterY = false;
-        _snapLeftEdge = false;
-        _snapRightEdge = false;
-        _snapTopEdge = false;
-        _snapBottomEdge = false;
+        _snapGuideXs = const [];
+        _snapGuideYs = const [];
       });
     }
   }
 
-  /// Magnetic Edge & Center Snapping with crisp haptic tick.
+  bool _sameGuideList(List<double> a, List<double> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if ((a[i] - b[i]).abs() > 0.0005) return false;
+    }
+    return true;
+  }
+
+  List<double> _dedupeGuides(List<double> values) {
+    final result = <double>[];
+    for (final v in values) {
+      final exists = result.any((e) => (e - v).abs() < 0.0025);
+      if (!exists) result.add(v);
+    }
+    return result;
+  }
+
+  void _updateSnapGuides(List<double> rawXs, List<double> rawYs) {
+    final xs = _dedupeGuides(rawXs);
+    final ys = _dedupeGuides(rawYs);
+
+    final hasNewX =
+        xs.any((x) => !_snapGuideXs.any((old) => (old - x).abs() < 0.003));
+    final hasNewY =
+        ys.any((y) => !_snapGuideYs.any((old) => (old - y).abs() < 0.003));
+    if (hasNewX || hasNewY) {
+      HapticFeedback.selectionClick();
+    }
+
+    if (!_sameGuideList(xs, _snapGuideXs) || !_sameGuideList(ys, _snapGuideYs)) {
+      setState(() {
+        _snapGuideXs = xs;
+        _snapGuideYs = ys;
+      });
+    }
+  }
+
+  /// Collects all normalized (0..1) alignment targets from the artboard edges,
+  /// artboard center, AND every other visible layer's left/center/right & top/center/bottom!
+  ({List<double> xs, List<double> ys}) _collectAlignmentTargets({
+    required EditorState state,
+    required Set<String> excludeIds,
+    required Size canvasSize,
+    required double scaleFactor,
+  }) {
+    final xs = <double>[0.0, 0.5, 1.0];
+    final ys = <double>[0.0, 0.5, 1.0];
+    final invW = 1.0 / math.max(1.0, canvasSize.width);
+    final invH = 1.0 / math.max(1.0, canvasSize.height);
+
+    for (final other in state.layers) {
+      if (!other.visible || excludeIds.contains(other.id)) continue;
+      final oBox = _layerBoxSize(other, scaleFactor, canvasSize);
+      final oHalfW = (oBox.width * 0.5) * invW;
+      final oHalfH = (oBox.height * 0.5) * invH;
+      xs.add((other.x - oHalfW).clamp(0.0, 1.0).toDouble());
+      xs.add(other.x.clamp(0.0, 1.0).toDouble());
+      xs.add((other.x + oHalfW).clamp(0.0, 1.0).toDouble());
+      ys.add((other.y - oHalfH).clamp(0.0, 1.0).toDouble());
+      ys.add(other.y.clamp(0.0, 1.0).toDouble());
+      ys.add((other.y + oHalfH).clamp(0.0, 1.0).toDouble());
+    }
+    return (xs: xs, ys: ys);
+  }
+
+  double _snapThresholdForTarget(double t) {
+    if (t <= 0.002 || t >= 0.998) return 0.026; // Strong sticky hold at artboard borders!
+    if ((t - 0.5).abs() < 0.002) return 0.015;  // Crisp gentle center line
+    return 0.021;                                // Strong magnetic photo-to-photo attraction!
+  }
+
+  /// Smart Magnetic Snapping for Move: snaps left/center/right & top/center/bottom
+  /// against artboard borders (strong hold so elements don't slip out!), center,
+  /// AND adjacent/aligned sibling photos with crisp guide lines & haptic tick.
   Offset _applyMagneticSnap({
+    required EditorState state,
+    required Set<String> excludeIds,
     required double rawX,
     required double rawY,
     required Size boxSize,
     required Size canvasSize,
+    required double scaleFactor,
   }) {
-    const double threshold = 0.011;
     final halfW = (boxSize.width / 2.0) / math.max(1.0, canvasSize.width);
     final halfH = (boxSize.height / 2.0) / math.max(1.0, canvasSize.height);
 
-    double nx = rawX.clamp(0.02, 0.98);
-    double ny = rawY.clamp(0.02, 0.98);
+    double nx = rawX.clamp(0.02, 0.98).toDouble();
+    double ny = rawY.clamp(0.02, 0.98).toDouble();
 
-    bool sLeft = false;
-    bool sRight = false;
-    bool sCenterX = false;
-    bool sTop = false;
-    bool sBottom = false;
-    bool sCenterY = false;
+    final targets = _collectAlignmentTargets(
+      state: state,
+      excludeIds: excludeIds,
+      canvasSize: canvasSize,
+      scaleFactor: scaleFactor,
+    );
 
-    // Horizontal magnets: Left edge, Right edge, Center X
-    if ((nx - halfW).abs() < threshold) {
-      nx = halfW.clamp(0.02, 0.98);
-      sLeft = true;
-    } else if (((nx + halfW) - 1.0).abs() < threshold) {
-      nx = (1.0 - halfW).clamp(0.02, 0.98);
-      sRight = true;
-    } else if ((nx - 0.5).abs() < threshold) {
-      nx = 0.5;
-      sCenterX = true;
+    // Horizontal best match across [left, center, right] (covers aligned & side-by-side touching!)
+    double bestDx = double.infinity;
+    double? snapXVal;
+    for (final tx in targets.xs) {
+      final thresh = _snapThresholdForTarget(tx);
+      final dLeft = ((nx - halfW) - tx).abs();
+      if (dLeft < thresh && dLeft < bestDx) {
+        bestDx = dLeft;
+        snapXVal = (tx + halfW).clamp(0.02, 0.98).toDouble();
+      }
+      final dCenter = (nx - tx).abs();
+      if (dCenter < thresh && dCenter < bestDx) {
+        bestDx = dCenter;
+        snapXVal = tx.clamp(0.02, 0.98).toDouble();
+      }
+      final dRight = ((nx + halfW) - tx).abs();
+      if (dRight < thresh && dRight < bestDx) {
+        bestDx = dRight;
+        snapXVal = (tx - halfW).clamp(0.02, 0.98).toDouble();
+      }
+    }
+    if (snapXVal != null) {
+      nx = snapXVal;
     }
 
-    // Vertical magnets: Top edge, Bottom edge, Center Y
-    if ((ny - halfH).abs() < threshold) {
-      ny = halfH.clamp(0.02, 0.98);
-      sTop = true;
-    } else if (((ny + halfH) - 1.0).abs() < threshold) {
-      ny = (1.0 - halfH).clamp(0.02, 0.98);
-      sBottom = true;
-    } else if ((ny - 0.5).abs() < threshold) {
-      ny = 0.5;
-      sCenterY = true;
+    // Vertical best match across [top, center, bottom] (covers aligned & stacked touching!)
+    double bestDy = double.infinity;
+    double? snapYVal;
+    for (final ty in targets.ys) {
+      final thresh = _snapThresholdForTarget(ty);
+      final dTop = ((ny - halfH) - ty).abs();
+      if (dTop < thresh && dTop < bestDy) {
+        bestDy = dTop;
+        snapYVal = (ty + halfH).clamp(0.02, 0.98).toDouble();
+      }
+      final dCenter = (ny - ty).abs();
+      if (dCenter < thresh && dCenter < bestDy) {
+        bestDy = dCenter;
+        snapYVal = ty.clamp(0.02, 0.98).toDouble();
+      }
+      final dBottom = ((ny + halfH) - ty).abs();
+      if (dBottom < thresh && dBottom < bestDy) {
+        bestDy = dBottom;
+        snapYVal = (ty - halfH).clamp(0.02, 0.98).toDouble();
+      }
+    }
+    if (snapYVal != null) {
+      ny = snapYVal;
     }
 
-    final newlySnapped = (sLeft && !_snapLeftEdge) ||
-        (sRight && !_snapRightEdge) ||
-        (sCenterX && !_snapCenterX) ||
-        (sTop && !_snapTopEdge) ||
-        (sBottom && !_snapBottomEdge) ||
-        (sCenterY && !_snapCenterY);
-
-    if (newlySnapped) {
-      HapticFeedback.selectionClick();
+    // Collect EVERY matching X/Y line so dual-edge matches (e.g. same width photo above) glow together!
+    const double showTol = 0.004;
+    final matchedXs = <double>[];
+    for (final tx in targets.xs) {
+      if (((nx - halfW) - tx).abs() < showTol ||
+          (nx - tx).abs() < showTol ||
+          ((nx + halfW) - tx).abs() < showTol) {
+        matchedXs.add(tx);
+      }
+    }
+    final matchedYs = <double>[];
+    for (final ty in targets.ys) {
+      if (((ny - halfH) - ty).abs() < showTol ||
+          (ny - ty).abs() < showTol ||
+          ((ny + halfH) - ty).abs() < showTol) {
+        matchedYs.add(ty);
+      }
     }
 
-    if (sLeft != _snapLeftEdge ||
-        sRight != _snapRightEdge ||
-        sCenterX != _snapCenterX ||
-        sTop != _snapTopEdge ||
-        sBottom != _snapBottomEdge ||
-        sCenterY != _snapCenterY) {
-      setState(() {
-        _snapLeftEdge = sLeft;
-        _snapRightEdge = sRight;
-        _snapCenterX = sCenterX;
-        _snapTopEdge = sTop;
-        _snapBottomEdge = sBottom;
-        _snapCenterY = sCenterY;
-      });
-    }
-
+    _updateSnapGuides(matchedXs, matchedYs);
     return Offset(nx, ny);
   }
 
@@ -286,6 +377,22 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
     return Stack(
       children: [
+        // Full-bleed background tap catch -> tapping ANY empty grey workspace
+        // outside the artboard immediately dismisses selection, mini-bar & panel!
+        if (!isDrawMode)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () {
+                if (isInnerCropActive) {
+                  notifier.exitInnerCrop();
+                } else if (state.selectedLayerId != null) {
+                  notifier.selectLayer(null);
+                }
+              },
+            ),
+          ),
+
         LayoutBuilder(
           builder: (context, constraints) {
             const double workspacePad = 24.0;
@@ -326,12 +433,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         : 0.0));
 
             final selectedLayer = state.selectedLayer;
-            final hasAnySnap = _snapCenterX ||
-                _snapCenterY ||
-                _snapLeftEdge ||
-                _snapRightEdge ||
-                _snapTopEdge ||
-                _snapBottomEdge;
+            final hasAnySnap =
+                _snapGuideXs.isNotEmpty || _snapGuideYs.isNotEmpty;
 
             final Widget stage = SizedBox(
               width: stageW,
@@ -436,17 +539,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               child: CustomPaint(painter: _GridRulerPainter()),
                             ),
 
-                          // Magnetic Edge + Center snap guides
+                          // Smart Element-to-Element + Canvas Snap Guides
                           if (hasAnySnap)
                             IgnorePointer(
                               child: CustomPaint(
                                 painter: _MagneticSnapGuidesPainter(
-                                  centerX: _snapCenterX,
-                                  centerY: _snapCenterY,
-                                  leftEdge: _snapLeftEdge,
-                                  rightEdge: _snapRightEdge,
-                                  topEdge: _snapTopEdge,
-                                  bottomEdge: _snapBottomEdge,
+                                  guideXs: _snapGuideXs,
+                                  guideYs: _snapGuideYs,
                                 ),
                               ),
                             ),
@@ -523,14 +622,41 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               transformationController: _viewerController,
               panEnabled: !isDrawMode && !isInnerCropActive,
               scaleEnabled: !isDrawMode && !isInnerCropActive,
-              minScale: 0.5,
+              minScale: 0.42,
               maxScale: 4.5,
               boundaryMargin: const EdgeInsets.all(140),
               onInteractionUpdate: (_) {
                 final zoom = _viewerController.value.getMaxScaleOnAxis();
                 notifier.setZoom(zoom);
+                // Canva signature gesture: Pinch deeply inward -> Open Pages Overview!
+                if (zoom <= 0.62 &&
+                    !_pinchOverviewTriggered &&
+                    widget.onOpenPagesOverview != null) {
+                  _pinchOverviewTriggered = true;
+                  HapticFeedback.mediumImpact();
+                  _viewerController.value = Matrix4.identity();
+                  notifier.setZoom(1.0);
+                  widget.onOpenPagesOverview!.call();
+                }
               },
-              child: Center(child: stage),
+              onInteractionEnd: (_) {
+                _pinchOverviewTriggered = false;
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  if (isInnerCropActive) {
+                    notifier.exitInnerCrop();
+                  } else if (!isDrawMode && state.selectedLayerId != null) {
+                    notifier.selectLayer(null);
+                  }
+                },
+                child: SizedBox(
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  child: Center(child: stage),
+                ),
+              ),
             );
           },
         ),
@@ -596,6 +722,77 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ),
                   ],
                 ),
+              ),
+            ),
+          ),
+
+        // Canva-Style Floating Page Switcher Pill (bottom-right: 1/3 + Quick Add Page!)
+        if (!isInnerCropActive && widget.onOpenPagesOverview != null)
+          Positioned(
+            bottom: 12,
+            right: 14,
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.cardSurface(isDark).withValues(alpha: 0.95),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(color: AppColors.borderSubtle(isDark)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.onOpenPagesOverview!.call();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.auto_awesome_motion_rounded,
+                              size: 14.5, color: AppColors.primaryViolet),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${state.currentPageIndex + 1} / ${state.pageCount}',
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary(isDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 1,
+                    height: 18,
+                    color: AppColors.borderSubtle(isDark),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      notifier.addBlankPage();
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                      child: Icon(Icons.add_rounded,
+                          size: 16, color: AppColors.primaryViolet),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -893,10 +1090,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             .clamp(0.4, 5.0);
                         final delta = (details.globalPosition - _startFocal) / zoom;
                         final snapped = _applyMagneticSnap(
+                          state: ref.read(editorProvider),
+                          excludeIds: state.effectiveSelectedIds,
                           rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
                           rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,
                           boxSize: box,
                           canvasSize: canvasSize,
+                          scaleFactor: scaleFactor,
                         );
                         if (isMulti) {
                           notifier.moveSelectedLayersBy(
@@ -1004,30 +1204,55 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
             // 4 CORNER HANDLES + 4 ANCHORED EDGE HANDLES + ROTATE & REMOTE MOVE HANDLES
             if (!layer.locked && !isInnerCrop) ...[
-              // Corner Handles
+              // Corner Handles (Opposite corner stays 100% PINNED + smart alignment guides!)
               Positioned(
                 left: boxLeftInTotal - 18,
                 top: handlePadTop - 18,
-                child: _buildCornerResizeHandle(layer, canvasSize),
+                child: _buildCornerResizeHandle(
+                  layer,
+                  canvasSize,
+                  scaleFactor,
+                  cornerX: -1,
+                  cornerY: -1,
+                ),
               ),
               Positioned(
                 left: boxLeftInTotal + box.width - 18,
                 top: handlePadTop - 18,
-                child: _buildCornerResizeHandle(layer, canvasSize),
+                child: _buildCornerResizeHandle(
+                  layer,
+                  canvasSize,
+                  scaleFactor,
+                  cornerX: 1,
+                  cornerY: -1,
+                ),
               ),
               Positioned(
                 left: boxLeftInTotal - 18,
                 top: handlePadTop + box.height - 18,
-                child: _buildCornerResizeHandle(layer, canvasSize),
+                child: _buildCornerResizeHandle(
+                  layer,
+                  canvasSize,
+                  scaleFactor,
+                  cornerX: -1,
+                  cornerY: 1,
+                ),
               ),
               Positioned(
                 left: boxLeftInTotal + box.width - 18,
                 top: handlePadTop + box.height - 18,
-                child: _buildCornerResizeHandle(layer, canvasSize, primary: true),
+                child: _buildCornerResizeHandle(
+                  layer,
+                  canvasSize,
+                  scaleFactor,
+                  cornerX: 1,
+                  cornerY: 1,
+                  primary: true,
+                ),
               ),
 
-              // Anchored Edge Handles
-              if (supportsEdgeResize && box.width > 74 && box.height > 74) ...[
+              // Anchored One-Sided Edge Crop Handles
+              if (supportsEdgeResize && box.width > 44 && box.height > 44) ...[
                 Positioned(
                   left: boxLeftInTotal + box.width - 14,
                   top: handlePadTop + box.height / 2 - 18,
@@ -1149,10 +1374,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             .clamp(0.4, 5.0);
                         final delta = (details.globalPosition - _startFocal) / zoom;
                         final snapped = _applyMagneticSnap(
+                          state: ref.read(editorProvider),
+                          excludeIds: state.effectiveSelectedIds,
                           rawX: _baseLayerPos.dx + delta.dx / canvasSize.width,
                           rawY: _baseLayerPos.dy + delta.dy / canvasSize.height,
                           boxSize: box,
                           canvasSize: canvasSize,
+                          scaleFactor: scaleFactor,
                         );
                         if (isMulti) {
                           notifier.moveSelectedLayersBy(
@@ -1223,48 +1451,251 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final notifier = ref.read(editorProvider.notifier);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onPanStart: (_) {
+      onPanStart: (d) {
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
+        _edgeStartGlobalPos = d.globalPosition;
         _edgeStartWidth = layer.width;
         _edgeStartHeight = layer.height;
         _edgeStartX = layer.x;
         _edgeStartY = layer.y;
+        // Snapshot exact uncropped photo geometry in layer units so dragging
+        // ANY edge crops ONLY that side while keeping the opposite side frozen!
+        if (layer.type == LayerType.image) {
+          final pAspect = resolvedPhotoAspect(
+            layer.imagePath,
+            layer.imageAspectRatio,
+          );
+          final g0 = computeCanvaPhotoGeometry(
+            frameWidth: layer.width,
+            frameHeight: layer.height,
+            photoAspect: pAspect,
+            imageScale: layer.imageScale,
+            imageOffsetX: layer.imageOffsetX,
+            imageOffsetY: layer.imageOffsetY,
+          );
+          _edgeStartDrawnW = g0.drawnW;
+          _edgeStartDrawnH = g0.drawnH;
+          _edgeStartDx = g0.dx;
+          _edgeStartDy = g0.dy;
+        }
       },
       onPanUpdate: (d) {
+        final zoom =
+            _viewerController.value.getMaxScaleOnAxis().clamp(0.4, 5.0).toDouble();
         final denom = math.max(0.25, scaleFactor * layer.scale);
+        final rawDelta = (d.globalPosition - _edgeStartGlobalPos) / zoom;
+        final cosInv = math.cos(-layer.rotation);
+        final sinInv = math.sin(-layer.rotation);
+        final localDx = rawDelta.dx * cosInv - rawDelta.dy * sinInv;
+        final localDy = rawDelta.dx * sinInv + rawDelta.dy * cosInv;
+
+        final freshState = ref.read(editorProvider);
+        final targets = _collectAlignmentTargets(
+          state: freshState,
+          excludeIds: {layer.id},
+          canvasSize: canvasSize,
+          scaleFactor: scaleFactor,
+        );
+        const double showTol = 0.004;
+        final isUnrotated = layer.rotation.abs() < 0.03;
+
+        double finalW = _edgeStartWidth;
+        double finalH = _edgeStartHeight;
+        double finalX = _edgeStartX;
+        double finalY = _edgeStartY;
+
         if (horizontal) {
-          final prevW = _edgeStartWidth;
-          final nextW = (prevW + (d.delta.dx * sign) / denom).clamp(24.0, 1400.0);
-          final actualDeltaPx = (nextW - prevW) * denom;
-          _edgeStartWidth = nextW;
-          _edgeStartX = (_edgeStartX + (actualDeltaPx * sign * 0.5) / canvasSize.width)
-              .clamp(0.02, 0.98);
+          final rawW =
+              (_edgeStartWidth + (localDx * sign) / denom).clamp(24.0, 1400.0).toDouble();
+          finalW = rawW;
+
+          if (isUnrotated) {
+            final startHalfW =
+                (_edgeStartWidth * denom * 0.5) / math.max(1.0, canvasSize.width);
+            final anchorEdge =
+                sign > 0 ? (_edgeStartX - startHalfW) : (_edgeStartX + startHalfW);
+            final rawSpanNorm = (rawW * denom) / math.max(1.0, canvasSize.width);
+            final draggedEdge =
+                sign > 0 ? (anchorEdge + rawSpanNorm) : (anchorEdge - rawSpanNorm);
+
+            double bestDist = double.infinity;
+            double? bestTarget;
+            for (final tx in targets.xs) {
+              final thresh = (tx <= 0.002 || tx >= 0.998) ? 0.024 : 0.019;
+              final dist = (draggedEdge - tx).abs();
+              if (dist < thresh && dist < bestDist) {
+                final candSpan = sign > 0 ? (tx - anchorEdge) : (anchorEdge - tx);
+                if (candSpan > 0.04) {
+                  bestDist = dist;
+                  bestTarget = tx;
+                }
+              }
+            }
+            if (bestTarget != null) {
+              final candSpan =
+                  sign > 0 ? (bestTarget - anchorEdge) : (anchorEdge - bestTarget);
+              finalW = ((candSpan * canvasSize.width) / denom)
+                  .clamp(24.0, 1400.0)
+                  .toDouble();
+            }
+          }
+
+          final shiftLocalX = (finalW - _edgeStartWidth) * 0.5 * sign;
+          final cosR = math.cos(layer.rotation);
+          final sinR = math.sin(layer.rotation);
+          finalX = (_edgeStartX + (shiftLocalX * cosR * denom) / canvasSize.width)
+              .clamp(0.02, 0.98)
+              .toDouble();
+          finalY = (_edgeStartY + (shiftLocalX * sinR * denom) / canvasSize.height)
+              .clamp(0.02, 0.98)
+              .toDouble();
+
+          if (isUnrotated) {
+            final finalHalfW =
+                (finalW * denom * 0.5) / math.max(1.0, canvasSize.width);
+            final finalLeft = finalX - finalHalfW;
+            final finalRight = finalX + finalHalfW;
+            final matchedXs = <double>[];
+            for (final tx in targets.xs) {
+              if ((finalLeft - tx).abs() < showTol ||
+                  (finalRight - tx).abs() < showTol) {
+                matchedXs.add(tx);
+              }
+            }
+            _updateSnapGuides(matchedXs, const []);
+          }
+        } else {
+          final rawH =
+              (_edgeStartHeight + (localDy * sign) / denom).clamp(24.0, 1400.0).toDouble();
+          finalH = rawH;
+
+          if (isUnrotated) {
+            final startHalfH =
+                (_edgeStartHeight * denom * 0.5) / math.max(1.0, canvasSize.height);
+            final anchorEdge =
+                sign > 0 ? (_edgeStartY - startHalfH) : (_edgeStartY + startHalfH);
+            final rawSpanNorm = (rawH * denom) / math.max(1.0, canvasSize.height);
+            final draggedEdge =
+                sign > 0 ? (anchorEdge + rawSpanNorm) : (anchorEdge - rawSpanNorm);
+
+            double bestDist = double.infinity;
+            double? bestTarget;
+            for (final ty in targets.ys) {
+              final thresh = (ty <= 0.002 || ty >= 0.998) ? 0.024 : 0.019;
+              final dist = (draggedEdge - ty).abs();
+              if (dist < thresh && dist < bestDist) {
+                final candSpan = sign > 0 ? (ty - anchorEdge) : (anchorEdge - ty);
+                if (candSpan > 0.04) {
+                  bestDist = dist;
+                  bestTarget = ty;
+                }
+              }
+            }
+            if (bestTarget != null) {
+              final candSpan =
+                  sign > 0 ? (bestTarget - anchorEdge) : (anchorEdge - bestTarget);
+              finalH = ((candSpan * canvasSize.height) / denom)
+                  .clamp(24.0, 1400.0)
+                  .toDouble();
+            }
+          }
+
+          final shiftLocalY = (finalH - _edgeStartHeight) * 0.5 * sign;
+          final cosR = math.cos(layer.rotation);
+          final sinR = math.sin(layer.rotation);
+          finalX = (_edgeStartX + (-shiftLocalY * sinR * denom) / canvasSize.width)
+              .clamp(0.02, 0.98)
+              .toDouble();
+          finalY = (_edgeStartY + (shiftLocalY * cosR * denom) / canvasSize.height)
+              .clamp(0.02, 0.98)
+              .toDouble();
+
+          if (isUnrotated) {
+            final finalHalfH =
+                (finalH * denom * 0.5) / math.max(1.0, canvasSize.height);
+            final finalTop = finalY - finalHalfH;
+            final finalBottom = finalY + finalHalfH;
+            final matchedYs = <double>[];
+            for (final ty in targets.ys) {
+              if ((finalTop - ty).abs() < showTol ||
+                  (finalBottom - ty).abs() < showTol) {
+                matchedYs.add(ty);
+              }
+            }
+            _updateSnapGuides(const [], matchedYs);
+          }
+        }
+
+        // True Canva One-Sided Photo Crop Compensation:
+        // Keep the photo pixels FROZEN on screen while the single dragged edge trims/reveals!
+        if (layer.type == LayerType.image) {
+          final pAspect = resolvedPhotoAspect(
+            layer.imagePath,
+            layer.imageAspectRatio,
+          ).clamp(0.15, 6.0);
+          final frameAspect1 = finalW / math.max(1.0, finalH);
+          final coverW1 = pAspect > frameAspect1 ? finalH * pAspect : finalW;
+          final coverH1 = pAspect > frameAspect1 ? finalH : finalW / pAspect;
+
+          final scaleW = _edgeStartDrawnW / math.max(1.0, coverW1);
+          final scaleH = _edgeStartDrawnH / math.max(1.0, coverH1);
+          final nextImageScale = math
+              .max(1.0, math.max(scaleW, scaleH))
+              .clamp(1.0, 5.0)
+              .toDouble();
+          final drawnW1 = coverW1 * nextImageScale;
+          final drawnH1 = coverH1 * nextImageScale;
+
+          final shiftLocalX =
+              horizontal ? (finalW - _edgeStartWidth) * 0.5 * sign : 0.0;
+          final shiftLocalY =
+              horizontal ? 0.0 : (finalH - _edgeStartHeight) * 0.5 * sign;
+
+          final maxDx1 = math.max(0.0, (drawnW1 - finalW) / 2.0);
+          final maxDy1 = math.max(0.0, (drawnH1 - finalH) / 2.0);
+          final targetDx = (_edgeStartDx - shiftLocalX).clamp(-maxDx1, maxDx1).toDouble();
+          final targetDy = (_edgeStartDy - shiftLocalY).clamp(-maxDy1, maxDy1).toDouble();
+
+          final nextOffsetX = finalW > 0 ? targetDx / finalW : 0.0;
+          final nextOffsetY = finalH > 0 ? targetDy / finalH : 0.0;
+
           notifier.updateLayer(
             layer.id,
-            (l) => l.copyWith(width: nextW, x: _edgeStartX),
+            (l) => l.copyWith(
+              width: finalW,
+              height: finalH,
+              x: finalX,
+              y: finalY,
+              imageScale: nextImageScale,
+              imageOffsetX: nextOffsetX,
+              imageOffsetY: nextOffsetY,
+            ),
             commit: false,
           );
         } else {
-          final prevH = _edgeStartHeight;
-          final nextH = (prevH + (d.delta.dy * sign) / denom).clamp(24.0, 1400.0);
-          final actualDeltaPx = (nextH - prevH) * denom;
-          _edgeStartHeight = nextH;
-          _edgeStartY = (_edgeStartY + (actualDeltaPx * sign * 0.5) / canvasSize.height)
-              .clamp(0.02, 0.98);
           notifier.updateLayer(
             layer.id,
-            (l) => l.copyWith(height: nextH, y: _edgeStartY),
+            (l) => l.copyWith(
+              width: finalW,
+              height: finalH,
+              x: finalX,
+              y: finalY,
+            ),
             commit: false,
           );
         }
       },
       onPanEnd: (_) {
+        _clearSnapGuides();
         setState(() => _isResizingHandle = false);
         notifier.commitTransientEdit('Resize Frame');
       },
-      onPanCancel: () => setState(() => _isResizingHandle = false),
+      onPanCancel: () {
+        _clearSnapGuides();
+        setState(() => _isResizingHandle = false);
+      },
       child: Container(
         width: horizontal ? 28 : 36,
         height: horizontal ? 36 : 28,
@@ -1284,7 +1715,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
   Widget _buildCornerResizeHandle(
     EditorLayer layer,
-    Size canvasSize, {
+    Size canvasSize,
+    double scaleFactor, {
+    required int cornerX,
+    required int cornerY,
     bool primary = false,
   }) {
     final notifier = ref.read(editorProvider.notifier);
@@ -1294,31 +1728,168 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
-        _layerGlobalCenter = _computeLayerGlobalCenter(layer, canvasSize);
+
+        // Pin the OPPOSITE corner rock-solid on the canvas (Canva / Figma behavior!)
+        final startBox = _layerBoxSize(layer, scaleFactor, canvasSize);
+        final startHalfW = startBox.width * 0.5;
+        final startHalfH = startBox.height * 0.5;
+        final startCenterPx = Offset(
+          layer.x * canvasSize.width,
+          layer.y * canvasSize.height,
+        );
+        final localAnchor = Offset(-cornerX * startHalfW, -cornerY * startHalfH);
+        final cosR = math.cos(layer.rotation);
+        final sinR = math.sin(layer.rotation);
+        final rotAnchor = Offset(
+          localAnchor.dx * cosR - localAnchor.dy * sinR,
+          localAnchor.dx * sinR + localAnchor.dy * cosR,
+        );
+        _cornerAnchorCanvasPx = startCenterPx + rotAnchor;
+
+        final boxRO =
+            _artboardBoxKey.currentContext?.findRenderObject() as RenderBox?;
+        _cornerAnchorGlobalPx = boxRO != null
+            ? boxRO.localToGlobal(_cornerAnchorCanvasPx)
+            : _computeLayerGlobalCenter(layer, canvasSize);
+
         _handleStartDist = math.max(
-          20.0,
-          (details.globalPosition - _layerGlobalCenter).distance,
+          24.0,
+          (details.globalPosition - _cornerAnchorGlobalPx).distance,
         );
         _handleStartScale = layer.scale;
       },
       onPanUpdate: (details) {
         final dist = math.max(
-          14.0,
-          (details.globalPosition - _layerGlobalCenter).distance,
+          16.0,
+          (details.globalPosition - _cornerAnchorGlobalPx).distance,
         );
-        final nextScale =
-            (_handleStartScale * (dist / _handleStartDist)).clamp(0.15, 6.0);
+        final rawScale =
+            (_handleStartScale * (dist / _handleStartDist)).clamp(0.15, 6.0).toDouble();
+
+        final baseBox = _layerBoxSize(
+          layer.copyWith(scale: 1.0),
+          scaleFactor,
+          canvasSize,
+        );
+        final invW = 1.0 / math.max(1.0, canvasSize.width);
+        final invH = 1.0 / math.max(1.0, canvasSize.height);
+        final cosR = math.cos(layer.rotation);
+        final sinR = math.sin(layer.rotation);
+
+        Offset centerNormForScale(double sc) {
+          final b = _layerBoxSize(
+            layer.copyWith(scale: sc),
+            scaleFactor,
+            canvasSize,
+          );
+          final hW = b.width * 0.5;
+          final hH = b.height * 0.5;
+          final localOff = Offset(cornerX * hW, cornerY * hH);
+          final rotOff = Offset(
+            localOff.dx * cosR - localOff.dy * sinR,
+            localOff.dx * sinR + localOff.dy * cosR,
+          );
+          final cPx = _cornerAnchorCanvasPx + rotOff;
+          return Offset(cPx.dx * invW, cPx.dy * invH);
+        }
+
+        double snappedScale = rawScale;
+        final isUnrotated = layer.rotation.abs() < 0.03;
+
+        if (isUnrotated) {
+          final freshState = ref.read(editorProvider);
+          final targets = _collectAlignmentTargets(
+            state: freshState,
+            excludeIds: {layer.id},
+            canvasSize: canvasSize,
+            scaleFactor: scaleFactor,
+          );
+          final anchorXNorm = _cornerAnchorCanvasPx.dx * invW;
+          final anchorYNorm = _cornerAnchorCanvasPx.dy * invH;
+          final rawSpanX = (baseBox.width * rawScale) * invW;
+          final rawSpanY = (baseBox.height * rawScale) * invH;
+          final movingX = cornerX > 0
+              ? (anchorXNorm + rawSpanX)
+              : (anchorXNorm - rawSpanX);
+          final movingY = cornerY > 0
+              ? (anchorYNorm + rawSpanY)
+              : (anchorYNorm - rawSpanY);
+
+          double bestErr = double.infinity;
+
+          for (final tx in targets.xs) {
+            final thresh = (tx <= 0.002 || tx >= 0.998) ? 0.022 : 0.018;
+            final err = (movingX - tx).abs();
+            if (err < thresh && err < bestErr) {
+              final spanX = cornerX > 0 ? (tx - anchorXNorm) : (anchorXNorm - tx);
+              if (spanX > 0.04) {
+                final cand =
+                    (spanX * canvasSize.width) / math.max(1.0, baseBox.width);
+                if (cand >= 0.15 && cand <= 6.0) {
+                  bestErr = err;
+                  snappedScale = cand;
+                }
+              }
+            }
+          }
+          for (final ty in targets.ys) {
+            final thresh = (ty <= 0.002 || ty >= 0.998) ? 0.022 : 0.018;
+            final err = (movingY - ty).abs();
+            if (err < thresh && err < bestErr) {
+              final spanY = cornerY > 0 ? (ty - anchorYNorm) : (anchorYNorm - ty);
+              if (spanY > 0.04) {
+                final cand =
+                    (spanY * canvasSize.height) / math.max(1.0, baseBox.height);
+                if (cand >= 0.15 && cand <= 6.0) {
+                  bestErr = err;
+                  snappedScale = cand;
+                }
+              }
+            }
+          }
+
+          // Light up ALL aligned guide lines matching the final resized box edges!
+          final finalCenter = centerNormForScale(snappedScale);
+          final finalHalfW = (baseBox.width * snappedScale * 0.5) * invW;
+          final finalHalfH = (baseBox.height * snappedScale * 0.5) * invH;
+          const double showTol = 0.004;
+          final matchedXs = <double>[];
+          for (final tx in targets.xs) {
+            if (((finalCenter.dx - finalHalfW) - tx).abs() < showTol ||
+                ((finalCenter.dx + finalHalfW) - tx).abs() < showTol) {
+              matchedXs.add(tx);
+            }
+          }
+          final matchedYs = <double>[];
+          for (final ty in targets.ys) {
+            if (((finalCenter.dy - finalHalfH) - ty).abs() < showTol ||
+                ((finalCenter.dy + finalHalfH) - ty).abs() < showTol) {
+              matchedYs.add(ty);
+            }
+          }
+          _updateSnapGuides(matchedXs, matchedYs);
+        }
+
+        final nextCenter = centerNormForScale(snappedScale);
         notifier.updateLayer(
           layer.id,
-          (l) => l.copyWith(scale: nextScale),
+          (l) => l.copyWith(
+            scale: snappedScale,
+            x: nextCenter.dx.clamp(0.02, 0.98).toDouble(),
+            y: nextCenter.dy.clamp(0.02, 0.98).toDouble(),
+          ),
           commit: false,
         );
       },
       onPanEnd: (_) {
+        _clearSnapGuides();
         setState(() => _isResizingHandle = false);
         notifier.commitTransientEdit('Resize Layer');
       },
-      onPanCancel: () => setState(() => _isResizingHandle = false),
+      onPanCancel: () {
+        _clearSnapGuides();
+        setState(() => _isResizingHandle = false);
+      },
       child: Container(
         width: 36,
         height: 36,
@@ -1473,15 +2044,44 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     const double barW = 264.0;
     const double barH = 42.0;
 
+    final halfW = box.width / 2;
     final halfH = box.height / 2;
+    final elemTop = cy - halfH;
+    final elemBottomWithHandles = cy + halfH + 58.0;
+
+    // 1. Smart Vertical Opposite-Side Flip:
+    // - Near TOP edge -> flip cleanly to the OPPOSITE (BOTTOM) side!
+    // - Near BOTTOM edge -> flip cleanly to the OPPOSITE (TOP) side!
+    // - Middle -> place neatly above the element (or in top clear margin).
     double autoTop;
-    if (layer.y < 0.65 || (cy - halfH - barH - 14) < padY + 6) {
-      autoTop = 2.0; // Cleanly outside the white canvas at the top!
+    if (layer.y < 0.40 || (layer.y <= 0.52 && elemTop < padY + barH + 8)) {
+      final belowPos = elemBottomWithHandles + 8.0;
+      autoTop = belowPos + barH <= stageH - 2.0
+          ? belowPos
+          : (stageH - barH - 2.0);
     } else {
-      autoTop = cy - halfH - barH - 14;
+      final abovePos = elemTop - barH - 14.0;
+      autoTop = abovePos >= 2.0 ? abovePos : 2.0;
     }
 
-    final double left = (cx - barW / 2 + _miniBarDragOffset.dx)
+    // 2. Smart Horizontal Opposite-Side Flip:
+    // - Near RIGHT edge -> flip cleanly to the OPPOSITE (LEFT) side!
+    // - Near LEFT edge -> flip cleanly to the OPPOSITE (RIGHT) side!
+    // - Horizontally centered -> center above/below the element.
+    double autoLeft;
+    if (layer.x > 0.62 || (cx + halfW) > padX + canvasSize.width - 12.0) {
+      final clearLeft = (cx - halfW) - barW - 10.0;
+      autoLeft = clearLeft >= 6.0 ? clearLeft : 6.0;
+    } else if (layer.x < 0.38 || (cx - halfW) < padX + 12.0) {
+      final clearRight = (cx + halfW) + 10.0;
+      autoLeft = clearRight + barW <= stageW - 6.0
+          ? clearRight
+          : (stageW - barW - 6.0);
+    } else {
+      autoLeft = cx - barW / 2;
+    }
+
+    final double left = (autoLeft + _miniBarDragOffset.dx)
         .clamp(4.0, math.max(4.0, stageW - barW - 4.0))
         .toDouble();
     final double top = (autoTop + _miniBarDragOffset.dy)
@@ -1491,9 +2091,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     return Positioned(
       left: left,
       top: top,
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {}, // Absorb taps on pill padding so empty-canvas tap doesn't fire through it
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
           height: barH,
           padding: const EdgeInsets.symmetric(horizontal: 5),
           decoration: BoxDecoration(
@@ -1627,6 +2230,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -1926,73 +2530,97 @@ class _GridRulerPainter extends CustomPainter {
 }
 
 class _MagneticSnapGuidesPainter extends CustomPainter {
-  final bool centerX;
-  final bool centerY;
-  final bool leftEdge;
-  final bool rightEdge;
-  final bool topEdge;
-  final bool bottomEdge;
+  final List<double> guideXs;
+  final List<double> guideYs;
 
   const _MagneticSnapGuidesPainter({
-    required this.centerX,
-    required this.centerY,
-    required this.leftEdge,
-    required this.rightEdge,
-    required this.topEdge,
-    required this.bottomEdge,
+    required this.guideXs,
+    required this.guideYs,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final centerPaint = Paint()
-      ..color = AppColors.secondaryTeal
-      ..strokeWidth = 1.6;
-    final edgePaint = Paint()
-      ..color = AppColors.primaryPink
-      ..strokeWidth = 3.0;
-
-    if (centerX) {
-      canvas.drawLine(
-        Offset(size.width / 2, 0),
-        Offset(size.width / 2, size.height),
-        centerPaint,
-      );
-    }
-    if (centerY) {
-      canvas.drawLine(
-        Offset(0, size.height / 2),
-        Offset(size.width, size.height / 2),
-        centerPaint,
-      );
-    }
-    if (leftEdge) {
-      canvas.drawLine(Offset(1.5, 0), Offset(1.5, size.height), edgePaint);
-    }
-    if (rightEdge) {
-      canvas.drawLine(
-        Offset(size.width - 1.5, 0),
-        Offset(size.width - 1.5, size.height),
-        edgePaint,
-      );
-    }
-    if (topEdge) {
-      canvas.drawLine(Offset(0, 1.5), Offset(size.width, 1.5), edgePaint);
-    }
-    if (bottomEdge) {
-      canvas.drawLine(
-        Offset(0, size.height - 1.5),
-        Offset(size.width, size.height - 1.5),
-        edgePaint,
-      );
+  void _drawDashedLine(
+    Canvas canvas,
+    Offset start,
+    Offset end,
+    Paint paint, {
+    double dash = 6.0,
+    double gap = 4.0,
+  }) {
+    final total = (end - start).distance;
+    if (total <= 0) return;
+    final dir = (end - start) / total;
+    double d = 0.0;
+    while (d < total) {
+      final segEnd = math.min(d + dash, total);
+      canvas.drawLine(start + dir * d, start + dir * segEnd, paint);
+      d += dash + gap;
     }
   }
 
   @override
+  void paint(Canvas canvas, Size size) {
+    final haloPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.72)
+      ..strokeWidth = 3.2;
+    final borderPaint = Paint()
+      ..color = AppColors.primaryPink
+      ..strokeWidth = 2.6;
+    final centerPaint = Paint()
+      ..color = AppColors.secondaryTeal
+      ..strokeWidth = 1.6;
+    final alignPaint = Paint()
+      ..color = const Color(0xFFFF2E93)
+      ..strokeWidth = 1.7;
+
+    for (final nx in guideXs) {
+      final isBorder = nx <= 0.002 || nx >= 0.998;
+      final isCenter = (nx - 0.5).abs() < 0.002;
+      final x = isBorder
+          ? (nx <= 0.002 ? 1.5 : size.width - 1.5)
+          : nx * size.width;
+      final start = Offset(x, 0);
+      final end = Offset(x, size.height);
+      if (isBorder) {
+        canvas.drawLine(start, end, borderPaint);
+      } else if (isCenter) {
+        canvas.drawLine(start, end, haloPaint);
+        _drawDashedLine(canvas, start, end, centerPaint);
+      } else {
+        canvas.drawLine(start, end, haloPaint);
+        _drawDashedLine(canvas, start, end, alignPaint, dash: 7.0, gap: 4.0);
+      }
+    }
+
+    for (final ny in guideYs) {
+      final isBorder = ny <= 0.002 || ny >= 0.998;
+      final isCenter = (ny - 0.5).abs() < 0.002;
+      final y = isBorder
+          ? (ny <= 0.002 ? 1.5 : size.height - 1.5)
+          : ny * size.height;
+      final start = Offset(0, y);
+      final end = Offset(size.width, y);
+      if (isBorder) {
+        canvas.drawLine(start, end, borderPaint);
+      } else if (isCenter) {
+        canvas.drawLine(start, end, haloPaint);
+        _drawDashedLine(canvas, start, end, centerPaint);
+      } else {
+        canvas.drawLine(start, end, haloPaint);
+        _drawDashedLine(canvas, start, end, alignPaint, dash: 7.0, gap: 4.0);
+      }
+    }
+  }
+
+  bool _sameList(List<double> a, List<double> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if ((a[i] - b[i]).abs() > 0.0005) return false;
+    }
+    return true;
+  }
+
+  @override
   bool shouldRepaint(covariant _MagneticSnapGuidesPainter oldDelegate) =>
-      oldDelegate.centerX != centerX ||
-      oldDelegate.centerY != centerY ||
-      oldDelegate.leftEdge != leftEdge ||
-      oldDelegate.rightEdge != rightEdge ||
-      oldDelegate.topEdge != topEdge ||
-      oldDelegate.bottomEdge != bottomEdge;
+      !_sameList(oldDelegate.guideXs, guideXs) ||
+      !_sameList(oldDelegate.guideYs, guideYs);
 }

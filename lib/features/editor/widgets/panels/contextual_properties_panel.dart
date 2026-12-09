@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import '../../../../core/utils/image_helper.dart';
 import '../../../../shared/widgets/color_picker_sheet.dart';
 import '../../models/editor_layer.dart';
 import '../../providers/custom_assets_provider.dart';
+import '../../providers/custom_fonts_provider.dart';
 import '../../providers/editor_provider.dart';
 import '../layer_renderer.dart';
 import 'background_panel.dart';
@@ -51,9 +53,66 @@ class _ContextualPropertiesPanelState
   String _selectionCategory = 'page';
   int _subTab = 0;
 
-  // Text font search & language filter
-  int _fontGroup = 0; // 0: Arabic, 1: English, 2: All
+  // Text font search & language filter (0: Arabic, 1: English, 2: All, 3: My Fonts)
+  int _fontGroup = 0;
   String _fontQuery = '';
+  bool _importingFont = false;
+
+  Future<void> _importCustomFont(EditorLayer layer, AppStrings s) async {
+    if (_importingFont) return;
+    setState(() => _importingFont = true);
+    try {
+      // Use FileType.any so Android OEM file pickers never grey out .ttf/.otf files!
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        allowMultiple: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final paths = result.files
+          .map((f) => f.path)
+          .whereType<String>()
+          .toList();
+      final added =
+          await ref.read(customFontsProvider.notifier).importFontFiles(paths);
+      if (!mounted) return;
+      if (added.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              s.isAr
+                  ? 'يرجى اختيار ملف خط بصيغة .ttf أو .otf'
+                  : 'Please pick a .ttf or .otf font file',
+            ),
+          ),
+        );
+      } else {
+        HapticFeedback.mediumImpact();
+        ref.read(editorProvider.notifier).updateLayer(
+              layer.id,
+              (l) => l.copyWith(fontFamily: added.first.familyName),
+            );
+        setState(() => _fontGroup = 3);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              s.isAr
+                  ? 'تم استيراد ${added.length} خط وحفظه في خطوطك!'
+                  : 'Imported ${added.length} custom font(s)!',
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not import font: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importingFont = false);
+    }
+  }
 
   // Image tonal adjustment selected slider index
   int _imgAdjIdx = 0;
@@ -280,96 +339,209 @@ class _ContextualPropertiesPanelState
 
   Widget _buildTextFontsTab(
       EditorNotifier notifier, EditorLayer layer, AppStrings s) {
-    final source = _fontGroup == 0
-        ? arabicFontCatalog
-        : _fontGroup == 1
-            ? latinFontCatalog
-            : pixoraFontCatalog;
-    final filtered = _fontQuery.trim().isEmpty
-        ? source
-        : source
-            .where((f) => f.toLowerCase().contains(_fontQuery.trim().toLowerCase()))
-            .toList();
+    final customFonts = ref.watch(customFontsProvider);
+    final q = _fontQuery.trim().toLowerCase();
+
+    final List<({String family, String label, String? customId})> entries = [];
+    if (_fontGroup == 3 || _fontGroup == 2) {
+      for (final cf in customFonts) {
+        if (q.isEmpty || cf.displayName.toLowerCase().contains(q)) {
+          entries.add((
+            family: cf.familyName,
+            label: cf.displayName,
+            customId: cf.id,
+          ));
+        }
+      }
+    }
+    if (_fontGroup != 3) {
+      final source = _fontGroup == 0
+          ? arabicFontCatalog
+          : _fontGroup == 1
+              ? latinFontCatalog
+              : pixoraFontCatalog;
+      for (final f in source) {
+        if (q.isEmpty || f.toLowerCase().contains(q)) {
+          final isArFont = arabicFontCatalog.contains(f);
+          entries.add((
+            family: f,
+            label: isArFont && s.isAr ? 'وردة • $f' : f,
+            customId: null,
+          ));
+        }
+      }
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            _smallTabChip(s.isAr ? 'عربي' : 'Arabic', _fontGroup == 0,
-                () => setState(() => _fontGroup = 0)),
-            const SizedBox(width: 4),
-            _smallTabChip(s.isAr ? 'إنجليزي' : 'Latin', _fontGroup == 1,
-                () => setState(() => _fontGroup = 1)),
-            const SizedBox(width: 4),
-            _smallTabChip(s.all, _fontGroup == 2,
-                () => setState(() => _fontGroup = 2)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: SizedBox(
-                height: 30,
-                child: TextField(
-                  onChanged: (v) => setState(() => _fontQuery = v),
-                  style: const TextStyle(fontSize: 11.5),
-                  decoration: InputDecoration(
-                    hintText: s.search,
-                    prefixIcon: const Icon(Icons.search_rounded, size: 15),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                    filled: true,
-                    fillColor: AppColors.chipFill(_isDark),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(99),
-                      borderSide: BorderSide.none,
-                    ),
+        // Font category pills + Import TTF/OTF Font button
+        SizedBox(
+          height: 30,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              GestureDetector(
+                onTap: _importingFont ? null : () => _importCustomFont(layer, s),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_importingFont)
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: Colors.white,
+                          ),
+                        )
+                      else
+                        const Icon(Icons.upload_file_rounded,
+                            size: 13.5, color: Colors.white),
+                      const SizedBox(width: 4),
+                      Text(
+                        s.isAr ? '+ استيراد خط' : '+ Import Font',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 54,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: filtered.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, idx) {
-              final family = filtered[idx];
-              final active = layer.fontFamily == family;
-              final isArFont = arabicFontCatalog.contains(family);
-              return GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                  decoration: BoxDecoration(
-                    gradient: active ? AppColors.primaryGradient : null,
-                    color: active ? null : AppColors.chipFill(_isDark),
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(
-                      color: active
-                          ? AppColors.primaryViolet
-                          : AppColors.borderSubtle(_isDark),
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    isArFont && s.isAr ? 'وردة • $family' : family,
-                    style: resolvePixoraFont(
-                      family,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: active ? Colors.white : AppColors.textPrimary(_isDark),
-                    ),
-                  ),
-                ),
-              );
-            },
+              const SizedBox(width: 6),
+              _smallTabChip(
+                s.isAr
+                    ? 'خطوطي (${customFonts.length})'
+                    : 'My Fonts (${customFonts.length})',
+                _fontGroup == 3,
+                () => setState(() => _fontGroup = 3),
+              ),
+              const SizedBox(width: 4),
+              _smallTabChip(s.isAr ? 'عربي' : 'Arabic', _fontGroup == 0,
+                  () => setState(() => _fontGroup = 0)),
+              const SizedBox(width: 4),
+              _smallTabChip(s.isAr ? 'إنجليزي' : 'Latin', _fontGroup == 1,
+                  () => setState(() => _fontGroup = 1)),
+              const SizedBox(width: 4),
+              _smallTabChip(s.all, _fontGroup == 2,
+                  () => setState(() => _fontGroup = 2)),
+            ],
           ),
         ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 30,
+          child: TextField(
+            onChanged: (v) => setState(() => _fontQuery = v),
+            style: TextStyle(fontSize: 11.5, color: AppColors.textPrimary(_isDark)),
+            decoration: InputDecoration(
+              hintText: s.isAr ? 'ابحث في الخطوط…' : s.search,
+              prefixIcon: const Icon(Icons.search_rounded, size: 15),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              filled: true,
+              fillColor: AppColors.chipFill(_isDark),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(99),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (entries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              _fontGroup == 3
+                  ? (s.isAr
+                      ? 'اضغط «+ استيراد خط» لاختيار ملفات خطوط (.ttf / .otf) من جهازك وحفظها دائماً'
+                      : 'Tap "+ Import Font" to load .ttf / .otf fonts permanently')
+                  : (s.isAr ? 'لا توجد خطوط مطابقة' : 'No matching fonts'),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark)),
+            ),
+          )
+        else
+          SizedBox(
+            height: 54,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: entries.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                final item = entries[idx];
+                final active = layer.fontFamily == item.family;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        notifier.updateLayer(
+                            layer.id, (l) => l.copyWith(fontFamily: item.family));
+                      },
+                      child: Container(
+                        height: 52,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          gradient: active ? AppColors.primaryGradient : null,
+                          color: active ? null : AppColors.chipFill(_isDark),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: active
+                                ? AppColors.primaryViolet
+                                : AppColors.borderSubtle(_isDark),
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          item.label,
+                          style: resolvePixoraFont(
+                            item.family,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: active
+                                ? Colors.white
+                                : AppColors.textPrimary(_isDark),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (item.customId != null && _fontGroup == 3)
+                      Positioned(
+                        top: -4,
+                        right: -4,
+                        child: GestureDetector(
+                          onTap: () => ref
+                              .read(customFontsProvider.notifier)
+                              .removeFont(item.customId!),
+                          child: Container(
+                            width: 18,
+                            height: 18,
+                            decoration: const BoxDecoration(
+                              color: AppColors.danger,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close_rounded,
+                                size: 12, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
       ],
     );
   }
@@ -639,38 +811,264 @@ class _ContextualPropertiesPanelState
     EditorLayer layer,
     AppStrings s,
   ) {
+    final activeFx = layer.textEffect != 'none'
+        ? layer.textEffect
+        : layer.hasGlow
+            ? 'neon'
+            : layer.extrude3d
+                ? 'extrude3d'
+                : layer.hasShadow
+                    ? 'shadow'
+                    : 'none';
+
+    final effects = [
+      ('none', s.isAr ? 'بدون' : 'None', Icons.block_rounded, false, 0xFF000000),
+      ('neon', s.isAr ? 'نيون' : 'Neon', Icons.bolt_rounded, true, 0xFFFF2EE6),
+      ('shadow', s.isAr ? 'ظل' : 'Shadow', Icons.layers_rounded, true, 0xFF1A1625),
+      ('lift', s.isAr ? 'بروز ناعم' : 'Lift', Icons.blur_on_rounded, false, 0xFF000000),
+      ('hollow', s.isAr ? 'مفرّغ' : 'Hollow', Icons.text_fields_rounded, false, 0xFF7C3AED),
+      ('splice', s.isAr ? 'سبلايس' : 'Splice', Icons.filter_none_rounded, true, 0xFFA855F7),
+      ('echo', s.isAr ? 'صدى' : 'Echo', Icons.dynamic_feed_rounded, true, 0xFF7C3AED),
+      ('glitch', s.isAr ? 'جليتش' : 'Glitch', Icons.broken_image_outlined, false, 0xFF00F0FF),
+      ('extrude3d', s.isAr ? '3D بارز' : '3D Block', Icons.view_in_ar_rounded, true, 0xFF4C1D95),
+      ('retro', s.isAr ? 'ريترو' : 'Retro', Icons.auto_fix_high_rounded, true, 0xFFF59E0B),
+      ('doubleOutline', s.isAr ? 'حدود مزدوجة' : 'Sticker', Icons.border_style_rounded, true, 0xFF7C3AED),
+    ];
+
+    final activeInfo = effects.firstWhere(
+      (e) => e.$1 == activeFx,
+      orElse: () => effects.first,
+    );
+    final supportsColor = activeInfo.$4;
+
+    const neonPalette = <Color>[
+      Color(0xFFFF2EE6), // Hot Neon Pink
+      Color(0xFF00F0FF), // Electric Cyan
+      Color(0xFF7C3AED), // Laser Violet
+      Color(0xFF39FF14), // Neon Lime
+      Color(0xFFFFD60A), // Electric Gold
+      Color(0xFFFF5400), // Neon Orange
+      Color(0xFFFF0054), // Laser Crimson
+      Color(0xFF3B82F6), // Electric Blue
+      Color(0xFFFFFFFF), // Pure White
+      Color(0xFF1A1625), // Deep Ink
+    ];
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
+        // 11 Visual Canva-Style Text Effect Cards
+        SizedBox(
+          height: 58,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: effects.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 7),
+            itemBuilder: (_, idx) {
+              final fx = effects[idx];
+              final sel = activeFx == fx.$1;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(
+                      textEffect: fx.$1,
+                      hasShadow: fx.$1 == 'shadow',
+                      hasGlow: fx.$1 == 'neon',
+                      extrude3d: fx.$1 == 'extrude3d',
+                      effectColor: fx.$1 != activeFx && fx.$4 ? fx.$5 : l.effectColor,
+                    ),
+                  );
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 72,
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                  decoration: BoxDecoration(
+                    gradient: sel ? AppColors.primaryGradient : null,
+                    color: sel ? null : AppColors.chipFill(_isDark),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: sel
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        fx.$3,
+                        size: 18,
+                        color: sel ? Colors.white : AppColors.primaryViolet,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        fx.$2,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
+                          color: sel ? Colors.white : AppColors.textPrimary(_isDark),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+
+        // Dedicated Effect / Neon Color Customizer Row!
+        if (supportsColor) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 32,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                GestureDetector(
+                  onTap: () {
+                    showModalBottomSheet(
+                      context: context,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => ColorPickerSheet(
+                        initialColor: Color(layer.effectColor),
+                        onColorSelected: (c) => notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(effectColor: c.toArgbInt()),
+                          commit: false,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    margin: const EdgeInsetsDirectional.only(end: 7),
+                    decoration: BoxDecoration(
+                      color: AppColors.chipFill(_isDark),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: AppColors.primaryViolet),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: Color(layer.effectColor),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          activeFx == 'neon'
+                              ? (s.isAr ? 'لون النيون' : 'Neon Color')
+                              : (s.isAr ? 'لون التأثير' : 'Effect Color'),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryViolet,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                ...neonPalette.map((c) {
+                  final isSel = layer.effectColor == c.toArgbInt();
+                  return Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(effectColor: c.toArgbInt()),
+                        );
+                      },
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isSel
+                                ? AppColors.primaryViolet
+                                : AppColors.borderSubtle(_isDark),
+                            width: isSel ? 2.6 : 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
+
+        // Intensity Slider (for any active effect) + Stroke & Curve controls
+        if (activeFx != 'none')
+          Row(
+            children: [
+              Text(
+                s.isAr
+                    ? 'شدة التأثير ${(layer.effectIntensity * 100).round()}%'
+                    : 'Intensity ${(layer.effectIntensity * 100).round()}%',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMuted(_isDark),
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  value: layer.effectIntensity.clamp(0.1, 1.0),
+                  min: 0.1,
+                  max: 1.0,
+                  onChangeStart: (_) => notifier.beginTransientEdit(),
+                  onChanged: (v) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(effectIntensity: v),
+                    commit: false,
+                  ),
+                  onChangeEnd: (_) =>
+                      notifier.commitTransientEdit('Text Effect Intensity'),
+                ),
+              ),
+            ],
+          ),
+
+        // Stroke toggle + Curved Text slider row
+        Row(
           children: [
-            _toggleIconBtn(Icons.layers_rounded, s.shadow, layer.hasShadow, () {
-              notifier.updateLayer(layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
-            }),
-            _toggleIconBtn(Icons.auto_awesome_rounded, s.glow, layer.hasGlow, () {
-              notifier.updateLayer(layer.id, (l) => l.copyWith(hasGlow: !l.hasGlow));
-            }),
-            _toggleIconBtn(Icons.border_color_rounded, s.stroke, layer.strokeWidth > 0,
-                () {
+            _toggleIconBtn(
+                Icons.border_color_rounded, s.stroke, layer.strokeWidth > 0, () {
               notifier.updateLayer(
                 layer.id,
                 (l) => l.copyWith(
-                  strokeColor: l.strokeWidth > 0 ? null : 0xFF0B0B12,
+                  strokeColor: l.strokeWidth > 0 ? null : 0xFF1A1625,
                   clearStroke: l.strokeWidth > 0,
                   strokeWidth: l.strokeWidth > 0 ? 0.0 : 3.0,
                 ),
               );
             }),
-            if (layer.strokeWidth > 0)
+            if (layer.strokeWidth > 0) ...[
+              const SizedBox(width: 6),
               GestureDetector(
                 onTap: () {
                   showModalBottomSheet(
                     context: context,
                     backgroundColor: Colors.transparent,
                     builder: (_) => ColorPickerSheet(
-                      initialColor: Color(layer.strokeColor ?? 0xFF0B0B12),
+                      initialColor: Color(layer.strokeColor ?? 0xFF1A1625),
                       onColorSelected: (c) => notifier.updateLayer(
                         layer.id,
                         (l) => l.copyWith(strokeColor: c.toArgbInt()),
@@ -680,22 +1078,18 @@ class _ContextualPropertiesPanelState
                   );
                 },
                 child: Container(
-                  width: 30,
-                  height: 30,
+                  width: 26,
+                  height: 26,
                   decoration: BoxDecoration(
-                    color: Color(layer.strokeColor ?? 0xFF0B0B12),
+                    color: Color(layer.strokeColor ?? 0xFF1A1625),
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
+                    border: Border.all(
+                      color: AppColors.borderSubtle(_isDark),
+                      width: 2,
+                    ),
                   ),
                 ),
               ),
-          ],
-        ),
-        if (layer.strokeWidth > 0)
-          Row(
-            children: [
-              Text(s.isAr ? 'سُمك الحدود' : 'Stroke',
-                  style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark))),
               Expanded(
                 child: Slider(
                   value: layer.strokeWidth.clamp(0.5, 12.0),
@@ -709,8 +1103,29 @@ class _ContextualPropertiesPanelState
                   onChangeEnd: (_) => notifier.commitTransientEdit('Text Stroke'),
                 ),
               ),
+            ] else ...[
+              const SizedBox(width: 10),
+              Text(
+                s.isAr ? 'تقويس' : 'Curve',
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark)),
+              ),
+              Expanded(
+                child: Slider(
+                  value: layer.curveAmount.clamp(-1.0, 1.0),
+                  min: -1.0,
+                  max: 1.0,
+                  onChangeStart: (_) => notifier.beginTransientEdit(),
+                  onChanged: (v) => notifier.updateLayer(
+                    layer.id,
+                    (l) => l.copyWith(curveAmount: v),
+                    commit: false,
+                  ),
+                  onChangeEnd: (_) => notifier.commitTransientEdit('Curve Text'),
+                ),
+              ),
             ],
-          ),
+          ],
+        ),
       ],
     );
   }

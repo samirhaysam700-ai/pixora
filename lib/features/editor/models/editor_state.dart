@@ -3,6 +3,7 @@ import 'background_state.dart';
 import 'crop_state.dart';
 import 'draw_stroke.dart';
 import 'editor_layer.dart';
+import 'editor_page.dart';
 import 'effect_state.dart';
 
 enum SaveStatus { idle, saving, saved }
@@ -67,6 +68,10 @@ class EditorState {
   final DateTime? lastSavedAt;
   final SaveStatus saveStatus;
 
+  // Multi-page Canva-style project pages
+  final List<EditorPage> pages;
+  final int currentPageIndex;
+
   const EditorState({
     required this.projectId,
     this.projectName = 'Untitled Design',
@@ -101,7 +106,45 @@ class EditorState {
     this.brushSmoothing = 0.6,
     this.lastSavedAt,
     this.saveStatus = SaveStatus.saved,
+    this.pages = const [],
+    this.currentPageIndex = 0,
   });
+
+  /// Snapshot of the currently active page fields as an [EditorPage].
+  EditorPage currentPageSnapshot() {
+    final existing = (currentPageIndex >= 0 && currentPageIndex < pages.length)
+        ? pages[currentPageIndex]
+        : null;
+    return EditorPage(
+      id: existing?.id ?? 'page_0',
+      name: existing?.name ?? 'Page ${currentPageIndex + 1}',
+      baseImagePath: baseImagePath,
+      baseFullResPath: baseFullResPath,
+      background: background,
+      adjustments: adjustments,
+      activeFilterId: activeFilterId,
+      filterIntensity: filterIntensity,
+      effects: effects,
+      crop: crop,
+      layers: layers,
+      strokes: strokes,
+      activeCollageLayoutId: activeCollageLayoutId,
+      collageSpacing: collageSpacing,
+      collageRadius: collageRadius,
+    );
+  }
+
+  /// Always returns the live up-to-date list of all pages (>= 1) with active edits synced.
+  List<EditorPage> get resolvedPages {
+    final activeSnap = currentPageSnapshot();
+    if (pages.isEmpty) return [activeSnap];
+    final safeIdx = currentPageIndex.clamp(0, pages.length - 1);
+    final result = List<EditorPage>.from(pages);
+    result[safeIdx] = activeSnap;
+    return result;
+  }
+
+  int get pageCount => pages.isEmpty ? 1 : pages.length;
 
   EditorLayer? get selectedLayer {
     if (selectedLayerId == null) return null;
@@ -175,6 +218,8 @@ class EditorState {
     double? brushSmoothing,
     DateTime? lastSavedAt,
     SaveStatus? saveStatus,
+    List<EditorPage>? pages,
+    int? currentPageIndex,
   }) {
     return EditorState(
       projectId: projectId ?? this.projectId,
@@ -218,35 +263,74 @@ class EditorState {
       brushSmoothing: brushSmoothing ?? this.brushSmoothing,
       lastSavedAt: lastSavedAt ?? this.lastSavedAt,
       saveStatus: saveStatus ?? this.saveStatus,
+      pages: pages ?? this.pages,
+      currentPageIndex: currentPageIndex ?? this.currentPageIndex,
     );
   }
 
-  Map<String, dynamic> toDocumentJson() => {
-        'projectId': projectId,
-        'projectName': projectName,
-        'canvasWidth': canvasWidth,
-        'canvasHeight': canvasHeight,
-        'baseImagePath': baseImagePath,
-        'baseFullResPath': baseFullResPath,
-        'background': background.toJson(),
-        'adjustments': adjustments.toJson(),
-        'activeFilterId': activeFilterId,
-        'filterIntensity': filterIntensity,
-        'effects': effects.toJson(),
-        'crop': crop.toJson(),
-        'layers': layers.map((l) => l.toJson()).toList(),
-        'strokes': strokes.map((s) => s.toJson()).toList(),
-        'activeCollageLayoutId': activeCollageLayoutId,
-        'collageSpacing': collageSpacing,
-        'collageRadius': collageRadius,
-      };
+  Map<String, dynamic> toDocumentJson() {
+    final allPages = resolvedPages;
+    final safeIdx = currentPageIndex.clamp(0, allPages.length - 1);
+    return {
+      'projectId': projectId,
+      'projectName': projectName,
+      'canvasWidth': canvasWidth,
+      'canvasHeight': canvasHeight,
+      'baseImagePath': baseImagePath,
+      'baseFullResPath': baseFullResPath,
+      'background': background.toJson(),
+      'adjustments': adjustments.toJson(),
+      'activeFilterId': activeFilterId,
+      'filterIntensity': filterIntensity,
+      'effects': effects.toJson(),
+      'crop': crop.toJson(),
+      'layers': layers.map((l) => l.toJson()).toList(),
+      'strokes': strokes.map((s) => s.toJson()).toList(),
+      'activeCollageLayoutId': activeCollageLayoutId,
+      'collageSpacing': collageSpacing,
+      'collageRadius': collageRadius,
+      'pages': allPages.map((p) => p.toJson()).toList(),
+      'currentPageIndex': safeIdx,
+    };
+  }
 
   factory EditorState.fromDocumentJson(Map<String, dynamic> json) {
-    return EditorState(
+    final rawPages = (json['pages'] as List?)
+        ?.map((e) => EditorPage.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final idx = (json['currentPageIndex'] as int?) ?? 0;
+
+    if (rawPages != null && rawPages.isNotEmpty) {
+      final safeIdx = idx.clamp(0, rawPages.length - 1);
+      final active = rawPages[safeIdx];
+      return EditorState(
+        projectId: json['projectId'] as String,
+        projectName: (json['projectName'] as String?) ?? 'Untitled Design',
+        canvasWidth: (json['canvasWidth'] as int?) ?? 2480,
+        canvasHeight: (json['canvasHeight'] as int?) ?? 3508,
+        baseImagePath: active.baseImagePath,
+        baseFullResPath: active.baseFullResPath,
+        background: active.background,
+        adjustments: active.adjustments,
+        activeFilterId: active.activeFilterId,
+        filterIntensity: active.filterIntensity,
+        effects: active.effects,
+        crop: active.crop,
+        layers: active.layers,
+        strokes: active.strokes,
+        activeCollageLayoutId: active.activeCollageLayoutId,
+        collageSpacing: active.collageSpacing,
+        collageRadius: active.collageRadius,
+        pages: rawPages,
+        currentPageIndex: safeIdx,
+      );
+    }
+
+    final singleState = EditorState(
       projectId: json['projectId'] as String,
       projectName: (json['projectName'] as String?) ?? 'Untitled Design',
-      canvasWidth: (json['canvasWidth'] as int?) ?? 1080,
-      canvasHeight: (json['canvasHeight'] as int?) ?? 1080,
+      canvasWidth: (json['canvasWidth'] as int?) ?? 2480,
+      canvasHeight: (json['canvasHeight'] as int?) ?? 3508,
       baseImagePath: json['baseImagePath'] as String?,
       baseFullResPath: json['baseFullResPath'] as String?,
       background: json['background'] is Map<String, dynamic>
@@ -272,6 +356,10 @@ class EditorState {
       activeCollageLayoutId: json['activeCollageLayoutId'] as String?,
       collageSpacing: (json['collageSpacing'] as num?)?.toDouble() ?? 8.0,
       collageRadius: (json['collageRadius'] as num?)?.toDouble() ?? 10.0,
+    );
+    return singleState.copyWith(
+      pages: [singleState.currentPageSnapshot()],
+      currentPageIndex: 0,
     );
   }
 }

@@ -16,6 +16,7 @@ import '../models/editor_state.dart';
 import '../providers/editor_provider.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/export_sheet.dart';
+import '../widgets/pages_overview_sheet.dart';
 import '../widgets/panels/adjust_panel.dart';
 import '../widgets/panels/align_panel.dart';
 import '../widgets/panels/background_panel.dart';
@@ -260,6 +261,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       notifier.setTool(tool);
       setState(() => _sheetOpen = true);
     }
+  }
+
+  void _openPagesOverview() {
+    HapticFeedback.selectionClick();
+    ref.read(editorProvider.notifier).exitInnerCrop();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const PagesOverviewSheet(),
+    );
   }
 
   void _openExportSheet() {
@@ -622,7 +634,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             notifier.closeTool();
           }
         } else if (next == null && prev != null) {
-          setState(() => _contextualSubTab = 0);
+          setState(() {
+            _contextualSubTab = 0;
+            _sheetOpen = false;
+          });
         }
       },
     );
@@ -839,6 +854,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               child: EditorCanvas(
                 exportBoundaryKey: _exportKey,
                 onEditSelectedText: _openEditTextDialog,
+                onOpenPagesOverview: _openPagesOverview,
               ),
             ),
 
