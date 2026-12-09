@@ -58,21 +58,34 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.darkBackground,
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Ambient glowing orbs
+          // Soft pastel wash in Light Mode / ambient glow in Dark Mode
+          if (!isDark)
+            Container(
+              decoration: const BoxDecoration(
+                gradient: AppColors.homePastelWashLight,
+              ),
+            ),
           Positioned(
             top: -80,
             right: -60,
-            child: _glowOrb(260, AppColors.primaryViolet.withValues(alpha: 0.25)),
+            child: _glowOrb(
+              260,
+              AppColors.primaryViolet.withValues(alpha: isDark ? 0.25 : 0.14),
+            ),
           ),
           Positioned(
             bottom: -90,
             left: -60,
-            child: _glowOrb(280, AppColors.primaryPink.withValues(alpha: 0.22)),
+            child: _glowOrb(
+              280,
+              AppColors.secondaryTeal.withValues(alpha: isDark ? 0.20 : 0.14),
+            ),
           ),
           Center(
             child: FadeTransition(
@@ -102,8 +115,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                     const SizedBox(height: 8),
                     Text(
                       s.tagline,
-                      style: const TextStyle(
-                        color: AppColors.darkMutedText,
+                      style: TextStyle(
+                        color: AppColors.textMuted(isDark),
                         fontSize: 14,
                       ),
                     ),

@@ -16,6 +16,7 @@ class InnerCropPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
@@ -28,7 +29,7 @@ class InnerCropPanel extends ConsumerWidget {
         child: Text(
           s.doubleTapHint,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+          style: TextStyle(color: AppColors.textMuted(isDark), fontSize: 12.5),
         ),
       );
     }
@@ -131,37 +132,39 @@ class InnerCropPanel extends ConsumerWidget {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.09),
+                        color: AppColors.chipFill(isDark),
                         borderRadius: BorderRadius.circular(99),
-                        border: Border.all(color: Colors.white12),
+                        border: Border.all(color: AppColors.borderSubtle(isDark)),
                       ),
                       child: Text(
                         r.$1,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                          color: AppColors.textPrimary(isDark),
                         ),
                       ),
                     ),
                   ),
                 );
               }),
-              _miniChip(Icons.flip_rounded, s.isAr ? 'قلب أفقي' : 'Flip H', target.imageFlipH, () {
+              _miniChip(Icons.flip_rounded, s.isAr ? 'قلب أفقي' : 'Flip H',
+                  target.imageFlipH, isDark, () {
                 notifier.updateLayer(
                   target.id,
                   (l) => l.copyWith(imageFlipH: !l.imageFlipH),
                 );
               }),
               const SizedBox(width: 6),
-              _miniChip(Icons.swap_vert_rounded, s.isAr ? 'قلب رأسي' : 'Flip V', target.imageFlipV, () {
+              _miniChip(Icons.swap_vert_rounded, s.isAr ? 'قلب رأسي' : 'Flip V',
+                  target.imageFlipV, isDark, () {
                 notifier.updateLayer(
                   target.id,
                   (l) => l.copyWith(imageFlipV: !l.imageFlipV),
                 );
               }),
               const SizedBox(width: 6),
-              _miniChip(Icons.refresh_rounded, s.reset, false, () {
+              _miniChip(Icons.refresh_rounded, s.reset, false, isDark, () {
                 notifier.updateLayer(
                   target.id,
                   (l) => l.copyWith(
@@ -198,10 +201,19 @@ class InnerCropPanel extends ConsumerWidget {
                     height: 34,
                     decoration: BoxDecoration(
                       gradient: active ? AppColors.primaryGradient : null,
-                      color: active ? null : Colors.white.withValues(alpha: 0.08),
+                      color: active ? null : AppColors.chipFill(isDark),
                       borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: active
+                            ? Colors.transparent
+                            : AppColors.borderSubtle(isDark),
+                      ),
                     ),
-                    child: Icon(m.$2, size: 17, color: Colors.white),
+                    child: Icon(
+                      m.$2,
+                      size: 17,
+                      color: active ? Colors.white : AppColors.textPrimary(isDark),
+                    ),
                   ),
                 ),
               );
@@ -209,7 +221,7 @@ class InnerCropPanel extends ConsumerWidget {
             const SizedBox(width: 6),
             Text(
               s.cornerRadius,
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
+              style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark)),
             ),
             Expanded(
               child: Slider(
@@ -230,7 +242,13 @@ class InnerCropPanel extends ConsumerWidget {
     );
   }
 
-  Widget _miniChip(IconData icon, String label, bool active, VoidCallback onTap) {
+  Widget _miniChip(
+    IconData icon,
+    String label,
+    bool active,
+    bool isDark,
+    VoidCallback onTap,
+  ) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -240,19 +258,30 @@ class InnerCropPanel extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: active
-              ? AppColors.secondaryTeal.withValues(alpha: 0.25)
-              : Colors.white.withValues(alpha: 0.08),
+              ? AppColors.primaryViolet.withValues(alpha: isDark ? 0.28 : 0.14)
+              : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? AppColors.secondaryTeal : Colors.white12,
+            color: active ? AppColors.primaryViolet : AppColors.borderSubtle(isDark),
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: Colors.white),
+            Icon(
+              icon,
+              size: 14,
+              color: active ? AppColors.primaryViolet : AppColors.textPrimary(isDark),
+            ),
             const SizedBox(width: 4),
-            Text(label, style: const TextStyle(fontSize: 11, color: Colors.white)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: active ? AppColors.primaryViolet : AppColors.textPrimary(isDark),
+              ),
+            ),
           ],
         ),
       ),

@@ -272,6 +272,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
     final isDrawMode = state.activeTool == EditorTool.draw;
@@ -361,12 +362,17 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       key: _artboardBoxKey,
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.07),
+                        ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.50),
-                            blurRadius: 26,
-                            offset: const Offset(0, 10),
+                            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.12),
+                            blurRadius: isDark ? 24 : 18,
+                            offset: Offset(0, isDark ? 10 : 6),
                           ),
                         ],
                       ),
@@ -501,23 +507,31 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 decoration: BoxDecoration(
-                  color: AppColors.darkElevated.withValues(alpha: 0.94),
+                  color: AppColors.cardSurface(isDark).withValues(alpha: 0.96),
                   borderRadius: BorderRadius.circular(99),
-                  border: Border.all(color: AppColors.secondaryTeal, width: 1.4),
+                  border: Border.all(color: AppColors.primaryViolet, width: 1.4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.checklist_rounded,
-                        size: 16, color: AppColors.secondaryTeal),
+                        size: 16, color: AppColors.primaryViolet),
                     const SizedBox(width: 6),
                     Text(
                       s.isAr
                           ? 'تحديد متعدد (${state.selectedCount}) — اضغط على عناصر أخرى'
                           : 'Multi-Select (${state.selectedCount}) — Tap more items',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(isDark),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -527,16 +541,16 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         notifier.toggleMultiSelectMode();
                       },
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                         decoration: BoxDecoration(
-                          color: AppColors.secondaryTeal,
+                          color: AppColors.primaryViolet,
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
                           s.done,
                           style: const TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
                             fontSize: 11,
                           ),
                         ),
@@ -558,9 +572,16 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(
-                  color: AppColors.darkElevated.withValues(alpha: 0.94),
+                  color: AppColors.cardSurface(isDark).withValues(alpha: 0.96),
                   borderRadius: BorderRadius.circular(99),
                   border: Border.all(color: AppColors.secondaryTeal, width: 1.4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -573,9 +594,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         s.innerCropBanner,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary(isDark),
                         ),
                       ),
                     ),
@@ -588,14 +610,14 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.secondaryTeal,
+                          color: AppColors.primaryViolet,
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
                           s.done,
                           style: const TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
                             fontSize: 11.5,
                           ),
                         ),
@@ -1206,11 +1228,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required double stageW,
     required double stageH,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
     final cx = pad + layer.x * canvasSize.width;
     final cy = pad + layer.y * canvasSize.height;
     final isMulti = state.selectedCount > 1;
+    final iconDefault = AppColors.textPrimary(isDark);
 
     const double barW = 264.0;
     const double barH = 42.0;
@@ -1243,17 +1267,17 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           height: barH,
           padding: const EdgeInsets.symmetric(horizontal: 5),
           decoration: BoxDecoration(
-            color: AppColors.darkElevated.withValues(alpha: 0.96),
+            color: AppColors.cardSurface(isDark).withValues(alpha: 0.98),
             borderRadius: BorderRadius.circular(99),
             border: Border.all(
               color: state.multiSelectMode
-                  ? AppColors.secondaryTeal
-                  : Colors.white24,
+                  ? AppColors.primaryViolet
+                  : AppColors.borderSubtle(isDark),
               width: 1.2,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.45),
+                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.14),
                 blurRadius: 14,
                 offset: const Offset(0, 4),
               ),
@@ -1268,13 +1292,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 onPanUpdate: (d) {
                   setState(() => _miniBarDragOffset += d.delta);
                 },
-                child: const SizedBox(
+                child: SizedBox(
                   width: 24,
                   height: 36,
                   child: Icon(
                     Icons.drag_indicator_rounded,
                     size: 16,
-                    color: Colors.white38,
+                    color: AppColors.textMuted(isDark).withValues(alpha: 0.6),
                   ),
                 ),
               ),
@@ -1282,7 +1306,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 _miniBarButton(
                   icon: Icons.edit_rounded,
                   tooltip: 'Edit',
-                  color: AppColors.secondaryTeal,
+                  color: AppColors.primaryViolet,
                   onTap: () {
                     HapticFeedback.lightImpact();
                     widget.onEditSelectedText?.call();
@@ -1293,7 +1317,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   _miniBarButton(
                     icon: Icons.crop_rounded,
                     tooltip: 'Inner Crop',
-                    color: AppColors.secondaryTeal,
+                    color: AppColors.primaryViolet,
                     onTap: () {
                       HapticFeedback.mediumImpact();
                       notifier.enterInnerCrop(layer.id);
@@ -1302,7 +1326,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 _miniBarButton(
                   icon: Icons.photo_library_outlined,
                   tooltip: 'Replace',
-                  color: Colors.white,
+                  color: iconDefault,
                   onTap: () {
                     HapticFeedback.lightImpact();
                     _pickPhotoIntoLayer(layer);
@@ -1314,8 +1338,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 icon: Icons.checklist_rounded,
                 tooltip: 'Multi-Select',
                 color: (state.multiSelectMode || isMulti)
-                    ? AppColors.secondaryTeal
-                    : Colors.white70,
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(isDark),
                 badge: isMulti ? '${state.selectedCount}' : null,
                 onTap: () {
                   HapticFeedback.selectionClick();
@@ -1335,6 +1359,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               _miniBarButton(
                 icon: Icons.content_copy_rounded,
                 tooltip: 'Duplicate',
+                color: iconDefault,
                 onTap: () {
                   HapticFeedback.lightImpact();
                   if (isMulti) {
@@ -1347,7 +1372,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               _miniBarButton(
                 icon: layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
                 tooltip: 'Lock',
-                color: layer.locked ? AppColors.proGold : Colors.white,
+                color: layer.locked ? AppColors.proGold : iconDefault,
                 onTap: () {
                   HapticFeedback.selectionClick();
                   notifier.updateLayer(

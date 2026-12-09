@@ -12,7 +12,7 @@ class AppSettingsState {
   final bool onboardingSeen;
 
   const AppSettingsState({
-    this.themeMode = ThemeMode.dark,
+    this.themeMode = ThemeMode.light,
     this.locale = const Locale('ar'),
     this.onboardingSeen = false,
   });
@@ -40,7 +40,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       return const AppSettingsState();
     }
     final box = Hive.box(_boxName);
-    final isDark = box.get('isDark', defaultValue: true) as bool;
+    final isDark = box.get('isDark_v2', defaultValue: false) as bool;
     final lang = box.get('lang', defaultValue: 'ar') as String;
     final seen = box.get('onboardingSeen', defaultValue: false) as bool;
     return AppSettingsState(
@@ -54,14 +54,14 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     final next = state.themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
     state = state.copyWith(themeMode: next);
     if (Hive.isBoxOpen(_boxName)) {
-      Hive.box(_boxName).put('isDark', next == ThemeMode.dark);
+      Hive.box(_boxName).put('isDark_v2', next == ThemeMode.dark);
     }
   }
 
   void setThemeMode(ThemeMode mode) {
     state = state.copyWith(themeMode: mode);
     if (Hive.isBoxOpen(_boxName)) {
-      Hive.box(_boxName).put('isDark', mode == ThemeMode.dark);
+      Hive.box(_boxName).put('isDark_v2', mode == ThemeMode.dark);
     }
   }
 

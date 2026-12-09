@@ -70,6 +70,7 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
     final selected = state.selectedLayer;
@@ -80,9 +81,11 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
       children: [
         Row(
           children: [
-            _modeBtn(s.toolStickers, !_shapesMode, () => setState(() => _shapesMode = false)),
+            _modeBtn(s.toolStickers, !_shapesMode, isDark,
+                () => setState(() => _shapesMode = false)),
             const SizedBox(width: 8),
-            _modeBtn(s.toolShapes, _shapesMode, () => setState(() => _shapesMode = true)),
+            _modeBtn(s.toolShapes, _shapesMode, isDark,
+                () => setState(() => _shapesMode = true)),
             const SizedBox(width: 10),
             if (!_shapesMode)
               Expanded(
@@ -96,7 +99,7 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                       prefixIcon: const Icon(Icons.search_rounded, size: 16),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 10),
                       filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.08),
+                      fillColor: AppColors.chipFill(isDark),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(99),
                         borderSide: BorderSide.none,
@@ -126,7 +129,7 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                         },
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.07),
+                            color: AppColors.chipFill(isDark),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           alignment: Alignment.center,
@@ -153,16 +156,23 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
+                      color: AppColors.chipFill(isDark),
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.white12),
+                      border: Border.all(color: AppColors.borderSubtle(isDark)),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(_shapeIcon(kind), size: 18, color: AppColors.secondaryTeal),
+                        Icon(_shapeIcon(kind), size: 18, color: AppColors.primaryViolet),
                         const SizedBox(width: 6),
-                        Text(kind.name, style: const TextStyle(fontSize: 12)),
+                        Text(
+                          kind.name,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary(isDark),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -219,8 +229,8 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
                       color: selectedShape.strokeWidth > 0
-                          ? AppColors.secondaryTeal.withValues(alpha: 0.25)
-                          : Colors.white.withValues(alpha: 0.08),
+                          ? AppColors.primaryViolet.withValues(alpha: isDark ? 0.28 : 0.14)
+                          : AppColors.chipFill(isDark),
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(s.stroke, style: const TextStyle(fontSize: 11.5)),
@@ -268,7 +278,7 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
     }
   }
 
-  Widget _modeBtn(String label, bool active, VoidCallback onTap) {
+  Widget _modeBtn(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -278,13 +288,13 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
           gradient: active ? AppColors.primaryGradient : null,
-          color: active ? null : Colors.white.withValues(alpha: 0.08),
+          color: active ? null : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(99),
         ),
         child: Text(
           label,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: active ? Colors.white : AppColors.textPrimary(isDark),
             fontSize: 12,
             fontWeight: FontWeight.w700,
           ),

@@ -22,6 +22,8 @@ class _TextPanelState extends ConsumerState<TextPanel> {
   int _fontGroup = 0; // 0: Arabic (34), 1: English (62), 2: All (96)
   String _fontQuery = '';
 
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
@@ -75,10 +77,17 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.08),
+                    color: AppColors.chipFill(_isDark),
                     borderRadius: BorderRadius.circular(99),
                   ),
-                  child: Text(s.editText, style: const TextStyle(fontSize: 11.5)),
+                  child: Text(
+                    s.editText,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary(_isDark),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -101,7 +110,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               s.isAr
                   ? 'اضغط "إضافة نص" أو اختر طبقة نص لتغيير الخط واللون'
                   : 'Tap "Add Text" or select a text layer to customize',
-              style: const TextStyle(color: Colors.white60, fontSize: 12),
+              style: TextStyle(color: AppColors.textMuted(_isDark), fontSize: 12),
             ),
           )
         else if (_tab == 0)
@@ -127,7 +136,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: active
-              ? AppColors.primaryViolet.withValues(alpha: 0.35)
+              ? AppColors.primaryViolet.withValues(alpha: _isDark ? 0.28 : 0.14)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(99),
         ),
@@ -135,8 +144,8 @@ class _TextPanelState extends ConsumerState<TextPanel> {
           label,
           style: TextStyle(
             fontSize: 11,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-            color: active ? AppColors.secondaryTeal : Colors.white70,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            color: active ? AppColors.primaryViolet : AppColors.textMuted(_isDark),
           ),
         ),
       ),
@@ -181,9 +190,11 @@ class _TextPanelState extends ConsumerState<TextPanel> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
+                color: p.$3 == 0xFFFFFFFF
+                    ? const Color(0xFF1F2435)
+                    : AppColors.chipFill(_isDark),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.white12),
+                border: Border.all(color: AppColors.borderSubtle(_isDark)),
               ),
               alignment: Alignment.center,
               child: Text(
@@ -236,7 +247,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                     prefixIcon: const Icon(Icons.search_rounded, size: 15),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                     filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.08),
+                    fillColor: AppColors.chipFill(_isDark),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(99),
                       borderSide: BorderSide.none,
@@ -267,10 +278,12 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   decoration: BoxDecoration(
                     gradient: active ? AppColors.primaryGradient : null,
-                    color: active ? null : Colors.white.withValues(alpha: 0.07),
+                    color: active ? null : AppColors.chipFill(_isDark),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: active ? AppColors.secondaryTeal : Colors.white12,
+                      color: active
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
                     ),
                   ),
                   child: Column(
@@ -282,7 +295,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                           family,
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                          color: active
+                              ? Colors.white
+                              : AppColors.textPrimary(_isDark),
                         ),
                       ),
                     ],
@@ -307,11 +322,13 @@ class _TextPanelState extends ConsumerState<TextPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: active
-              ? AppColors.secondaryTeal.withValues(alpha: 0.24)
-              : Colors.white.withValues(alpha: 0.07),
+              ? AppColors.primaryViolet.withValues(alpha: _isDark ? 0.28 : 0.14)
+              : AppColors.chipFill(_isDark),
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? AppColors.secondaryTeal : Colors.white12,
+            color: active
+                ? AppColors.primaryViolet
+                : AppColors.borderSubtle(_isDark),
           ),
         ),
         child: Text(
@@ -319,7 +336,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
           style: TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w700,
-            color: active ? AppColors.secondaryTeal : Colors.white70,
+            color: active ? AppColors.primaryViolet : AppColors.textMuted(_isDark),
           ),
         ),
       ),
@@ -353,7 +370,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
             IconButton(
               icon: Icon(
                 Icons.format_bold_rounded,
-                color: layer.fontWeight >= 700 ? AppColors.secondaryTeal : Colors.white70,
+                color: layer.fontWeight >= 700
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(_isDark),
                 size: 19,
               ),
               onPressed: () => notifier.updateLayer(
@@ -364,7 +383,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
             IconButton(
               icon: Icon(
                 Icons.format_italic_rounded,
-                color: layer.italic ? AppColors.secondaryTeal : Colors.white70,
+                color: layer.italic
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(_isDark),
                 size: 19,
               ),
               onPressed: () => notifier.updateLayer(
@@ -375,7 +396,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
             IconButton(
               icon: Icon(
                 Icons.format_underlined_rounded,
-                color: layer.underline ? AppColors.secondaryTeal : Colors.white70,
+                color: layer.underline
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(_isDark),
                 size: 19,
               ),
               onPressed: () => notifier.updateLayer(
@@ -411,7 +434,8 @@ class _TextPanelState extends ConsumerState<TextPanel> {
         ),
         Row(
           children: [
-            const Text('Spacing', style: TextStyle(fontSize: 11, color: Colors.white70)),
+            Text('Spacing',
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark))),
             Expanded(
               child: Slider(
                 value: layer.letterSpacing.clamp(-2, 12),
@@ -428,7 +452,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               icon: Icon(
                 Icons.format_align_left_rounded,
                 size: 18,
-                color: layer.textAlign == 0 ? AppColors.secondaryTeal : Colors.white54,
+                color: layer.textAlign == 0
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(_isDark),
               ),
               onPressed: () => notifier.updateLayer(
                 layer.id,
@@ -439,7 +465,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               icon: Icon(
                 Icons.format_align_center_rounded,
                 size: 18,
-                color: layer.textAlign == 1 ? AppColors.secondaryTeal : Colors.white54,
+                color: layer.textAlign == 1
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(_isDark),
               ),
               onPressed: () => notifier.updateLayer(
                 layer.id,
@@ -450,7 +478,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               icon: Icon(
                 Icons.format_align_right_rounded,
                 size: 18,
-                color: layer.textAlign == 2 ? AppColors.secondaryTeal : Colors.white54,
+                color: layer.textAlign == 2
+                    ? AppColors.primaryViolet
+                    : AppColors.textMuted(_isDark),
               ),
               onPressed: () => notifier.updateLayer(
                 layer.id,
@@ -503,7 +533,8 @@ class _TextPanelState extends ConsumerState<TextPanel> {
         ),
         Row(
           children: [
-            const Text('Curve', style: TextStyle(fontSize: 11.5, color: Colors.white70)),
+            Text('Curve',
+                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark))),
             Expanded(
               child: Slider(
                 value: layer.curveAmount.clamp(-1.0, 1.0),
@@ -532,12 +563,16 @@ class _TextPanelState extends ConsumerState<TextPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           gradient: active ? AppColors.primaryGradient : null,
-          color: active ? null : Colors.white.withValues(alpha: 0.08),
+          color: active ? null : AppColors.chipFill(_isDark),
           borderRadius: BorderRadius.circular(99),
         ),
         child: Text(
           label,
-          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            color: active ? Colors.white : AppColors.textPrimary(_isDark),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );

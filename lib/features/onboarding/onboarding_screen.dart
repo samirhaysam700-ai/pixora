@@ -50,6 +50,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final pages = [
       (s.onboard1Title, s.onboard1Body, Icons.auto_awesome_rounded, AppColors.primaryViolet),
       (s.onboard2Title, s.onboard2Body, Icons.layers_rounded, AppColors.primaryPink),
@@ -84,7 +85,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                     onPressed: _finish,
                     child: Text(
                       s.skip,
-                      style: const TextStyle(color: AppColors.darkMutedText),
+                      style: TextStyle(color: AppColors.textMuted(isDark)),
                     ),
                   ),
                 ],
@@ -131,7 +132,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                           item.$2,
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: AppColors.darkMutedText,
+                                color: AppColors.textMuted(isDark),
                                 height: 1.55,
                               ),
                         ),
@@ -157,7 +158,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                         height: 8,
                         decoration: BoxDecoration(
                           gradient: active ? AppColors.primaryGradient : null,
-                          color: active ? null : Colors.white24,
+                          color: active ? null : AppColors.borderSubtle(isDark),
                           borderRadius: BorderRadius.circular(99),
                         ),
                       );
@@ -269,10 +270,12 @@ class _IllustrationOrb extends StatelessWidget {
                     : pageIndex == 1
                         ? '95+ Fonts'
                         : '4K Export',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
-                  color: Colors.white,
+                  color: AppColors.textPrimary(
+                    Theme.of(context).brightness == Brightness.dark,
+                  ),
                 ),
               ),
             ),

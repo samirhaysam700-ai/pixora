@@ -178,6 +178,7 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
     final items = _items(s);
@@ -223,13 +224,13 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
                   color: state.comparingOriginal
-                      ? AppColors.secondaryTeal.withValues(alpha: 0.25)
-                      : Colors.white.withValues(alpha: 0.08),
+                      ? AppColors.primaryViolet.withValues(alpha: isDark ? 0.28 : 0.14)
+                      : AppColors.chipFill(isDark),
                   borderRadius: BorderRadius.circular(99),
                   border: Border.all(
                     color: state.comparingOriginal
-                        ? AppColors.secondaryTeal
-                        : Colors.white12,
+                        ? AppColors.primaryViolet
+                        : AppColors.borderSubtle(isDark),
                   ),
                 ),
                 child: Row(
@@ -289,18 +290,24 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                   decoration: BoxDecoration(
                     gradient: selected ? AppColors.primaryGradient : null,
-                    color: selected ? null : Colors.white.withValues(alpha: 0.06),
+                    color: selected ? null : AppColors.chipFill(isDark),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: modified && !selected
-                          ? AppColors.secondaryTeal.withValues(alpha: 0.6)
-                          : Colors.white12,
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(isDark),
                     ),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(item.icon, size: 19, color: Colors.white),
+                      Icon(
+                        item.icon,
+                        size: 19,
+                        color: selected
+                            ? Colors.white
+                            : AppColors.textPrimary(isDark),
+                      ),
                       const SizedBox(height: 4),
                       Text(
                         item.label,
@@ -308,8 +315,10 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 10.5,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                          color: Colors.white,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                          color: selected
+                              ? Colors.white
+                              : AppColors.textPrimary(isDark),
                         ),
                       ),
                     ],

@@ -72,6 +72,7 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final current = _hsv.toColor();
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
@@ -90,7 +91,7 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
               width: 42,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.25),
+                color: AppColors.borderSubtle(isDark),
                 borderRadius: BorderRadius.circular(99),
               ),
             ),
@@ -104,7 +105,7 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
                 decoration: BoxDecoration(
                   color: current,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white38, width: 2),
+                  border: Border.all(color: AppColors.borderSubtle(isDark), width: 2),
                 ),
               ),
               const SizedBox(width: 12),
@@ -168,8 +169,10 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
                     color: c,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: selected ? AppColors.secondaryTeal : Colors.white24,
-                      width: selected ? 2.5 : 1,
+                      color: selected
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(isDark),
+                      width: selected ? 2.5 : 1.2,
                     ),
                   ),
                 ),
@@ -197,7 +200,7 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
                       decoration: BoxDecoration(
                         gradient: LinearGradient(colors: grad),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.white24),
+                        border: Border.all(color: AppColors.borderSubtle(isDark)),
                       ),
                     ),
                   );

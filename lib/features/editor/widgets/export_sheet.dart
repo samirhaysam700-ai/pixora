@@ -99,6 +99,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final options = ExportOptions(
       format: _format,
@@ -129,7 +130,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                       width: 42,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: Colors.white24,
+                        color: AppColors.borderSubtle(isDark),
                         borderRadius: BorderRadius.circular(99),
                       ),
                     ),
@@ -183,15 +184,21 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                               padding: const EdgeInsets.symmetric(vertical: 11),
                               decoration: BoxDecoration(
                                 gradient: active ? AppColors.primaryGradient : null,
-                                color: active ? null : Colors.white.withValues(alpha: 0.06),
+                                color: active ? null : AppColors.chipFill(isDark),
                                 borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.white12),
+                                border: Border.all(
+                                  color: active
+                                      ? Colors.transparent
+                                      : AppColors.borderSubtle(isDark),
+                                ),
                               ),
                               alignment: Alignment.center,
                               child: Text(
                                 f.name.toUpperCase(),
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: active
+                                      ? Colors.white
+                                      : AppColors.textPrimary(isDark),
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
@@ -222,18 +229,23 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                               padding: const EdgeInsets.symmetric(vertical: 10),
                               decoration: BoxDecoration(
                                 color: active
-                                    ? AppColors.secondaryTeal.withValues(alpha: 0.22)
-                                    : Colors.white.withValues(alpha: 0.06),
+                                    ? AppColors.primaryViolet
+                                        .withValues(alpha: isDark ? 0.28 : 0.14)
+                                    : AppColors.chipFill(isDark),
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: active ? AppColors.secondaryTeal : Colors.white12,
+                                  color: active
+                                      ? AppColors.primaryViolet
+                                      : AppColors.borderSubtle(isDark),
                                 ),
                               ),
                               alignment: Alignment.center,
                               child: Text(
                                 '${mult}x',
                                 style: TextStyle(
-                                  color: active ? AppColors.secondaryTeal : Colors.white,
+                                  color: active
+                                      ? AppColors.primaryViolet
+                                      : AppColors.textPrimary(isDark),
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),

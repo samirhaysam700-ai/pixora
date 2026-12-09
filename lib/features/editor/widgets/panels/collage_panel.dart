@@ -49,6 +49,7 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
@@ -101,7 +102,7 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
                 s.doubleTapHint,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 10.5, color: Colors.white60),
+                style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(isDark)),
               ),
             ),
           ],
@@ -128,13 +129,22 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
                   padding: const EdgeInsets.all(5),
                   decoration: BoxDecoration(
                     gradient: selected ? AppColors.primaryGradient : null,
-                    color: selected ? null : Colors.white.withValues(alpha: 0.08),
+                    color: selected ? null : AppColors.chipFill(isDark),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: selected ? AppColors.secondaryTeal : Colors.white12,
+                      color: selected
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(isDark),
                     ),
                   ),
-                  child: CustomPaint(painter: _GridThumbPainter(lay.cells)),
+                  child: CustomPaint(
+                    painter: _GridThumbPainter(
+                      lay.cells,
+                      selected
+                          ? Colors.white
+                          : AppColors.textPrimary(isDark).withValues(alpha: 0.72),
+                    ),
+                  ),
                 ),
               );
             },
@@ -144,7 +154,8 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
         // Live Spacing & Corner Radius controls
         Row(
           children: [
-            Text(s.spacing, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Text(s.spacing,
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
             Expanded(
               child: Slider(
                 value: state.collageSpacing.clamp(0.0, 24.0),
@@ -159,7 +170,8 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
                 onChangeEnd: (_) => notifier.commitTransientEdit('Collage Spacing'),
               ),
             ),
-            Text(s.cornerRadius, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Text(s.cornerRadius,
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
             Expanded(
               child: Slider(
                 value: state.collageRadius.clamp(0.0, 40.0),
@@ -183,11 +195,12 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
 
 class _GridThumbPainter extends CustomPainter {
   final List<Rect> cells;
-  const _GridThumbPainter(this.cells);
+  final Color cellColor;
+  const _GridThumbPainter(this.cells, this.cellColor);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()..color = Colors.white.withValues(alpha: 0.85);
+    final p = Paint()..color = cellColor;
     for (final c in cells) {
       final rect = Rect.fromLTWH(
         c.left * size.width + 1.5,
@@ -204,5 +217,5 @@ class _GridThumbPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GridThumbPainter oldDelegate) =>
-      oldDelegate.cells != cells;
+      oldDelegate.cells != cells || oldDelegate.cellColor != cellColor;
 }

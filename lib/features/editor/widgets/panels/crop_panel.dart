@@ -15,6 +15,7 @@ class CropPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final crop = ref.watch(editorProvider.select((e) => e.crop));
     final notifier = ref.read(editorProvider.notifier);
 
@@ -40,13 +41,13 @@ class CropPanel extends ConsumerWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   decoration: BoxDecoration(
                     gradient: active ? AppColors.primaryGradient : null,
-                    color: active ? null : Colors.white.withValues(alpha: 0.08),
+                    color: active ? null : AppColors.chipFill(isDark),
                     borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
                     r.toUpperCase(),
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: active ? Colors.white : AppColors.textPrimary(isDark),
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                     ),
@@ -62,16 +63,16 @@ class CropPanel extends ConsumerWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            _actionBtn(Icons.rotate_right_rounded, '90°', () {
+            _actionBtn(Icons.rotate_right_rounded, '90°', isDark, () {
               notifier.setCrop(crop.copyWith(quarterTurns: (crop.quarterTurns + 1) % 4));
             }),
-            _actionBtn(Icons.flip_rounded, 'Flip H', () {
+            _actionBtn(Icons.flip_rounded, 'Flip H', isDark, () {
               notifier.setCrop(crop.copyWith(flipHorizontal: !crop.flipHorizontal));
             }, active: crop.flipHorizontal),
-            _actionBtn(Icons.swap_vert_rounded, 'Flip V', () {
+            _actionBtn(Icons.swap_vert_rounded, 'Flip V', isDark, () {
               notifier.setCrop(crop.copyWith(flipVertical: !crop.flipVertical));
             }, active: crop.flipVertical),
-            _actionBtn(Icons.refresh_rounded, s.reset, () {
+            _actionBtn(Icons.refresh_rounded, s.reset, isDark, () {
               notifier.setCrop(const CropState());
             }),
           ],
@@ -81,11 +82,16 @@ class CropPanel extends ConsumerWidget {
         // Straighten dial slider
         Row(
           children: [
-            const Icon(Icons.straighten_rounded, size: 16, color: Colors.white70),
+            Icon(Icons.straighten_rounded,
+                size: 16, color: AppColors.textMuted(isDark)),
             const SizedBox(width: 6),
             Text(
               '${crop.straightenDegrees.toStringAsFixed(1)}°',
-              style: const TextStyle(fontSize: 11.5, color: AppColors.secondaryTeal),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primaryViolet,
+              ),
             ),
             Expanded(
               child: Slider(
@@ -104,7 +110,7 @@ class CropPanel extends ConsumerWidget {
         // Perspective X / Y correction
         Row(
           children: [
-            const Text('3D X', style: TextStyle(fontSize: 11, color: Colors.white70)),
+            Text('3D X', style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
             Expanded(
               child: Slider(
                 value: crop.perspectiveX,
@@ -116,7 +122,7 @@ class CropPanel extends ConsumerWidget {
                 onChangeEnd: (_) => notifier.commitTransientEdit('Perspective X'),
               ),
             ),
-            const Text('3D Y', style: TextStyle(fontSize: 11, color: Colors.white70)),
+            Text('3D Y', style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
             Expanded(
               child: Slider(
                 value: crop.perspectiveY,
@@ -134,7 +140,7 @@ class CropPanel extends ConsumerWidget {
     );
   }
 
-  Widget _actionBtn(IconData icon, String label, VoidCallback onTap,
+  Widget _actionBtn(IconData icon, String label, bool isDark, VoidCallback onTap,
       {bool active = false}) {
     return GestureDetector(
       onTap: () {
@@ -145,19 +151,30 @@ class CropPanel extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
           color: active
-              ? AppColors.primaryViolet.withValues(alpha: 0.35)
-              : Colors.white.withValues(alpha: 0.08),
+              ? AppColors.primaryViolet.withValues(alpha: isDark ? 0.35 : 0.14)
+              : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: active ? AppColors.secondaryTeal : Colors.white12,
+            color: active ? AppColors.primaryViolet : AppColors.borderSubtle(isDark),
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 16, color: Colors.white),
+            Icon(
+              icon,
+              size: 16,
+              color: active ? AppColors.primaryViolet : AppColors.textPrimary(isDark),
+            ),
             const SizedBox(width: 5),
-            Text(label, style: const TextStyle(fontSize: 11.5, color: Colors.white)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: active ? AppColors.primaryViolet : AppColors.textPrimary(isDark),
+              ),
+            ),
           ],
         ),
       ),

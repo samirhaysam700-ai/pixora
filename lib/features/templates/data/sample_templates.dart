@@ -274,8 +274,8 @@ class SampleTemplates {
       'titleEn': 'Executive Modern CV',
       'titleAr': 'سيرة ذاتية عصرية',
       'categoryId': 'cv',
-      'width': 1240,
-      'height': 1754,
+      'width': 2480,
+      'height': 3508,
       'isPro': true,
       'background': {
         'type': 'solid',
@@ -689,8 +689,8 @@ class SampleTemplates {
       'titleEn': 'Tech Summit A4 Flyer',
       'titleAr': 'ملصق مؤتمر تقني A4',
       'categoryId': 'a4',
-      'width': 1240,
-      'height': 1754,
+      'width': 2480,
+      'height': 3508,
       'isPro': false,
       'background': {
         'type': 'gradient',
@@ -869,8 +869,8 @@ class SampleTemplates {
       'titleEn': 'Award Certificate A4',
       'titleAr': 'شهادة تقدير فاخرة',
       'categoryId': 'a4',
-      'width': 1240,
-      'height': 1754,
+      'width': 2480,
+      'height': 3508,
       'isPro': true,
       'background': {
         'type': 'solid',

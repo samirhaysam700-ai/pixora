@@ -42,6 +42,7 @@ class ProjectsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final projects = ref.watch(projectsProvider);
 
     return Scaffold(
@@ -77,12 +78,12 @@ class ProjectsScreen extends ConsumerWidget {
                             Icon(
                               Icons.folder_open_rounded,
                               size: 56,
-                              color: Colors.white.withValues(alpha: 0.25),
+                              color: AppColors.textMuted(isDark).withValues(alpha: 0.45),
                             ),
                             const SizedBox(height: 12),
                             Text(
                               s.noProjects,
-                              style: const TextStyle(color: AppColors.darkMutedText),
+                              style: TextStyle(color: AppColors.textMuted(isDark)),
                             ),
                           ],
                         ),
@@ -108,11 +109,20 @@ class ProjectsScreen extends ConsumerWidget {
                             },
                             child: Container(
                               decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.surface,
-                                borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+                                color: AppColors.cardSurface(isDark),
+                                borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: Theme.of(context).colorScheme.outline,
+                                  color: AppColors.borderSubtle(isDark),
                                 ),
+                                boxShadow: isDark
+                                    ? null
+                                    : [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.04),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
                               ),
                               clipBehavior: Clip.antiAlias,
                               child: Column(

@@ -55,7 +55,9 @@ class ExportService {
     final renderObject = ctx.findRenderObject();
     if (renderObject is! RenderRepaintBoundary) return null;
 
-    final pixelRatio = options.scaleMultiplier.toDouble().clamp(1.0, 4.0);
+    final maxEdge = renderObject.size.longestSide.clamp(1.0, 4096.0);
+    final maxSafeRatio = (3600.0 / maxEdge).clamp(1.0, 4.0);
+    final pixelRatio = options.scaleMultiplier.toDouble().clamp(1.0, maxSafeRatio);
     final ui.Image image = await renderObject.toImage(pixelRatio: pixelRatio);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     if (byteData == null) return null;

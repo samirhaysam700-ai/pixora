@@ -13,6 +13,7 @@ class LayersPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
     final selected = state.selectedLayer;
@@ -46,7 +47,8 @@ class LayersPanel extends ConsumerWidget {
         if (selected != null) ...[
           Row(
             children: [
-              Text(s.opacity, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+              Text(s.opacity,
+                  style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
               Expanded(
                 child: Slider(
                   value: selected.opacity,
@@ -62,9 +64,13 @@ class LayersPanel extends ConsumerWidget {
               ),
               DropdownButton<LayerBlendMode>(
                 value: selected.blendMode,
-                dropdownColor: AppColors.darkElevated,
+                dropdownColor: AppColors.cardSurface(isDark),
                 underline: const SizedBox.shrink(),
-                style: const TextStyle(fontSize: 11.5, color: AppColors.secondaryTeal),
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryViolet,
+                ),
                 items: LayerBlendMode.values
                     .map((m) => DropdownMenuItem(value: m, child: Text(m.name)))
                     .toList(),
@@ -83,7 +89,7 @@ class LayersPanel extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 18),
             child: Text(
               s.noLayers,
-              style: const TextStyle(color: Colors.white54, fontSize: 12.5),
+              style: TextStyle(color: AppColors.textMuted(isDark), fontSize: 12.5),
             ),
           )
         else
@@ -103,11 +109,13 @@ class LayersPanel extends ConsumerWidget {
                   margin: const EdgeInsets.only(bottom: 6),
                   decoration: BoxDecoration(
                     color: isSelected
-                        ? AppColors.primaryViolet.withValues(alpha: 0.28)
-                        : Colors.white.withValues(alpha: 0.06),
+                        ? AppColors.primaryViolet.withValues(alpha: isDark ? 0.24 : 0.10)
+                        : AppColors.chipFill(isDark),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isSelected ? AppColors.secondaryTeal : Colors.white12,
+                      color: isSelected
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(isDark),
                     ),
                   ),
                   child: ListTile(
@@ -118,23 +126,28 @@ class LayersPanel extends ConsumerWidget {
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.1),
+                        color: AppColors.cardSurface(isDark),
                         borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.borderSubtle(isDark)),
                       ),
                       alignment: Alignment.center,
                       child: layer.type == LayerType.sticker
                           ? Text(layer.stickerGlyph ?? '✨', style: const TextStyle(fontSize: 18))
-                          : Icon(_typeIcon(layer.type), size: 18, color: AppColors.secondaryTeal),
+                          : Icon(_typeIcon(layer.type), size: 18, color: AppColors.primaryViolet),
                     ),
                     title: Text(
                       layer.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(isDark),
+                      ),
                     ),
                     subtitle: Text(
                       '${layer.type.name} • ${(layer.opacity * 100).round()}%${layer.groupId != null ? ' • Grouped' : ''}',
-                      style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+                      style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(isDark)),
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -145,6 +158,7 @@ class LayersPanel extends ConsumerWidget {
                                 ? Icons.visibility_outlined
                                 : Icons.visibility_off_outlined,
                             size: 18,
+                            color: AppColors.textPrimary(isDark),
                           ),
                           onPressed: () => notifier.updateLayer(
                             layer.id,
@@ -155,14 +169,17 @@ class LayersPanel extends ConsumerWidget {
                           icon: Icon(
                             layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
                             size: 17,
-                            color: layer.locked ? AppColors.proGold : Colors.white70,
+                            color: layer.locked
+                                ? AppColors.proGold
+                                : AppColors.textMuted(isDark),
                           ),
                           onPressed: () => notifier.updateLayer(
                             layer.id,
                             (l) => l.copyWith(locked: !l.locked),
                           ),
                         ),
-                        const Icon(Icons.drag_handle_rounded, size: 18, color: Colors.white38),
+                        Icon(Icons.drag_handle_rounded,
+                            size: 18, color: AppColors.textMuted(isDark)),
                       ],
                     ),
                   ),

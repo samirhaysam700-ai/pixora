@@ -6,7 +6,6 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
-import '../../shared/widgets/glass_panel.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/editor_screen.dart';
@@ -17,6 +16,9 @@ import '../templates/screens/templates_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 
+/// Clean Canva-inspired root navigation shell:
+/// Crisp flat white (or dark slate) bottom navigation bar with hairline border
+/// + floating violet (+) Quick Create action button.
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
 
@@ -41,7 +43,6 @@ class _MainShellState extends ConsumerState<MainShell> {
     final session = await AtomicProjectStorage.loadLastSession();
     if (!mounted || session == null) return;
 
-    // Automatically restore last active editing session if app was closed mid-edit
     if (session.activeInEditor) {
       ref.read(editorProvider.notifier).openProject(session.project);
       Navigator.push(
@@ -54,13 +55,14 @@ class _MainShellState extends ConsumerState<MainShell> {
   void _openCreateSheet() {
     HapticFeedback.mediumImpact();
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         padding: const EdgeInsets.fromLTRB(22, 12, 22, 30),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: AppColors.cardSurface(isDark),
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(AppSpacing.sheetRadius),
           ),
@@ -69,10 +71,10 @@ class _MainShellState extends ConsumerState<MainShell> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 42,
+              width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.white24,
+                color: AppColors.borderSubtle(isDark),
                 borderRadius: BorderRadius.circular(99),
               ),
             ),
@@ -82,7 +84,7 @@ class _MainShellState extends ConsumerState<MainShell> {
               style: Theme.of(context)
                   .textTheme
                   .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w900),
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 18),
             Row(
@@ -117,7 +119,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                 _sheetOption(
                   Icons.aspect_ratio_rounded,
                   s.blankCanvas,
-                  AppColors.primaryPink,
+                  AppColors.primaryBlue,
                   () {
                     Navigator.pop(ctx);
                     showModalBottomSheet<void>(
@@ -163,9 +165,9 @@ class _MainShellState extends ConsumerState<MainShell> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
           decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: accent.withValues(alpha: 0.35)),
+            color: accent.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: accent.withValues(alpha: 0.25)),
           ),
           child: Column(
             children: [
@@ -187,45 +189,48 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final pages = [
       HomeScreen(
-        onOpenTemplatesTab: () => setState(() => _index = 1),
-        onOpenProjectsTab: () => setState(() => _index = 2),
+        onOpenTemplatesTab: () => setState(() => _index = 2),
+        onOpenProjectsTab: () => setState(() => _index = 1),
       ),
-      const TemplatesScreen(),
       const ProjectsScreen(),
+      const TemplatesScreen(),
       const ProfileScreen(),
     ];
 
     return Scaffold(
-      extendBody: true,
       body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-          child: GlassPanel(
-            borderRadius: AppSpacing.pillRadius,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _openCreateSheet,
+        backgroundColor: AppColors.primaryViolet,
+        foregroundColor: Colors.white,
+        elevation: 6,
+        shape: const CircleBorder(),
+        child: const Icon(Icons.add_rounded, size: 30),
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          border: Border(
+            top: BorderSide(color: AppColors.borderSubtle(isDark), width: 1),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 62,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _navItem(Icons.home_rounded, s.navHome, 0),
-                _navItem(Icons.dashboard_customize_outlined, s.navTemplates, 1),
-                GestureDetector(
-                  onTap: _openCreateSheet,
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: BoxDecoration(
-                      gradient: AppColors.primaryGradient,
-                      shape: BoxShape.circle,
-                      boxShadow: AppColors.primaryGlow(opacity: 0.5, blur: 18),
-                    ),
-                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
-                  ),
-                ),
-                _navItem(Icons.folder_outlined, s.navProjects, 2),
-                _navItem(Icons.settings_outlined, s.navProfile, 3),
+                _navItem(Icons.home_rounded, Icons.home_outlined, s.navHome, 0, isDark),
+                _navItem(Icons.folder_rounded, Icons.folder_outlined,
+                    s.isAr ? 'تصاميمك' : s.navProjects, 1, isDark),
+                _navItem(Icons.dashboard_customize_rounded,
+                    Icons.dashboard_customize_outlined, s.navTemplates, 2, isDark),
+                _navItem(Icons.settings_rounded, Icons.settings_outlined,
+                    s.navProfile, 3, isDark),
               ],
             ),
           ),
@@ -234,33 +239,34 @@ class _MainShellState extends ConsumerState<MainShell> {
     );
   }
 
-  Widget _navItem(IconData icon, String label, int idx) {
+  Widget _navItem(
+    IconData activeIcon,
+    IconData inactiveIcon,
+    String label,
+    int idx,
+    bool isDark,
+  ) {
     final active = _index == idx;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() => _index = idx);
-      },
-      child: SizedBox(
-        width: 60,
+    final color = active ? AppColors.primaryViolet : AppColors.textMuted(isDark);
+    return Expanded(
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _index = idx);
+        },
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              size: 22,
-              color: active ? AppColors.secondaryTeal : AppColors.darkMutedText,
-            ),
+            Icon(active ? activeIcon : inactiveIcon, size: 23, color: color),
             const SizedBox(height: 3),
             Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 10,
+                fontSize: 10.5,
                 fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                color: active ? AppColors.secondaryTeal : AppColors.darkMutedText,
+                color: color,
               ),
             ),
           ],

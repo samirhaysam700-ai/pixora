@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -10,10 +11,8 @@ import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
 import '../models/collage_layout.dart';
 
-/// Sleek modal sheet shown BEFORE opening a Collage or Custom-Size canvas.
-/// Asks for exact Design Dimensions (px or cm, presets or custom W×H) and,
-/// when [collageMode] is true, lets the user pick a collage grid — then opens
-/// directly inside the main EditorStudio canvas!
+/// Clean Canva-style modal sheet for picking exact px / cm (300 DPI) dimensions
+/// and (when [collageMode] is true) a collage layout before opening the Editor.
 class SizeAndCollageSheet extends ConsumerStatefulWidget {
   final bool collageMode;
   const SizeAndCollageSheet({super.key, required this.collageMode});
@@ -23,11 +22,11 @@ class SizeAndCollageSheet extends ConsumerStatefulWidget {
 }
 
 class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
-  static const double _pxPerCm = 118.11;
+  static const double _pxPerCm = CanvasPresets.pxPerCm300Dpi;
   bool _useCm = false;
   int _widthPx = 1080;
   int _heightPx = 1080;
-  CollageLayout _layout = CollageLayouts.all[11]; // 2x2 default
+  CollageLayout _layout = CollageLayouts.all[11];
 
   late final TextEditingController _wCtrl;
   late final TextEditingController _hCtrl;
@@ -95,16 +94,19 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final presets = [
-      ('1:1', 1080, 1080),
-      ('5×5 cm', 591, 591),
-      ('10×15 cm', 1181, 1772),
+      ('A4 • 21×29.7 cm', 2480, 3508),
+      ('A5 • 14.8×21 cm', 1748, 2480),
+      ('A3 • 29.7×42 cm', 3508, 4961),
+      ('1:1 IG', 1080, 1080),
       ('4:5 IG', 1080, 1350),
       ('9:16 Story', 1080, 1920),
-      ('16:9 YT', 1280, 720),
-      ('3:4 Poster', 1200, 1600),
-      ('A4', 1240, 1754),
+      ('10×15 cm', 1181, 1772),
+      ('13×18 cm', 1535, 2126),
+      ('5×5 cm', 591, 591),
       ('9×5 Card', 1063, 591),
+      ('16:9 HD', 1920, 1080),
     ];
 
     return Padding(
@@ -112,7 +114,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: AppColors.cardSurface(isDark),
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(AppSpacing.sheetRadius),
           ),
@@ -124,10 +126,10 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
             children: [
               Center(
                 child: Container(
-                  width: 42,
+                  width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.white24,
+                    color: AppColors.borderSubtle(isDark),
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),
@@ -141,16 +143,16 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w900),
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
-                  _unitToggle('px', !_useCm, () {
+                  _unitToggle('px', !_useCm, isDark, () {
                     _readFields();
                     setState(() => _useCm = false);
                     _syncFields();
                   }),
                   const SizedBox(width: 6),
-                  _unitToggle('cm', _useCm, () {
+                  _unitToggle('cm', _useCm, isDark, () {
                     _readFields();
                     setState(() => _useCm = true);
                     _syncFields();
@@ -159,7 +161,6 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
               ),
               const SizedBox(height: 14),
 
-              // Width × Height inputs + Swap
               Row(
                 children: [
                   Expanded(
@@ -169,7 +170,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                       decoration: InputDecoration(
                         labelText: '${s.width} (${_useCm ? 'cm' : 'px'})',
                         filled: true,
-                        fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                        fillColor: AppColors.chipFill(isDark),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide.none,
@@ -196,7 +197,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                       decoration: InputDecoration(
                         labelText: '${s.height} (${_useCm ? 'cm' : 'px'})',
                         filled: true,
-                        fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                        fillColor: AppColors.chipFill(isDark),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide.none,
@@ -208,9 +209,8 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
               ),
               const SizedBox(height: 12),
 
-              // Quick size presets
               SizedBox(
-                height: 44,
+                height: 48,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: presets.length,
@@ -231,10 +231,13 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
                         decoration: BoxDecoration(
                           gradient: active ? AppColors.primaryGradient : null,
-                          color: active
-                              ? null
-                              : Theme.of(context).colorScheme.surfaceContainerHighest,
+                          color: active ? null : AppColors.chipFill(isDark),
                           borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: active
+                                ? AppColors.primaryViolet
+                                : AppColors.borderSubtle(isDark),
+                          ),
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -245,15 +248,15 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800,
-                                color: active ? Colors.white : null,
+                                color: active ? Colors.white : AppColors.textPrimary(isDark),
                               ),
                             ),
                             Text(
-                              '${p.$2}×${p.$3}',
+                              '${p.$2}×${p.$3} px',
                               textDirection: TextDirection.ltr,
                               style: TextStyle(
                                 fontSize: 9.5,
-                                color: active ? Colors.white70 : Colors.grey,
+                                color: active ? Colors.white70 : AppColors.textMuted(isDark),
                               ),
                             ),
                           ],
@@ -290,12 +293,22 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                           padding: const EdgeInsets.all(5),
                           decoration: BoxDecoration(
                             gradient: active ? AppColors.primaryGradient : null,
-                            color: active
-                                ? null
-                                : Theme.of(context).colorScheme.surfaceContainerHighest,
+                            color: active ? null : AppColors.chipFill(isDark),
                             borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: active
+                                  ? AppColors.primaryViolet
+                                  : AppColors.borderSubtle(isDark),
+                            ),
                           ),
-                          child: CustomPaint(painter: _SheetGridPainter(lay.cells)),
+                          child: CustomPaint(
+                            painter: _SheetGridPainter(
+                              lay.cells,
+                              color: active
+                                  ? Colors.white
+                                  : AppColors.textMuted(isDark).withValues(alpha: 0.65),
+                            ),
+                          ),
                         ),
                       );
                     },
@@ -317,7 +330,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
     );
   }
 
-  Widget _unitToggle(String label, bool active, VoidCallback onTap) {
+  Widget _unitToggle(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -327,7 +340,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           gradient: active ? AppColors.primaryGradient : null,
-          color: active ? null : Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: active ? null : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(99),
         ),
         child: Text(
@@ -335,7 +348,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w800,
-            color: active ? Colors.white : null,
+            color: active ? Colors.white : AppColors.textPrimary(isDark),
           ),
         ),
       ),
@@ -345,11 +358,12 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
 
 class _SheetGridPainter extends CustomPainter {
   final List<Rect> cells;
-  const _SheetGridPainter(this.cells);
+  final Color color;
+  const _SheetGridPainter(this.cells, {required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()..color = Colors.white.withValues(alpha: 0.85);
+    final p = Paint()..color = color;
     for (final c in cells) {
       final rect = Rect.fromLTWH(
         c.left * size.width + 1.5,
@@ -366,5 +380,5 @@ class _SheetGridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SheetGridPainter oldDelegate) =>
-      oldDelegate.cells != cells;
+      oldDelegate.cells != cells || oldDelegate.color != color;
 }

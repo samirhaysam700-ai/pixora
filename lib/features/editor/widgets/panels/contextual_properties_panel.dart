@@ -56,6 +56,8 @@ class _ContextualPropertiesPanelState
   // Image tonal adjustment selected slider index
   int _imgAdjIdx = 0;
 
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+
   void _syncCategory(EditorLayer? selected) {
     final nextCat = selected == null ? 'page' : selected.type.name;
     if (nextCat != _selectionCategory) {
@@ -149,13 +151,13 @@ class _ContextualPropertiesPanelState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.06),
+              color: AppColors.chipFill(_isDark),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white12),
+              border: Border.all(color: AppColors.borderSubtle(_isDark)),
             ),
             child: Row(
               children: [
-                const Icon(Icons.grid_4x4_rounded, color: AppColors.secondaryTeal),
+                const Icon(Icons.grid_4x4_rounded, color: AppColors.primaryViolet),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -163,13 +165,20 @@ class _ContextualPropertiesPanelState
                     children: [
                       Text(
                         s.isAr ? 'شبكة المحاذاة والمسطرة' : 'Alignment Grid & Rulers',
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: AppColors.textPrimary(_isDark),
+                        ),
                       ),
                       Text(
                         s.isAr
                             ? 'إظهار خطوط التثليث والمسطرة على السبورة'
                             : 'Show rule-of-thirds grid and rulers on canvas',
-                        style: const TextStyle(fontSize: 11, color: Colors.white60),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textMuted(_isDark),
+                        ),
                       ),
                     ],
                   ),
@@ -274,7 +283,7 @@ class _ContextualPropertiesPanelState
                     prefixIcon: const Icon(Icons.search_rounded, size: 15),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                     filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.08),
+                    fillColor: AppColors.chipFill(_isDark),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(99),
                       borderSide: BorderSide.none,
@@ -305,10 +314,12 @@ class _ContextualPropertiesPanelState
                   padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
                   decoration: BoxDecoration(
                     gradient: active ? AppColors.primaryGradient : null,
-                    color: active ? null : Colors.white.withValues(alpha: 0.07),
+                    color: active ? null : AppColors.chipFill(_isDark),
                     borderRadius: BorderRadius.circular(13),
                     border: Border.all(
-                      color: active ? AppColors.secondaryTeal : Colors.white12,
+                      color: active
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
                     ),
                   ),
                   alignment: Alignment.center,
@@ -318,7 +329,7 @@ class _ContextualPropertiesPanelState
                       family,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: active ? Colors.white : AppColors.textPrimary(_isDark),
                     ),
                   ),
                 ),
@@ -341,7 +352,10 @@ class _ContextualPropertiesPanelState
         Row(
           children: [
             Text('${s.size} ${layer.fontSize.round()}',
-                style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal)),
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryViolet)),
             Expanded(
               child: Slider(
                 value: layer.fontSize.clamp(12.0, 96.0),
@@ -357,7 +371,7 @@ class _ContextualPropertiesPanelState
               ),
             ),
             Text('${s.isAr ? 'الوزن' : 'Weight'} ${layer.fontWeight}',
-                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark))),
             Expanded(
               child: Slider(
                 value: layer.fontWeight.toDouble().clamp(300.0, 900.0),
@@ -524,7 +538,7 @@ class _ContextualPropertiesPanelState
               width: 84,
               child: Text(
                 s.isAr ? 'تباعد الحروف' : 'Letter Space',
-                style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark)),
               ),
             ),
             Expanded(
@@ -543,7 +557,10 @@ class _ContextualPropertiesPanelState
             ),
             Text(
               layer.letterSpacing.toStringAsFixed(1),
-              style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryViolet),
             ),
           ],
         ),
@@ -553,7 +570,7 @@ class _ContextualPropertiesPanelState
               width: 84,
               child: Text(
                 s.isAr ? 'ارتفاع السطر' : 'Line Height',
-                style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark)),
               ),
             ),
             Expanded(
@@ -572,7 +589,10 @@ class _ContextualPropertiesPanelState
             ),
             Text(
               layer.lineHeight.toStringAsFixed(2),
-              style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryViolet),
             ),
           ],
         ),
@@ -642,7 +662,7 @@ class _ContextualPropertiesPanelState
           Row(
             children: [
               Text(s.isAr ? 'سُمك الحدود' : 'Stroke',
-                  style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                  style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark))),
               Expanded(
                 child: Slider(
                   value: layer.strokeWidth.clamp(0.5, 12.0),
@@ -863,22 +883,31 @@ class _ContextualPropertiesPanelState
                   width: 68,
                   decoration: BoxDecoration(
                     gradient: sel ? AppColors.primaryGradient : null,
-                    color: sel ? null : Colors.white.withValues(alpha: 0.07),
+                    color: sel ? null : AppColors.chipFill(_isDark),
                     borderRadius: BorderRadius.circular(13),
                     border: Border.all(
-                      color: modified && !sel ? AppColors.secondaryTeal : Colors.white12,
+                      color: modified && !sel
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
                     ),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(c.$2, size: 17, color: Colors.white),
+                      Icon(
+                        c.$2,
+                        size: 17,
+                        color: sel ? Colors.white : AppColors.textPrimary(_isDark),
+                      ),
                       const SizedBox(height: 3),
                       Text(
                         c.$1,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10.5, color: Colors.white),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: sel ? Colors.white : AppColors.textPrimary(_isDark),
+                        ),
                       ),
                     ],
                   ),
@@ -904,7 +933,7 @@ class _ContextualPropertiesPanelState
         Row(
           children: [
             Text('${s.opacity} ${(layer.opacity * 100).round()}%',
-                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark))),
             Expanded(
               child: Slider(
                 value: layer.opacity.clamp(0.05, 1.0),
@@ -920,7 +949,7 @@ class _ContextualPropertiesPanelState
               ),
             ),
             Text(s.cornerRadius,
-                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(_isDark))),
             Expanded(
               child: Slider(
                 value: layer.cornerRadius.clamp(0.0, 80.0),
@@ -1156,7 +1185,7 @@ class _ContextualPropertiesPanelState
               Row(
                 children: [
                   Text(s.isAr ? 'نصف قطر الزوايا' : 'Corner Radius',
-                      style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                      style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark))),
                   Expanded(
                     child: Slider(
                       value: layer.cornerRadius.clamp(0.0, 80.0),
@@ -1206,7 +1235,7 @@ class _ContextualPropertiesPanelState
               Row(
                 children: [
                   Text(s.opacity,
-                      style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                      style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(_isDark))),
                   Expanded(
                     child: Slider(
                       value: layer.opacity.clamp(0.1, 1.0),
@@ -1337,16 +1366,23 @@ class _ContextualPropertiesPanelState
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.08),
+                    color: AppColors.chipFill(_isDark),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white12),
+                    border: Border.all(color: AppColors.borderSubtle(_isDark)),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(a.$1, size: 15, color: AppColors.secondaryTeal),
+                      Icon(a.$1, size: 15, color: AppColors.primaryViolet),
                       const SizedBox(width: 5),
-                      Text(a.$2, style: const TextStyle(fontSize: 11, color: Colors.white)),
+                      Text(
+                        a.$2,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary(_isDark),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1369,14 +1405,14 @@ class _ContextualPropertiesPanelState
   }) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: AppColors.secondaryTeal),
+        Icon(icon, size: 16, color: AppColors.primaryViolet),
         const SizedBox(width: 6),
         Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
-            color: Colors.white,
+            color: AppColors.textPrimary(_isDark),
           ),
         ),
         if (extraAction != null) ...[
@@ -1417,15 +1453,15 @@ class _ContextualPropertiesPanelState
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           gradient: active ? AppColors.primaryGradient : null,
-          color: active ? null : Colors.white.withValues(alpha: 0.08),
+          color: active ? null : AppColors.chipFill(_isDark),
           borderRadius: BorderRadius.circular(99),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-            color: Colors.white,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            color: active ? Colors.white : AppColors.textPrimary(_isDark),
           ),
         ),
       ),
@@ -1468,8 +1504,9 @@ class _ContextualPropertiesPanelState
     String label,
     bool active,
     VoidCallback onTap, {
-    Color color = Colors.white,
+    Color? color,
   }) {
+    final fg = color ?? AppColors.textPrimary(_isDark);
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -1482,17 +1519,19 @@ class _ContextualPropertiesPanelState
         ),
         decoration: BoxDecoration(
           color: active
-              ? AppColors.primaryViolet.withValues(alpha: 0.40)
-              : Colors.white.withValues(alpha: 0.08),
+              ? AppColors.primaryViolet.withValues(alpha: _isDark ? 0.35 : 0.14)
+              : AppColors.chipFill(_isDark),
           borderRadius: BorderRadius.circular(11),
           border: Border.all(
-            color: active ? AppColors.secondaryTeal : Colors.white12,
+            color: active
+                ? AppColors.primaryViolet
+                : AppColors.borderSubtle(_isDark),
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: active ? AppColors.secondaryTeal : color),
+            Icon(icon, size: 15, color: active ? AppColors.primaryViolet : fg),
             if (label.isNotEmpty) ...[
               const SizedBox(width: 4),
               Text(
@@ -1500,7 +1539,7 @@ class _ContextualPropertiesPanelState
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: active ? AppColors.secondaryTeal : color,
+                  color: active ? AppColors.primaryViolet : fg,
                 ),
               ),
             ],
@@ -1536,8 +1575,10 @@ class _ContextualPropertiesPanelState
                     color: c,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: sel ? AppColors.secondaryTeal : Colors.white30,
-                      width: sel ? 2.5 : 1,
+                      color: sel
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
+                      width: sel ? 2.5 : 1.2,
                     ),
                   ),
                 ),
@@ -1558,7 +1599,7 @@ class _ContextualPropertiesPanelState
                   decoration: BoxDecoration(
                     gradient: LinearGradient(colors: grad),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.white24),
+                    border: Border.all(color: AppColors.borderSubtle(_isDark)),
                   ),
                 ),
               ),

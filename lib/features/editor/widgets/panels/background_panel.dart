@@ -34,6 +34,7 @@ class BackgroundPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = ref.watch(editorProvider.select((e) => e.background));
     final notifier = ref.read(editorProvider.notifier);
 
@@ -45,7 +46,7 @@ class BackgroundPanel extends ConsumerWidget {
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
-              _chip(s.solidColor, bg.type == BackgroundType.solid, () {
+              _chip(s.solidColor, bg.type == BackgroundType.solid, isDark, () {
                 showModalBottomSheet(
                   context: context,
                   backgroundColor: Colors.transparent,
@@ -58,13 +59,14 @@ class BackgroundPanel extends ConsumerWidget {
                 );
               }),
               const SizedBox(width: 6),
-              _chip(s.gradient, bg.type == BackgroundType.gradient, () {
+              _chip(s.gradient, bg.type == BackgroundType.gradient, isDark, () {
                 notifier.setBackground(bg.copyWith(type: BackgroundType.gradient));
               }),
               const SizedBox(width: 6),
-              _chip(s.bgImage, bg.type == BackgroundType.image, () => _pickBgImage(ref)),
+              _chip(s.bgImage, bg.type == BackgroundType.image, isDark,
+                  () => _pickBgImage(ref)),
               const SizedBox(width: 6),
-              _chip(s.transparent, bg.type == BackgroundType.transparent, () {
+              _chip(s.transparent, bg.type == BackgroundType.transparent, isDark, () {
                 notifier.setBackground(bg.copyWith(type: BackgroundType.transparent));
               }),
             ],
@@ -97,7 +99,9 @@ class BackgroundPanel extends ConsumerWidget {
                         color: c,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: isSelected ? AppColors.secondaryTeal : Colors.white38,
+                          color: isSelected
+                              ? AppColors.primaryViolet
+                              : AppColors.borderSubtle(isDark),
                           width: isSelected ? 2.8 : 1.2,
                         ),
                       ),
@@ -124,7 +128,7 @@ class BackgroundPanel extends ConsumerWidget {
                       decoration: BoxDecoration(
                         gradient: LinearGradient(colors: grad),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white24),
+                        border: Border.all(color: AppColors.borderSubtle(isDark)),
                       ),
                     ),
                   ),
@@ -137,7 +141,8 @@ class BackgroundPanel extends ConsumerWidget {
         if (bg.type == BackgroundType.gradient)
           Row(
             children: [
-              const Icon(Icons.rotate_right_rounded, size: 15, color: Colors.white70),
+              Icon(Icons.rotate_right_rounded,
+                  size: 15, color: AppColors.textMuted(isDark)),
               Expanded(
                 child: Slider(
                   value: bg.gradientAngle.clamp(0.0, 360.0),
@@ -149,7 +154,11 @@ class BackgroundPanel extends ConsumerWidget {
               ),
               Text(
                 '${bg.gradientAngle.round()}°',
-                style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal),
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryViolet,
+                ),
               ),
             ],
           ),
@@ -157,7 +166,7 @@ class BackgroundPanel extends ConsumerWidget {
     );
   }
 
-  Widget _chip(String label, bool active, VoidCallback onTap) {
+  Widget _chip(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -167,11 +176,20 @@ class BackgroundPanel extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         decoration: BoxDecoration(
           gradient: active ? AppColors.primaryGradient : null,
-          color: active ? null : Colors.white.withValues(alpha: 0.08),
+          color: active ? null : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(99),
-          border: Border.all(color: active ? AppColors.secondaryTeal : Colors.white12),
+          border: Border.all(
+            color: active ? Colors.transparent : AppColors.borderSubtle(isDark),
+          ),
         ),
-        child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.white)),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            color: active ? Colors.white : AppColors.textPrimary(isDark),
+          ),
+        ),
       ),
     );
   }

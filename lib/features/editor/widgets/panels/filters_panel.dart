@@ -77,6 +77,7 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
     final customFilters = ref.watch(customFiltersProvider);
@@ -140,7 +141,7 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
-              _catChip(s.all, _selectedCategory == null, () {
+              _catChip(s.all, _selectedCategory == null, isDark, () {
                 setState(() => _selectedCategory = null);
               }),
               ...FilterCategory.values.map((cat) {
@@ -149,7 +150,8 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
                 }
                 return Padding(
                   padding: const EdgeInsets.only(left: 6),
-                  child: _catChip(cat.label(s.isAr), _selectedCategory == cat, () {
+                  child: _catChip(
+                      cat.label(s.isAr), _selectedCategory == cat, isDark, () {
                     setState(() => _selectedCategory = cat);
                   }),
                 );
@@ -183,7 +185,9 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: selected ? AppColors.secondaryTeal : Colors.white24,
+                          color: selected
+                              ? AppColors.primaryViolet
+                              : AppColors.borderSubtle(isDark),
                           width: selected ? 2.4 : 1,
                         ),
                       ),
@@ -203,8 +207,10 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 10.5,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                          color: selected ? AppColors.secondaryTeal : Colors.white70,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                          color: selected
+                              ? AppColors.primaryViolet
+                              : AppColors.textMuted(isDark),
                         ),
                       ),
                     ),
@@ -234,7 +240,7 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
     return Image.memory(_fallbackThumb, fit: BoxFit.cover);
   }
 
-  Widget _catChip(String label, bool active, VoidCallback onTap) {
+  Widget _catChip(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -245,15 +251,15 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
           gradient: active ? AppColors.primaryGradient : null,
-          color: active ? null : Colors.white.withValues(alpha: 0.08),
+          color: active ? null : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(99),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11.5,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-            color: Colors.white,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            color: active ? Colors.white : AppColors.textPrimary(isDark),
           ),
         ),
       ),

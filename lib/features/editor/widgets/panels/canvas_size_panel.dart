@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/constants/canvas_presets.dart';
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../providers/editor_provider.dart';
@@ -14,8 +15,8 @@ class CanvasSizePanel extends ConsumerStatefulWidget {
 }
 
 class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
-  bool _useCm = false; // false = px, true = cm (at 118.11 px/cm = 300 DPI)
-  static const double _pxPerCm = 118.11;
+  bool _useCm = false; // false = px, true = cm (exact 300 DPI = 118.110236 px/cm)
+  static const double _pxPerCm = CanvasPresets.pxPerCm300Dpi;
 
   late final TextEditingController _wCtrl;
   late final TextEditingController _hCtrl;
@@ -59,51 +60,63 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
+    // Exact 300 DPI ISO-216 & social dimensions
     final presets = [
-      ('1:1', 1080, 1080),
-      ('5×5 cm', 591, 591),
-      ('10×15 cm', 1181, 1772),
+      ('A4 • 21×29.7 cm', 2480, 3508),
+      ('A5 • 14.8×21 cm', 1748, 2480),
+      ('A3 • 29.7×42 cm', 3508, 4961),
+      ('1:1 IG', 1080, 1080),
       ('4:5 IG', 1080, 1350),
       ('9:16 Story', 1080, 1920),
-      ('16:9 YT', 1280, 720),
-      ('3:4 Poster', 1200, 1600),
-      ('A4', 1240, 1754),
+      ('10×15 cm', 1181, 1772),
+      ('13×18 cm', 1535, 2126),
+      ('5×5 cm', 591, 591),
       ('9×5 Card', 1063, 591),
+      ('16:9 HD', 1920, 1080),
       ('FB Cover', 1640, 624),
     ];
+
+    final fieldFill = AppColors.chipFill(isDark);
+    final textColor = AppColors.textPrimary(isDark);
+    final mutedColor = AppColors.textMuted(isDark);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Unit toggle + W x H inputs + Swap + Apply
         Row(
           children: [
-            _unitBtn('px', !_useCm, () {
+            _unitBtn('px', !_useCm, isDark, () {
               setState(() => _useCm = false);
               _syncControllers(state.canvasWidth, state.canvasHeight);
             }),
             const SizedBox(width: 4),
-            _unitBtn('cm', _useCm, () {
+            _unitBtn('cm', _useCm, isDark, () {
               setState(() => _useCm = true);
               _syncControllers(state.canvasWidth, state.canvasHeight);
             }),
             const SizedBox(width: 8),
             Expanded(
               child: SizedBox(
-                height: 36,
+                height: 38,
                 child: TextField(
                   controller: _wCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: textColor,
+                  ),
                   decoration: InputDecoration(
                     labelText: s.width,
-                    labelStyle: const TextStyle(fontSize: 10.5),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    labelStyle: TextStyle(fontSize: 10.5, color: mutedColor),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.08),
+                    fillColor: fieldFill,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide.none,
@@ -115,7 +128,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
             ),
             IconButton(
               tooltip: s.swapDimensions,
-              icon: const Icon(Icons.swap_horiz_rounded, size: 19),
+              icon: Icon(Icons.swap_horiz_rounded, size: 19, color: textColor),
               onPressed: () {
                 HapticFeedback.selectionClick();
                 notifier.resizeCanvas(state.canvasHeight, state.canvasWidth);
@@ -124,17 +137,22 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
             ),
             Expanded(
               child: SizedBox(
-                height: 36,
+                height: 38,
                 child: TextField(
                   controller: _hCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: textColor,
+                  ),
                   decoration: InputDecoration(
                     labelText: s.height,
-                    labelStyle: const TextStyle(fontSize: 10.5),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    labelStyle: TextStyle(fontSize: 10.5, color: mutedColor),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.08),
+                    fillColor: fieldFill,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide.none,
@@ -148,7 +166,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
             GestureDetector(
               onTap: _applyTypedSize,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
                 decoration: BoxDecoration(
                   gradient: AppColors.primaryGradient,
                   borderRadius: BorderRadius.circular(10),
@@ -167,9 +185,8 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
         ),
         const SizedBox(height: 10),
 
-        // Preset dimension chips
         SizedBox(
-          height: 44,
+          height: 48,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: presets.length,
@@ -187,10 +204,12 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(
                     gradient: active ? AppColors.primaryGradient : null,
-                    color: active ? null : Colors.white.withValues(alpha: 0.08),
+                    color: active ? null : fieldFill,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: active ? AppColors.secondaryTeal : Colors.white12,
+                      color: active
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(isDark),
                     ),
                   ),
                   child: Column(
@@ -199,17 +218,17 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                       Text(
                         p.$1,
                         textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: active ? Colors.white : textColor,
                           fontWeight: FontWeight.w700,
                           fontSize: 11.5,
                         ),
                       ),
                       Text(
-                        '${p.$2}×${p.$3}',
+                        '${p.$2}×${p.$3} px',
                         textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                          color: Colors.white60,
+                        style: TextStyle(
+                          color: active ? Colors.white70 : mutedColor,
                           fontSize: 9.5,
                         ),
                       ),
@@ -224,7 +243,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
     );
   }
 
-  Widget _unitBtn(String label, bool active, VoidCallback onTap) {
+  Widget _unitBtn(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -234,11 +253,11 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
         decoration: BoxDecoration(
           color: active
-              ? AppColors.secondaryTeal.withValues(alpha: 0.25)
-              : Colors.white.withValues(alpha: 0.08),
+              ? AppColors.primaryViolet.withValues(alpha: 0.14)
+              : AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(9),
           border: Border.all(
-            color: active ? AppColors.secondaryTeal : Colors.white12,
+            color: active ? AppColors.primaryViolet : AppColors.borderSubtle(isDark),
           ),
         ),
         child: Text(
@@ -246,7 +265,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w800,
-            color: active ? AppColors.secondaryTeal : Colors.white70,
+            color: active ? AppColors.primaryViolet : AppColors.textMuted(isDark),
           ),
         ),
       ),

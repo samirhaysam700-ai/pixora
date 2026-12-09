@@ -6,11 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/image_helper.dart';
-import '../../../shared/widgets/glass_panel.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../providers/editor_provider.dart';
@@ -541,14 +541,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
-    // Automatically open contextual bottom sheet on new selection
+    // Keep contextual sub-tab synced immediately on selection change without
+    // unexpectedly covering the canvas when the user just wants to move/resize.
     ref.listen<String?>(
       editorProvider.select((e) => e.selectedLayerId),
       (prev, next) {
         if (next != null && next != prev) {
           setState(() {
             _contextualSubTab = 0;
-            _sheetOpen = true;
           });
           if (_isGlobalOverlayTool(ref.read(editorProvider).activeTool) &&
               ref.read(editorProvider).activeTool != EditorTool.collage) {
@@ -560,6 +560,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       },
     );
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final showGlobalTool =
         state.activeTool != EditorTool.none && _isGlobalOverlayTool(state.activeTool);
     final isBottomSheetVisible = showGlobalTool || _sheetOpen;
@@ -573,6 +574,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       showGlobalTool: showGlobalTool,
     );
 
+    // Friendly dimension badge (shows preset name + cm for exact print presets like A4)
+    final matchingPresets = CanvasPresets.all.where(
+      (p) => p.width == state.canvasWidth && p.height == state.canvasHeight,
+    );
+    final dimLabel = matchingPresets.isNotEmpty &&
+            matchingPresets.first.subtitle(s.isAr).isNotEmpty
+        ? '${matchingPresets.first.label(s.isAr)} • ${matchingPresets.first.subtitle(s.isAr)}'
+        : '${state.canvasWidth}×${state.canvasHeight}';
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -581,224 +591,299 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         }
       },
       child: Scaffold(
-        backgroundColor: AppColors.darkBackground,
-        body: SafeArea(
-          child: Column(
-            children: [
-              // ---- TOP BAR WITH LIVE "تم الحفظ" AUTOSAVE INDICATOR ----
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 10, 4),
-                child: Row(
-                  children: [
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-                      onPressed: _saveThumbnailAndExit,
-                    ),
-                    // Live dimensions pill
-                    GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        notifier.selectLayer(null);
-                        notifier.closeTool();
-                        setState(() {
-                          _contextualSubTab = 0;
-                          _sheetOpen = true;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(99),
-                          border: Border.all(color: Colors.white12),
+        backgroundColor: AppColors.workspaceBg(isDark),
+        body: Column(
+          children: [
+            // ---- CANVA-INSPIRED CALM GRADIENT TOP HEADER ----
+            Container(
+              decoration: BoxDecoration(
+                gradient: isDark ? null : AppColors.canvaHeaderGradient,
+                color: isDark ? AppColors.darkSurface : null,
+                border: isDark
+                    ? const Border(
+                        bottom: BorderSide(color: AppColors.darkBorder),
+                      )
+                    : null,
+              ),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 12, 8),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.home_outlined,
+                          size: 22,
+                          color: Colors.white,
                         ),
-                        child: Text(
-                          '${state.canvasWidth}×${state.canvasHeight}',
-                          textDirection: TextDirection.ltr,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.secondaryTeal,
-                          ),
-                        ),
+                        tooltip: s.navHome,
+                        onPressed: _saveThumbnailAndExit,
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    // Live Atomic Autosave Badge ("تم الحفظ")
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      child: Container(
-                        key: ValueKey(state.saveStatus),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: state.saveStatus == SaveStatus.saved
-                              ? AppColors.secondaryTeal.withValues(alpha: 0.14)
-                              : Colors.white.withValues(alpha: 0.07),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (state.saveStatus == SaveStatus.saving)
-                              const SizedBox(
-                                width: 10,
-                                height: 10,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.6,
-                                  color: Colors.white70,
-                                ),
-                              )
-                            else
-                              const Icon(
-                                Icons.cloud_done_rounded,
-                                size: 12.5,
-                                color: AppColors.secondaryTeal,
-                              ),
-                            const SizedBox(width: 4),
-                            Text(
-                              state.saveStatus == SaveStatus.saving
-                                  ? (s.isAr ? 'يحفظ…' : 'Saving…')
-                                  : (s.isAr ? 'تم الحفظ' : 'Saved'),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: state.saveStatus == SaveStatus.saved
-                                    ? AppColors.secondaryTeal
-                                    : Colors.white70,
+                      // Live dimensions chip (tapping opens Size panel)
+                      Flexible(
+                        child: GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            notifier.selectLayer(null);
+                            notifier.closeTool();
+                            setState(() {
+                              _contextualSubTab = 0;
+                              _sheetOpen = true;
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.25),
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: s.grid,
-                      icon: Icon(
-                        Icons.grid_4x4_rounded,
-                        size: 18,
-                        color: state.showGrid ? AppColors.secondaryTeal : Colors.white70,
-                      ),
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        notifier.toggleGrid();
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                    GestureDetector(
-                      onTap: _openExportSheet,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-                        decoration: BoxDecoration(
-                          gradient: AppColors.primaryGradient,
-                          borderRadius: BorderRadius.circular(AppSpacing.pillRadius),
-                          boxShadow: AppColors.primaryGlow(opacity: 0.35, blur: 14),
-                        ),
-                        child: Text(
-                          s.export,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
+                            child: Text(
+                              dimLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // ---- CENTER INFINITE CANVAS ----
-              Expanded(
-                child: EditorCanvas(
-                  exportBoundaryKey: _exportKey,
-                  onEditSelectedText: _openEditTextDialog,
-                ),
-              ),
-
-              // ---- SMOOTH SLIDING BOTTOM SHEET FOR ACTIVE TOOL / CONTEXTUAL PROPERTIES ----
-              AnimatedSize(
-                duration: AppSpacing.normalAnim,
-                curve: Curves.easeOutCubic,
-                child: AnimatedSwitcher(
-                  duration: AppSpacing.normalAnim,
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) {
-                    return SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.25),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: FadeTransition(opacity: animation, child: child),
-                    );
-                  },
-                  child: !isBottomSheetVisible
-                      ? const SizedBox.shrink(key: ValueKey('sheet_closed'))
-                      : GlassPanel(
-                          key: ValueKey(
-                              showGlobalTool ? 'tool_${state.activeTool}' : 'ctx_$contextKey'),
-                          margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-                          borderRadius: 26,
-                          child: Column(
+                      const SizedBox(width: 6),
+                      // Live Atomic Autosave Badge ("تم الحفظ")
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: Container(
+                          key: ValueKey(state.saveStatus),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 34,
-                                    height: 3.5,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white24,
-                                      borderRadius: BorderRadius.circular(99),
-                                    ),
+                              if (state.saveStatus == SaveStatus.saving)
+                                const SizedBox(
+                                  width: 10,
+                                  height: 10,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.6,
+                                    color: Colors.white,
                                   ),
-                                  const Spacer(),
-                                  GestureDetector(
-                                    onTap: () {
-                                      if (showGlobalTool) {
-                                        notifier.closeTool();
-                                      }
-                                      setState(() => _sheetOpen = false);
-                                    },
-                                    child: const Icon(
-                                      Icons.keyboard_arrow_down_rounded,
-                                      size: 22,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              if (showGlobalTool)
-                                _buildToolPanel(state.activeTool)
+                                )
                               else
-                                ContextualPropertiesPanel(
-                                  onEditSelectedText: _openEditTextDialog,
-                                  controlledSubTab: _contextualSubTab,
-                                  onSubTabChanged: (t) =>
-                                      setState(() => _contextualSubTab = t),
+                                const Icon(
+                                  Icons.cloud_done_outlined,
+                                  size: 13,
+                                  color: Colors.white,
                                 ),
+                              const SizedBox(width: 4),
+                              Text(
+                                state.saveStatus == SaveStatus.saving
+                                    ? (s.isAr ? 'يحفظ…' : 'Saving…')
+                                    : (s.isAr ? 'تم الحفظ' : 'Saved'),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ],
                           ),
                         ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: s.grid,
+                        icon: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: state.showGrid
+                                ? Colors.white.withValues(alpha: 0.26)
+                                : Colors.transparent,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.grid_4x4_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                        ),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          notifier.toggleGrid();
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                      // Clean high-contrast Export Pill
+                      GestureDetector(
+                        onTap: _openExportSheet,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 13, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius:
+                                BorderRadius.circular(AppSpacing.pillRadius),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.14),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.download_rounded,
+                                size: 15,
+                                color: AppColors.primaryViolet,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                s.export,
+                                style: const TextStyle(
+                                  color: AppColors.primaryViolet,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
+            ),
 
-              // ---- PRO CONTEXTUAL BOTTOM BAR WITH ALWAYS-VISIBLE UNDO / REDO ----
-              ProContextualBottomBar(
-                contextKey: contextKey,
-                items: bottomItems,
-                canUndo: notifier.canUndo,
-                canRedo: notifier.canRedo,
-                onUndo: notifier.undo,
-                onRedo: notifier.redo,
+            // ---- SPACIOUS CALM CENTER CANVAS ----
+            Expanded(
+              child: EditorCanvas(
+                exportBoundaryKey: _exportKey,
+                onEditSelectedText: _openEditTextDialog,
               ),
-            ],
-          ),
+            ),
+
+            // ---- CRISP ELEVATED SLIDING BOTTOM SHEET FOR ACTIVE TOOL / PROPERTIES ----
+            AnimatedSize(
+              duration: AppSpacing.normalAnim,
+              curve: Curves.easeOutCubic,
+              child: AnimatedSwitcher(
+                duration: AppSpacing.normalAnim,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) {
+                  return SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.2),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: FadeTransition(opacity: animation, child: child),
+                  );
+                },
+                child: !isBottomSheetVisible
+                    ? const SizedBox.shrink(key: ValueKey('sheet_closed'))
+                    : Container(
+                        key: ValueKey(showGlobalTool
+                            ? 'tool_${state.activeTool}'
+                            : 'ctx_$contextKey'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.cardSurface(isDark),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(24),
+                          ),
+                          border: Border(
+                            top: BorderSide(color: AppColors.borderSubtle(isDark)),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black
+                                  .withValues(alpha: isDark ? 0.35 : 0.09),
+                              blurRadius: 20,
+                              offset: const Offset(0, -6),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                const Spacer(),
+                                Container(
+                                  width: 38,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.borderSubtle(isDark),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                                const Spacer(),
+                                GestureDetector(
+                                  onTap: () {
+                                    if (showGlobalTool) {
+                                      notifier.closeTool();
+                                    }
+                                    setState(() => _sheetOpen = false);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.chipFill(isDark),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 20,
+                                      color: AppColors.textMuted(isDark),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            if (showGlobalTool)
+                              _buildToolPanel(state.activeTool)
+                            else
+                              ContextualPropertiesPanel(
+                                onEditSelectedText: _openEditTextDialog,
+                                controlledSubTab: _contextualSubTab,
+                                onSubTabChanged: (t) =>
+                                    setState(() => _contextualSubTab = t),
+                              ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
+
+            // ---- CANVA-CLEAN CONTEXTUAL BOTTOM DOCK WITH ALWAYS-VISIBLE UNDO / REDO ----
+            ProContextualBottomBar(
+              contextKey: contextKey,
+              items: bottomItems,
+              canUndo: notifier.canUndo,
+              canRedo: notifier.canRedo,
+              onUndo: notifier.undo,
+              onRedo: notifier.redo,
+            ),
+          ],
         ),
       ),
     );

@@ -14,6 +14,7 @@ class DrawPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
 
@@ -51,15 +52,35 @@ class DrawPanel extends ConsumerWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                         decoration: BoxDecoration(
                           gradient: active ? AppColors.primaryGradient : null,
-                          color: active ? null : Colors.white.withValues(alpha: 0.08),
+                          color: active ? null : AppColors.chipFill(isDark),
                           borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: active
+                                ? Colors.transparent
+                                : AppColors.borderSubtle(isDark),
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(b.$3, size: 16, color: Colors.white),
+                            Icon(
+                              b.$3,
+                              size: 16,
+                              color: active
+                                  ? Colors.white
+                                  : AppColors.textPrimary(isDark),
+                            ),
                             const SizedBox(width: 4),
-                            Text(b.$2, style: const TextStyle(fontSize: 11.5, color: Colors.white)),
+                            Text(
+                              b.$2,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: active
+                                    ? Colors.white
+                                    : AppColors.textPrimary(isDark),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -86,7 +107,10 @@ class DrawPanel extends ConsumerWidget {
                 decoration: BoxDecoration(
                   color: Color(state.brushColor),
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
+                  border: Border.all(
+                    color: AppColors.borderSubtle(isDark),
+                    width: 2,
+                  ),
                 ),
               ),
             ),
@@ -99,7 +123,8 @@ class DrawPanel extends ConsumerWidget {
         // Size + Opacity sliders
         Row(
           children: [
-            Text(s.size, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Text(s.size,
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
             Expanded(
               child: Slider(
                 value: state.brushSize.clamp(2, 54),
@@ -108,7 +133,8 @@ class DrawPanel extends ConsumerWidget {
                 onChanged: (v) => notifier.setBrush(size: v),
               ),
             ),
-            Text(s.opacity, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            Text(s.opacity,
+                style: TextStyle(fontSize: 11, color: AppColors.textMuted(isDark))),
             Expanded(
               child: Slider(
                 value: state.brushOpacity.clamp(0.1, 1.0),

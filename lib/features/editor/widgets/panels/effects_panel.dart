@@ -20,6 +20,7 @@ class _EffectsPanelState extends ConsumerState<EffectsPanel> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final fx = ref.watch(editorProvider.select((e) => e.effects));
     final notifier = ref.read(editorProvider.notifier);
 
@@ -64,24 +65,36 @@ class _EffectsPanelState extends ConsumerState<EffectsPanel> {
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                   decoration: BoxDecoration(
                     gradient: selected ? AppColors.primaryGradient : null,
-                    color: selected ? null : Colors.white.withValues(alpha: 0.07),
+                    color: selected ? null : AppColors.chipFill(isDark),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: item.$4 && !selected
-                          ? AppColors.secondaryTeal
-                          : Colors.white12,
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(isDark),
                     ),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(item.$3, size: 19, color: Colors.white),
+                      Icon(
+                        item.$3,
+                        size: 19,
+                        color: selected
+                            ? Colors.white
+                            : AppColors.textPrimary(isDark),
+                      ),
                       const SizedBox(height: 4),
                       Text(
                         item.$2,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10.5, color: Colors.white),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                          color: selected
+                              ? Colors.white
+                              : AppColors.textPrimary(isDark),
+                        ),
                       ),
                     ],
                   ),

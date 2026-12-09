@@ -13,6 +13,7 @@ class AlignPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final selected = ref.watch(editorProvider.select((e) => e.selectedLayer));
     final notifier = ref.read(editorProvider.notifier);
 
@@ -23,7 +24,7 @@ class AlignPanel extends ConsumerWidget {
           s.isAr
               ? 'اختر أي صورة أو نص أو عنصر لمحاذاته وترتيبه'
               : 'Select any photo, text, or shape to align and order',
-          style: const TextStyle(color: Colors.white60, fontSize: 12.5),
+          style: TextStyle(color: AppColors.textMuted(isDark), fontSize: 12.5),
         ),
       );
     }
@@ -58,20 +59,24 @@ class AlignPanel extends ConsumerWidget {
                   width: 72,
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.08),
+                    color: AppColors.chipFill(isDark),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white12),
+                    border: Border.all(color: AppColors.borderSubtle(isDark)),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(b.$1, size: 19, color: AppColors.secondaryTeal),
+                      Icon(b.$1, size: 19, color: AppColors.primaryViolet),
                       const SizedBox(height: 4),
                       Text(
                         b.$2,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10, color: Colors.white),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary(isDark),
+                        ),
                       ),
                     ],
                   ),
@@ -84,18 +89,19 @@ class AlignPanel extends ConsumerWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            _orderBtn(Icons.flip_to_front_rounded, s.isAr ? 'للأمام' : 'To Front', () {
+            _orderBtn(Icons.flip_to_front_rounded, s.isAr ? 'للأمام' : 'To Front', isDark, () {
               notifier.bringLayerToFront(selected.id);
             }),
-            _orderBtn(Icons.flip_to_back_rounded, s.isAr ? 'للخلف' : 'To Back', () {
+            _orderBtn(Icons.flip_to_back_rounded, s.isAr ? 'للخلف' : 'To Back', isDark, () {
               notifier.sendLayerToBack(selected.id);
             }),
-            _orderBtn(Icons.content_copy_rounded, s.duplicate, () {
+            _orderBtn(Icons.content_copy_rounded, s.duplicate, isDark, () {
               notifier.duplicateLayer(selected.id);
             }),
             _orderBtn(
               Icons.delete_outline_rounded,
               s.delete,
+              isDark,
               () => notifier.deleteLayer(selected.id),
               color: AppColors.danger,
             ),
@@ -105,8 +111,9 @@ class AlignPanel extends ConsumerWidget {
     );
   }
 
-  Widget _orderBtn(IconData icon, String label, VoidCallback onTap,
-      {Color color = Colors.white}) {
+  Widget _orderBtn(IconData icon, String label, bool isDark, VoidCallback onTap,
+      {Color? color}) {
+    final fg = color ?? AppColors.textPrimary(isDark);
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
@@ -115,15 +122,16 @@ class AlignPanel extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
+          color: AppColors.chipFill(isDark),
           borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.borderSubtle(isDark)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: color),
+            Icon(icon, size: 15, color: fg),
             const SizedBox(width: 5),
-            Text(label, style: TextStyle(fontSize: 11, color: color)),
+            Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
           ],
         ),
       ),
