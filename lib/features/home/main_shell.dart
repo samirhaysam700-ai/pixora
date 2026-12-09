@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/image_helper.dart';
 import '../../core/theme/app_spacing.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
@@ -98,14 +99,14 @@ class _MainShellState extends ConsumerState<MainShell> {
                     final picker = ImagePicker();
                     final picked = await picker.pickImage(
                       source: ImageSource.gallery,
-                      maxWidth: 1800,
-                      maxHeight: 1800,
-                      imageQuality: 92,
                     );
                     if (picked == null) return;
+                    final dim = await ImageHelper.readImageDimensions(picked.path);
                     ref.read(editorProvider.notifier).startFromPhoto(
                           previewPath: picked.path,
                           fullResPath: picked.path,
+                          width: dim.width,
+                          height: dim.height,
                         );
                     if (mounted) {
                       Navigator.push(

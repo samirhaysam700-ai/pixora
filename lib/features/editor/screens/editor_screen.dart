@@ -143,16 +143,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<void> _addPhotoOverlay() async {
     try {
       final picker = ImagePicker();
-      final pickedList = await picker.pickMultiImage(
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 92,
-      );
+      final pickedList = await picker.pickMultiImage();
       if (pickedList.isEmpty) return;
-      final resolved = <({String path, double aspectRatio})>[];
+      final resolved =
+          <({String path, int pixelW, int pixelH, double aspectRatio})>[];
       for (final x in pickedList) {
-        final ratio = await ImageHelper.readAspectRatio(x.path);
-        resolved.add((path: x.path, aspectRatio: ratio));
+        final dim = await ImageHelper.readImageDimensions(x.path);
+        resolved.add((
+          path: x.path,
+          pixelW: dim.width,
+          pixelH: dim.height,
+          aspectRatio: dim.aspectRatio,
+        ));
       }
       ref.read(editorProvider.notifier).addMultipleImageLayers(resolved);
     } catch (e) {
@@ -250,33 +252,21 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     bool isTabActive(int tab) =>
         _sheetOpen && !showGlobalTool && _contextualSubTab == tab;
 
-    // 1. NOTHING SELECTED -> Page Settings + Add & Studio Tools
+    // 1. NOTHING SELECTED -> Canva-Order Clean Page & Creation Tools
     if (selected == null) {
       return [
         BottomBarToolItem(
-          id: 'page_size',
-          label: s.isAr ? 'الحجم' : 'Size',
-          icon: Icons.aspect_ratio_rounded,
-          active: isTabActive(0),
-          onTap: () => _openContextualTab(0),
-        ),
-        BottomBarToolItem(
-          id: 'page_bg',
-          label: s.toolBackground,
-          icon: Icons.wallpaper_rounded,
-          active: isTabActive(1),
-          onTap: () => _openContextualTab(1),
-        ),
-        BottomBarToolItem(
-          id: 'page_grid',
-          label: s.grid,
-          icon: Icons.grid_4x4_rounded,
-          active: isTabActive(2) || state.showGrid,
-          onTap: () => _openContextualTab(2),
+          id: 'add_photo',
+          label: s.isAr ? 'معرض الصور' : 'Photos',
+          icon: Icons.photo_library_outlined,
+          onTap: () {
+            notifier.closeTool();
+            _addPhotoOverlay();
+          },
         ),
         BottomBarToolItem(
           id: 'add_text',
-          label: s.isAr ? '+ نص' : '+ Text',
+          label: s.isAr ? 'نص' : 'Text',
           icon: Icons.title_rounded,
           onTap: () {
             notifier.closeTool();
@@ -288,27 +278,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           },
         ),
         BottomBarToolItem(
-          id: 'add_photo',
-          label: s.isAr ? '+ صورة' : '+ Photo',
-          icon: Icons.add_photo_alternate_outlined,
-          onTap: () {
-            notifier.closeTool();
-            _addPhotoOverlay();
-          },
-        ),
-        BottomBarToolItem(
           id: 'add_shape',
-          label: s.isAr ? '+ شكل' : '+ Shape',
+          label: s.isAr ? 'العناصر' : 'Elements',
           icon: Icons.category_outlined,
           active: state.activeTool == EditorTool.shapes,
           onTap: () => _openGlobalOverlay(EditorTool.shapes),
         ),
         BottomBarToolItem(
-          id: 'add_sticker',
-          label: s.isAr ? '+ ملصق' : '+ Sticker',
-          icon: Icons.emoji_emotions_outlined,
-          active: state.activeTool == EditorTool.stickers,
-          onTap: () => _openGlobalOverlay(EditorTool.stickers),
+          id: 'templates',
+          label: s.isAr ? 'قوالب' : 'Templates',
+          icon: Icons.dashboard_customize_outlined,
+          active: state.activeTool == EditorTool.templates,
+          onTap: () => _openGlobalOverlay(EditorTool.templates),
         ),
         BottomBarToolItem(
           id: 'collage',
@@ -318,16 +299,37 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openGlobalOverlay(EditorTool.collage),
         ),
         BottomBarToolItem(
+          id: 'page_bg',
+          label: s.toolBackground,
+          icon: Icons.palette_outlined,
+          active: isTabActive(1),
+          onTap: () => _openContextualTab(1),
+        ),
+        BottomBarToolItem(
+          id: 'page_size',
+          label: s.isAr ? 'المقاس' : 'Size',
+          icon: Icons.aspect_ratio_rounded,
+          active: isTabActive(0),
+          onTap: () => _openContextualTab(0),
+        ),
+        BottomBarToolItem(
+          id: 'add_sticker',
+          label: s.isAr ? 'ملصقات' : 'Stickers',
+          icon: Icons.emoji_emotions_outlined,
+          active: state.activeTool == EditorTool.stickers,
+          onTap: () => _openGlobalOverlay(EditorTool.stickers),
+        ),
+        BottomBarToolItem(
           id: 'draw',
           label: s.toolDraw,
-          icon: Icons.brush_rounded,
+          icon: Icons.brush_outlined,
           active: state.activeTool == EditorTool.draw,
           onTap: () => _openGlobalOverlay(EditorTool.draw),
         ),
         BottomBarToolItem(
           id: 'filters',
           label: s.toolFilters,
-          icon: Icons.auto_awesome_rounded,
+          icon: Icons.auto_awesome_outlined,
           active: state.activeTool == EditorTool.filters,
           onTap: () => _openGlobalOverlay(EditorTool.filters),
         ),
@@ -346,11 +348,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openGlobalOverlay(EditorTool.layers),
         ),
         BottomBarToolItem(
-          id: 'templates',
-          label: s.toolTemplates,
-          icon: Icons.dashboard_customize_outlined,
-          active: state.activeTool == EditorTool.templates,
-          onTap: () => _openGlobalOverlay(EditorTool.templates),
+          id: 'page_grid',
+          label: s.grid,
+          icon: Icons.grid_4x4_rounded,
+          active: isTabActive(2) || state.showGrid,
+          onTap: () => _openContextualTab(2),
         ),
       ];
     }
@@ -608,9 +610,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               child: SafeArea(
                 bottom: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 6, 12, 8),
+                  padding: const EdgeInsets.fromLTRB(6, 4, 10, 6),
                   child: Row(
                     children: [
+                      // Home
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(
@@ -621,88 +624,99 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         tooltip: s.navHome,
                         onPressed: _saveThumbnailAndExit,
                       ),
-                      // Live dimensions chip (tapping opens Size panel)
-                      Flexible(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            notifier.selectLayer(null);
-                            notifier.closeTool();
-                            setState(() {
-                              _contextualSubTab = 0;
-                              _sheetOpen = true;
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(99),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.25),
-                              ),
-                            ),
-                            child: Text(
-                              dimLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textDirection: TextDirection.ltr,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
+                      // Canva-style Top-Bar Undo & Redo
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.undo_rounded,
+                          size: 21,
+                          color: notifier.canUndo
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.35),
                         ),
+                        onPressed: notifier.canUndo
+                            ? () {
+                                HapticFeedback.selectionClick();
+                                notifier.undo();
+                              }
+                            : null,
                       ),
-                      const SizedBox(width: 6),
-                      // Live Atomic Autosave Badge ("تم الحفظ")
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        child: Container(
-                          key: ValueKey(state.saveStatus),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (state.saveStatus == SaveStatus.saving)
-                                const SizedBox(
-                                  width: 10,
-                                  height: 10,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 1.6,
-                                    color: Colors.white,
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.redo_rounded,
+                          size: 21,
+                          color: notifier.canRedo
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.35),
+                        ),
+                        onPressed: notifier.canRedo
+                            ? () {
+                                HapticFeedback.selectionClick();
+                                notifier.redo();
+                              }
+                            : null,
+                      ),
+                      const SizedBox(width: 2),
+                      // Compact Live Dimensions Chip (tapping opens Canvas Size)
+                      Expanded(
+                        child: Center(
+                          child: GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              notifier.selectLayer(null);
+                              notifier.closeTool();
+                              setState(() {
+                                _contextualSubTab = 0;
+                                _sheetOpen = true;
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.17),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (state.saveStatus == SaveStatus.saving)
+                                    const SizedBox(
+                                      width: 10,
+                                      height: 10,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.6,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  else
+                                    const Icon(
+                                      Icons.cloud_done_outlined,
+                                      size: 13,
+                                      color: Colors.white,
+                                    ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      dimLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textDirection: TextDirection.ltr,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
                                   ),
-                                )
-                              else
-                                const Icon(
-                                  Icons.cloud_done_outlined,
-                                  size: 13,
-                                  color: Colors.white,
-                                ),
-                              const SizedBox(width: 4),
-                              Text(
-                                state.saveStatus == SaveStatus.saving
-                                    ? (s.isAr ? 'يحفظ…' : 'Saving…')
-                                    : (s.isAr ? 'تم الحفظ' : 'Saved'),
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
+                      // Grid Toggle
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: s.grid,
@@ -716,7 +730,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           ),
                           child: const Icon(
                             Icons.grid_4x4_rounded,
-                            size: 18,
+                            size: 19,
                             color: Colors.white,
                           ),
                         ),
@@ -725,45 +739,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           notifier.toggleGrid();
                         },
                       ),
-                      const SizedBox(width: 4),
-                      // Clean high-contrast Export Pill
-                      GestureDetector(
-                        onTap: _openExportSheet,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 13, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius:
-                                BorderRadius.circular(AppSpacing.pillRadius),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.14),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.download_rounded,
-                                size: 15,
-                                color: AppColors.primaryViolet,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                s.export,
-                                style: const TextStyle(
-                                  color: AppColors.primaryViolet,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
+                      // Clean Canva-style Export / Download button
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: s.export,
+                        icon: const Icon(
+                          Icons.file_upload_outlined,
+                          size: 22,
+                          color: Colors.white,
                         ),
+                        onPressed: _openExportSheet,
                       ),
                     ],
                   ),

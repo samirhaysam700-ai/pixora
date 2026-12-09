@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -185,24 +186,29 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }) {
     _undoStack.clear();
     _redoStack.clear();
-    final refH = 360.0 * (height / width);
+    final safeW = width.clamp(200, 6000);
+    final safeH = height.clamp(200, 6000);
+    final aspect = safeW / safeH;
+    const double refW = 360.0;
+    final double refH = refW / aspect;
     final photoLayer = EditorLayer(
       id: const Uuid().v4(),
       name: name,
       type: LayerType.image,
       imagePath: previewPath,
       fullResImagePath: fullResPath,
+      imageAspectRatio: aspect,
       x: 0.5,
       y: 0.5,
-      width: 280,
-      height: (refH * 0.72).clamp(180.0, 380.0),
+      width: refW,
+      height: refH,
       cornerRadius: 0,
     );
     state = EditorState(
       projectId: const Uuid().v4(),
       projectName: name,
-      canvasWidth: width,
-      canvasHeight: height,
+      canvasWidth: safeW,
+      canvasHeight: safeH,
       background: const BackgroundState(
         type: BackgroundType.solid,
         solidColor: 0xFFFFFFFF,
@@ -523,8 +529,51 @@ class EditorNotifier extends StateNotifier<EditorState> {
     }
   }
 
-  /// Adds multiple photos at once onto the canvas arranged cleanly without piling up.
-  void addMultipleImageLayers(List<({String path, double aspectRatio})> photos) {
+  /// Computes exact logical (width, height) for a photo so it lands on the canvas
+  /// at its TRUE physical proportions & exact original aspect ratio without cropping.
+  ({double width, double height}) _computeTruePhotoBox({
+    required int pixelW,
+    required int pixelH,
+    required double aspectRatio,
+    required int batchCount,
+  }) {
+    const double logicalCanvasW = 360.0;
+    final double logicalCanvasH = logicalCanvasW / state.effectiveAspectRatio;
+    final double ratio = (pixelW > 0 && pixelH > 0)
+        ? (pixelW / pixelH).clamp(0.1, 10.0)
+        : aspectRatio.clamp(0.1, 10.0);
+
+    // Map the photo's real pixels directly into this canvas's real pixel dimensions
+    double w = pixelW > 0
+        ? (pixelW / state.canvasWidth) * logicalCanvasW
+        : (batchCount == 1 ? logicalCanvasW * 0.72 : logicalCanvasW * 0.48);
+    double h = w / ratio;
+
+    // If the photo is larger than the canvas, shrink strictly proportionally
+    // so 100% of its true aspect ratio is preserved!
+    final double maxW = logicalCanvasW * (batchCount == 1 ? 0.90 : 0.60);
+    final double maxH = logicalCanvasH * (batchCount == 1 ? 0.90 : 0.60);
+    if (w > maxW || h > maxH) {
+      final double fit = math.min(maxW / w, maxH / h);
+      w *= fit;
+      h *= fit;
+    }
+
+    // Ensure tiny icons/stickers remain comfortably grabbable while keeping exact ratio
+    final double longest = math.max(w, h);
+    if (longest < 56.0 && longest > 0.0) {
+      final double up = 56.0 / longest;
+      w *= up;
+      h *= up;
+    }
+
+    return (width: w, height: h);
+  }
+
+  /// Adds one or multiple photos at their TRUE aspect ratio & physical canvas dimensions.
+  void addMultipleImageLayers(
+    List<({String path, int pixelW, int pixelH, double aspectRatio})> photos,
+  ) {
     if (photos.isEmpty) return;
     final newLayers = <EditorLayer>[];
     final count = photos.length;
@@ -536,8 +585,12 @@ class EditorNotifier extends StateNotifier<EditorState> {
       final spreadY = count == 1
           ? 0.5
           : (0.30 + (i ~/ 3) * 0.22).clamp(0.18, 0.82);
-      final baseW = count == 1 ? 220.0 : 165.0;
-      final baseH = (baseW / p.aspectRatio).clamp(90.0, 260.0);
+      final box = _computeTruePhotoBox(
+        pixelW: p.pixelW,
+        pixelH: p.pixelH,
+        aspectRatio: p.aspectRatio,
+        batchCount: count,
+      );
       newLayers.add(EditorLayer(
         id: const Uuid().v4(),
         name: 'Photo ${state.layers.length + i + 1}',
@@ -547,9 +600,9 @@ class EditorNotifier extends StateNotifier<EditorState> {
         imageAspectRatio: p.aspectRatio,
         x: spreadX,
         y: spreadY,
-        width: baseW,
-        height: baseH,
-        cornerRadius: 8,
+        width: box.width,
+        height: box.height,
+        cornerRadius: 0,
       ));
     }
     final newIds = newLayers.map((l) => l.id).toSet();
@@ -797,16 +850,29 @@ class EditorNotifier extends StateNotifier<EditorState> {
     return layer;
   }
 
-  EditorLayer addImageLayer(String previewPath, {String? fullResPath}) {
+  EditorLayer addImageLayer(
+    String previewPath, {
+    String? fullResPath,
+    int pixelW = 0,
+    int pixelH = 0,
+    double aspectRatio = 1.0,
+  }) {
+    final box = _computeTruePhotoBox(
+      pixelW: pixelW,
+      pixelH: pixelH,
+      aspectRatio: aspectRatio,
+      batchCount: 1,
+    );
     final layer = EditorLayer(
       id: const Uuid().v4(),
       name: 'Image',
       type: LayerType.image,
       imagePath: previewPath,
       fullResImagePath: fullResPath ?? previewPath,
-      width: 220,
-      height: 220,
-      cornerRadius: 8,
+      imageAspectRatio: aspectRatio,
+      width: box.width,
+      height: box.height,
+      cornerRadius: 0,
     );
     _commit(
       'Add Image',

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/color_matrix_utils.dart';
@@ -69,7 +70,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   double _innerBaseScale = 1.0;
   Offset _innerBaseOffset = Offset.zero;
 
-  // Handle resize/rotate scratch
+  // Handle resize/rotate scratch + live floating dimension tooltip state
+  bool _isResizingHandle = false;
+  bool _isRotatingHandle = false;
   double _handleStartDist = 1.0;
   double _handleStartScale = 1.0;
   double _handleStartAngle = 0.0;
@@ -264,8 +267,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       rawH = layer.height;
     }
 
-    final w = (rawW * scaleFactor * layer.scale).clamp(44.0, canvasSize.width * 2.0);
-    final h = (rawH * scaleFactor * layer.scale).clamp(44.0, canvasSize.height * 2.0);
+    final w = (rawW * scaleFactor * layer.scale).clamp(24.0, canvasSize.width * 2.5);
+    final h = (rawH * scaleFactor * layer.scale).clamp(24.0, canvasSize.height * 2.5);
     return Size(w, h);
   }
 
@@ -288,11 +291,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            const double workspacePad = 48.0;
-            final maxW = (constraints.maxWidth - workspacePad * 2 - 8)
-                .clamp(120.0, 540.0);
-            final maxH = (constraints.maxHeight - workspacePad * 2 - 16)
-                .clamp(120.0, 660.0);
+            const double workspacePad = 24.0;
+            const double workspacePadY = 44.0;
+            final maxW = (constraints.maxWidth - workspacePad * 2)
+                .clamp(140.0, 560.0);
+            final maxH = (constraints.maxHeight - workspacePadY * 2)
+                .clamp(140.0, 680.0);
             final aspect = state.effectiveAspectRatio;
 
             double canvasW = maxW;
@@ -305,7 +309,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             final scaleFactor = canvasW / 360.0;
 
             final stageW = canvasW + workspacePad * 2;
-            final stageH = canvasH + workspacePad * 2;
+            final stageH = canvasH + workspacePadY * 2;
 
             final filterInfo = FilterPresets.byId(
               state.activeFilterId,
@@ -355,7 +359,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   // 2. Artboard
                   Positioned(
                     left: workspacePad,
-                    top: workspacePad,
+                    top: workspacePadY,
                     width: canvasW,
                     height: canvasH,
                     child: Container(
@@ -449,7 +453,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           multiSelectMode: state.multiSelectMode,
                           canvasSize: canvasSize,
                           scaleFactor: scaleFactor,
-                          pad: workspacePad,
+                          padX: workspacePad,
+                          padY: workspacePadY,
                         ),
 
                   // 4. Primary Selected Layer controls (corners + edges + rotate + remote move handle!)
@@ -460,20 +465,41 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       isInnerCrop: state.innerCropLayerId == selectedLayer.id,
                       canvasSize: canvasSize,
                       scaleFactor: scaleFactor,
-                      pad: workspacePad,
+                      padX: workspacePad,
+                      padY: workspacePadY,
                     ),
 
                   // 5. Flexible, Smart-Positioned, Draggable Floating Mini-Bar
                   if (!isDrawMode &&
                       selectedLayer != null &&
                       selectedLayer.visible &&
-                      state.innerCropLayerId != selectedLayer.id)
+                      state.innerCropLayerId != selectedLayer.id &&
+                      !_isResizingHandle &&
+                      !_isRotatingHandle)
                     _buildFlexibleMiniBar(
                       state: state,
                       layer: selectedLayer,
                       canvasSize: canvasSize,
                       scaleFactor: scaleFactor,
-                      pad: workspacePad,
+                      padX: workspacePad,
+                      padY: workspacePadY,
+                      stageW: stageW,
+                      stageH: stageH,
+                    ),
+
+                  // 6. Live Floating Real Dimensions / Angle Tooltip while Resizing or Rotating!
+                  if (!isDrawMode &&
+                      selectedLayer != null &&
+                      selectedLayer.visible &&
+                      (_isResizingHandle || _isRotatingHandle))
+                    _buildFloatingDimensionsPill(
+                      s: s,
+                      state: state,
+                      layer: selectedLayer,
+                      canvasSize: canvasSize,
+                      scaleFactor: scaleFactor,
+                      padX: workspacePad,
+                      padY: workspacePadY,
                       stageW: stageW,
                       stageH: stageH,
                     ),
@@ -638,12 +664,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required bool multiSelectMode,
     required Size canvasSize,
     required double scaleFactor,
-    required double pad,
+    required double padX,
+    required double padY,
   }) {
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
-    final cx = pad + layer.x * canvasSize.width;
-    final cy = pad + layer.y * canvasSize.height;
+    final cx = padX + layer.x * canvasSize.width;
+    final cy = padY + layer.y * canvasSize.height;
 
     return Positioned(
       left: cx - box.width / 2,
@@ -719,7 +746,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required bool isInnerCrop,
     required Size canvasSize,
     required double scaleFactor,
-    required double pad,
+    required double padX,
+    required double padY,
   }) {
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
@@ -732,8 +760,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final totalH = box.height + handlePadTop + handlePadBottom;
     final boxLeftInTotal = (totalW - box.width) / 2.0;
 
-    final cx = pad + layer.x * canvasSize.width;
-    final cy = pad + layer.y * canvasSize.height;
+    final cx = padX + layer.x * canvasSize.width;
+    final cy = padY + layer.y * canvasSize.height;
     final boxCenterOffsetY = handlePadTop + box.height / 2;
 
     final supportsEdgeResize =
@@ -854,7 +882,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       commit: false,
                     );
                   } else {
-                    final nextScale = (_baseScale * details.scale).clamp(0.2, 5.0);
+                    if ((details.scale - 1.0).abs() > 0.02 && !_isResizingHandle) {
+                      setState(() => _isResizingHandle = true);
+                    }
+                    final nextScale = (_baseScale * details.scale).clamp(0.15, 6.0);
                     final nextRot = _baseRotation + details.rotation;
                     notifier.updateLayer(
                       layer.id,
@@ -870,6 +901,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 },
                 onScaleEnd: (_) {
                   if (layer.locked) return;
+                  if (_isResizingHandle || _isRotatingHandle) {
+                    setState(() {
+                      _isResizingHandle = false;
+                      _isRotatingHandle = false;
+                    });
+                  }
                   _clearSnapGuides();
                   notifier.commitTransientEdit(
                     isInnerCrop ? 'Inner Photo Crop' : 'Transform Layer',
@@ -970,6 +1007,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       onPanStart: (details) {
                         HapticFeedback.selectionClick();
                         notifier.beginTransientEdit();
+                        setState(() => _isRotatingHandle = true);
                         _layerGlobalCenter =
                             _computeLayerGlobalCenter(layer, canvasSize);
                         final v = details.globalPosition - _layerGlobalCenter;
@@ -994,7 +1032,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           commit: false,
                         );
                       },
-                      onPanEnd: (_) => notifier.commitTransientEdit('Rotate Layer'),
+                      onPanEnd: (_) {
+                        setState(() => _isRotatingHandle = false);
+                        notifier.commitTransientEdit('Rotate Layer');
+                      },
+                      onPanCancel: () => setState(() => _isRotatingHandle = false),
                       child: Container(
                         width: 42,
                         height: 42,
@@ -1003,15 +1045,24 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           width: 32,
                           height: 32,
                           decoration: BoxDecoration(
-                            gradient: AppColors.primaryGradient,
+                            color: Colors.white,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
-                            boxShadow: AppColors.primaryGlow(opacity: 0.42, blur: 10),
+                            border: Border.all(
+                              color: AppColors.lightBorder,
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
                           ),
                           child: const Icon(
-                            Icons.rotate_right_rounded,
+                            Icons.sync_rounded,
                             size: 17,
-                            color: Colors.white,
+                            color: AppColors.lightText,
                           ),
                         ),
                       ),
@@ -1067,21 +1118,24 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           width: 32,
                           height: 32,
                           decoration: BoxDecoration(
-                            gradient: AppColors.tealGradient,
+                            color: Colors.white,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
+                            border: Border.all(
+                              color: AppColors.lightBorder,
+                              width: 1.2,
+                            ),
                             boxShadow: [
                               BoxShadow(
-                                color: AppColors.secondaryTeal.withValues(alpha: 0.45),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
                               ),
                             ],
                           ),
                           child: const Icon(
                             Icons.open_with_rounded,
                             size: 17,
-                            color: Colors.white,
+                            color: AppColors.lightText,
                           ),
                         ),
                       ),
@@ -1109,6 +1163,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       onPanStart: (_) {
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
+        setState(() => _isResizingHandle = true);
         _edgeStartWidth = layer.width;
         _edgeStartHeight = layer.height;
         _edgeStartX = layer.x;
@@ -1118,7 +1173,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         final denom = math.max(0.25, scaleFactor * layer.scale);
         if (horizontal) {
           final prevW = _edgeStartWidth;
-          final nextW = (prevW + (d.delta.dx * sign) / denom).clamp(48.0, 620.0);
+          final nextW = (prevW + (d.delta.dx * sign) / denom).clamp(24.0, 1400.0);
           final actualDeltaPx = (nextW - prevW) * denom;
           _edgeStartWidth = nextW;
           _edgeStartX = (_edgeStartX + (actualDeltaPx * sign * 0.5) / canvasSize.width)
@@ -1130,7 +1185,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           );
         } else {
           final prevH = _edgeStartHeight;
-          final nextH = (prevH + (d.delta.dy * sign) / denom).clamp(48.0, 620.0);
+          final nextH = (prevH + (d.delta.dy * sign) / denom).clamp(24.0, 1400.0);
           final actualDeltaPx = (nextH - prevH) * denom;
           _edgeStartHeight = nextH;
           _edgeStartY = (_edgeStartY + (actualDeltaPx * sign * 0.5) / canvasSize.height)
@@ -1142,7 +1197,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           );
         }
       },
-      onPanEnd: (_) => notifier.commitTransientEdit('Resize Frame'),
+      onPanEnd: (_) {
+        setState(() => _isResizingHandle = false);
+        notifier.commitTransientEdit('Resize Frame');
+      },
+      onPanCancel: () => setState(() => _isResizingHandle = false),
       child: Container(
         width: horizontal ? 28 : 36,
         height: horizontal ? 36 : 28,
@@ -1171,6 +1230,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       onPanStart: (details) {
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
+        setState(() => _isResizingHandle = true);
         _layerGlobalCenter = _computeLayerGlobalCenter(layer, canvasSize);
         _handleStartDist = math.max(
           20.0,
@@ -1184,14 +1244,18 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           (details.globalPosition - _layerGlobalCenter).distance,
         );
         final nextScale =
-            (_handleStartScale * (dist / _handleStartDist)).clamp(0.2, 5.0);
+            (_handleStartScale * (dist / _handleStartDist)).clamp(0.15, 6.0);
         notifier.updateLayer(
           layer.id,
           (l) => l.copyWith(scale: nextScale),
           commit: false,
         );
       },
-      onPanEnd: (_) => notifier.commitTransientEdit('Resize Layer'),
+      onPanEnd: (_) {
+        setState(() => _isResizingHandle = false);
+        notifier.commitTransientEdit('Resize Layer');
+      },
+      onPanCancel: () => setState(() => _isResizingHandle = false),
       child: Container(
         width: 36,
         height: 36,
@@ -1200,16 +1264,122 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           width: 15,
           height: 15,
           decoration: BoxDecoration(
-            color: primary ? AppColors.primaryPink : Colors.white,
+            color: Colors.white,
             shape: BoxShape.circle,
-            border: Border.all(color: AppColors.primaryViolet, width: 2.4),
+            border: Border.all(color: AppColors.primaryViolet, width: 2.2),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: 4,
+                color: Colors.black.withValues(alpha: 0.22),
+                blurRadius: 5,
+                offset: const Offset(0, 1),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Live Canva-Style Floating Dimensions / Rotation Badge while resizing or rotating:
+  /// Displays real physical Width × Height (cm at 300 DPI + exact px) right above the element!
+  Widget _buildFloatingDimensionsPill({
+    required AppStrings s,
+    required EditorState state,
+    required EditorLayer layer,
+    required Size canvasSize,
+    required double scaleFactor,
+    required double padX,
+    required double padY,
+    required double stageW,
+    required double stageH,
+  }) {
+    final box = _layerBoxSize(layer, scaleFactor, canvasSize);
+    final cx = padX + layer.x * canvasSize.width;
+    final cy = padY + layer.y * canvasSize.height;
+
+    final double realPxW = (box.width / math.max(1.0, canvasSize.width)) * state.canvasWidth;
+    final double realPxH = (box.height / math.max(1.0, canvasSize.height)) * state.canvasHeight;
+    final double realCmW = realPxW / CanvasPresets.pxPerCm300Dpi;
+    final double realCmH = realPxH / CanvasPresets.pxPerCm300Dpi;
+
+    final int deg = ((layer.rotation * 180 / math.pi) % 360).round();
+    final String cmUnit = s.isAr ? 'سم' : 'cm';
+
+    const double pillW = 206.0;
+    const double pillH = 44.0;
+    final double left = (cx - pillW / 2)
+        .clamp(6.0, math.max(6.0, stageW - pillW - 6.0))
+        .toDouble();
+    final double preferredTop = cy - box.height / 2 - pillH - 16;
+    final double top = (preferredTop < 4.0 ? 4.0 : preferredTop)
+        .clamp(4.0, math.max(4.0, stageH - pillH - 4.0))
+        .toDouble();
+
+    return Positioned(
+      left: left,
+      top: top,
+      child: IgnorePointer(
+        child: Container(
+          width: pillW,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFF181926).withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.14),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: _isRotatingHandle
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.sync_rounded,
+                        size: 14, color: AppColors.secondaryTeal),
+                    const SizedBox(width: 6),
+                    Text(
+                      '$deg°',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${realCmW.toStringAsFixed(1)} × ${realCmH.toStringAsFixed(1)} $cmUnit',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '${realPxW.round()} × ${realPxH.round()} px',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.72),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 10.5,
+                        height: 1.15,
+                      ),
+                    ),
+                  ],
+                ),
         ),
       ),
     );
@@ -1224,28 +1394,25 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required EditorLayer layer,
     required Size canvasSize,
     required double scaleFactor,
-    required double pad,
+    required double padX,
+    required double padY,
     required double stageW,
     required double stageH,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
-    final cx = pad + layer.x * canvasSize.width;
-    final cy = pad + layer.y * canvasSize.height;
+    final cx = padX + layer.x * canvasSize.width;
+    final cy = padY + layer.y * canvasSize.height;
     final isMulti = state.selectedCount > 1;
     final iconDefault = AppColors.textPrimary(isDark);
 
     const double barW = 264.0;
     const double barH = 42.0;
 
-    // Smart auto-placement:
-    // 1. Prefer docking cleanly in the dark margin ABOVE the white artboard (top: 2)
-    //    if the layer is in the upper 65% of the canvas so neighboring photos stay 100% uncovered!
-    // 2. If the layer is in the bottom third, place safely ABOVE it (or dock top if tall).
     final halfH = box.height / 2;
     double autoTop;
-    if (layer.y < 0.65 || (cy - halfH - barH - 14) < pad + 6) {
+    if (layer.y < 0.65 || (cy - halfH - barH - 14) < padY + 6) {
       autoTop = 2.0; // Cleanly outside the white canvas at the top!
     } else {
       autoTop = cy - halfH - barH - 14;

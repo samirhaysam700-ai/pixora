@@ -22,10 +22,10 @@ class BottomBarToolItem {
   });
 }
 
-/// Canva-Inspired Clean Contextual Bottom Dock:
-/// - Crisp solid surface (pure white in Light Mode, soft slate in Dark Mode)
-/// - Always-visible Undo / Redo cluster for effortless thumb reach
-/// - Comfortable spacious contextual icons & crisp Arabic/English labels
+/// Canva-Style Edge-to-Edge Clean White/Slate Contextual Bottom Dock:
+/// - Full horizontal space dedicated to spacious, airy tool icons & crisp labels
+///   (Undo / Redo live cleanly in the Canva top bar!)
+/// - Instant contextual switch between Page tools & Element-specific tools
 class ProContextualBottomBar extends StatelessWidget {
   final String contextKey;
   final List<BottomBarToolItem> items;
@@ -56,161 +56,91 @@ class ProContextualBottomBar extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-            blurRadius: 12,
-            offset: const Offset(0, -3),
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, -2),
           ),
         ],
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-          child: SizedBox(
-            height: 60,
-            child: Row(
-              children: [
-                // Persistent Always-Visible Undo / Redo Cluster
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.chipFill(isDark),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.borderSubtle(isDark)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _undoRedoBtn(
-                        icon: Icons.undo_rounded,
-                        enabled: canUndo,
-                        isDark: isDark,
-                        onTap: onUndo,
-                      ),
-                      Container(
-                        width: 1,
-                        height: 22,
-                        color: AppColors.borderSubtle(isDark),
-                      ),
-                      _undoRedoBtn(
-                        icon: Icons.redo_rounded,
-                        enabled: canRedo,
-                        isDark: isDark,
-                        onTap: onRedo,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
+        child: SizedBox(
+          height: 70,
+          child: AnimatedSwitcher(
+            duration: AppSpacing.fastAnim,
+            switchInCurve: Curves.easeOutCubic,
+            child: ListView.separated(
+              key: ValueKey('bar_$contextKey'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 4),
+              itemBuilder: (_, idx) {
+                final item = items[idx];
+                final isSelected = item.active;
+                final isAccent = item.accent;
 
-                // Horizontally Scrollable Contextual Tool Strip
-                Expanded(
-                  child: AnimatedSwitcher(
+                final Color bgColor;
+                final Color iconColor;
+                final Color labelColor;
+                if (isAccent) {
+                  bgColor = AppColors.primaryViolet;
+                  iconColor = Colors.white;
+                  labelColor = Colors.white;
+                } else if (isSelected) {
+                  bgColor = AppColors.primaryViolet
+                      .withValues(alpha: isDark ? 0.22 : 0.11);
+                  iconColor = AppColors.primaryViolet;
+                  labelColor = AppColors.primaryViolet;
+                } else {
+                  bgColor = Colors.transparent;
+                  iconColor = AppColors.textPrimary(isDark);
+                  labelColor = AppColors.textPrimary(isDark);
+                }
+
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    item.onTap();
+                  },
+                  child: AnimatedContainer(
                     duration: AppSpacing.fastAnim,
-                    switchInCurve: Curves.easeOutCubic,
-                    child: ListView.separated(
-                      key: ValueKey('bar_$contextKey'),
-                      scrollDirection: Axis.horizontal,
-                      itemCount: items.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 4),
-                      itemBuilder: (_, idx) {
-                        final item = items[idx];
-                        final isSelected = item.active;
-                        final isAccent = item.accent;
-
-                        final Color bgColor;
-                        final Color fgColor;
-                        if (isAccent) {
-                          bgColor = AppColors.primaryViolet;
-                          fgColor = Colors.white;
-                        } else if (isSelected) {
-                          bgColor = AppColors.primaryViolet
-                              .withValues(alpha: isDark ? 0.24 : 0.12);
-                          fgColor = AppColors.primaryViolet;
-                        } else {
-                          bgColor = Colors.transparent;
-                          fgColor = AppColors.textPrimary(isDark);
-                        }
-
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            item.onTap();
-                          },
-                          child: AnimatedContainer(
-                            duration: AppSpacing.fastAnim,
-                            curve: Curves.easeOutCubic,
-                            constraints: const BoxConstraints(minWidth: 64),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: bgColor,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  item.icon,
-                                  size: 22,
-                                  color: fgColor,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  item.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: (isSelected || isAccent)
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                    color: isAccent
-                                        ? Colors.white
-                                        : isSelected
-                                            ? AppColors.primaryViolet
-                                            : AppColors.textMuted(isDark),
-                                  ),
-                                ),
-                              ],
-                            ),
+                    curve: Curves.easeOutCubic,
+                    constraints: const BoxConstraints(minWidth: 68),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          item.icon,
+                          size: 23,
+                          color: iconColor,
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: (isSelected || isAccent)
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: labelColor,
                           ),
-                        );
-                      },
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                );
+              },
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _undoRedoBtn({
-    required IconData icon,
-    required bool enabled,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: enabled
-          ? () {
-              HapticFeedback.selectionClick();
-              onTap();
-            }
-          : null,
-      child: SizedBox(
-        width: 36,
-        height: 44,
-        child: Icon(
-          icon,
-          size: 20,
-          color: enabled
-              ? AppColors.textPrimary(isDark)
-              : AppColors.textMuted(isDark).withValues(alpha: 0.35),
         ),
       ),
     );
