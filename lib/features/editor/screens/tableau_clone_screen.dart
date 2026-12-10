@@ -590,7 +590,7 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                               selectedRegion.kind == DetectedRegionKind.photo,
                               const Color(0xFF9333EA),
                               () => _updateRegionKind(
-                                selectedRegion.id,
+                                selectedRegion!.id,
                                 DetectedRegionKind.photo,
                               ),
                             ),
@@ -600,13 +600,13 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                               selectedRegion.kind == DetectedRegionKind.text,
                               const Color(0xFF00D2B8),
                               () => _updateRegionKind(
-                                selectedRegion.id,
+                                selectedRegion!.id,
                                 DetectedRegionKind.text,
                               ),
                             ),
                             const SizedBox(width: 6),
                             GestureDetector(
-                              onTap: () => _deleteRegion(selectedRegion.id),
+                              onTap: () => _deleteRegion(selectedRegion!.id),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 9, vertical: 5),
@@ -666,7 +666,7 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
             decoration: BoxDecoration(
-              color: AppColors.panelSurface(isDark),
+              color: AppColors.cardSurface(isDark),
               border: Border(
                 top: BorderSide(color: AppColors.borderSubtle(isDark)),
               ),

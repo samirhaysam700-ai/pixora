@@ -63,7 +63,7 @@ class _FavoritesLibrarySheetState
     return Container(
       height: maxH,
       decoration: BoxDecoration(
-        color: AppColors.panelSurface(isDark),
+        color: AppColors.cardSurface(isDark),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         border: Border(
           top: BorderSide(color: AppColors.borderSubtle(isDark)),
