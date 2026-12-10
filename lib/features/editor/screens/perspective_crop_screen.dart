@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,8 +12,9 @@ import '../../../core/utils/image_helper.dart';
 import '../services/image_enhancer_service.dart';
 
 /// 4-Corner Perspective Straightener & Printed-Photo Scanner:
-/// Auto-detects the 4 corners of any photographed printed paper photo on a table/hand,
-/// lets the user drag each corner precisely, and flattens it via true Homography warp!
+/// - Auto-detects the 4 corners of any photographed printed paper photo on a table/hand
+/// - Pro 2.8× Floating Precision Magnifying Loupe (auto-dodges your finger + shows live corner edges & crosshair!)
+/// - Flattens via true Homography warp into a razor-sharp flat rectangle
 class PerspectiveCropScreen extends StatefulWidget {
   final String imagePath;
 
@@ -26,6 +29,7 @@ class PerspectiveCropScreen extends StatefulWidget {
 
 class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
   final GlobalKey _imgKey = GlobalKey();
+  ui.Image? _decodedImage;
   double _aspectRatio = 0.75;
   bool _loading = true;
   bool _applying = false;
@@ -45,13 +49,36 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
     _init();
   }
 
+  @override
+  void dispose() {
+    _decodedImage?.dispose();
+    super.dispose();
+  }
+
   Future<void> _init() async {
     try {
       final dim = await ImageHelper.readImageDimensions(widget.imagePath);
       final detected =
           await ImageEnhancerService.detectPaperCorners(widget.imagePath);
-      if (!mounted) return;
+
+      ui.Image? decoded;
+      try {
+        final bytes = await File(widget.imagePath).readAsBytes();
+        final codec = await ui.instantiateImageCodec(
+          bytes,
+          targetWidth: dim.width > 1400 ? 1400 : null,
+        );
+        final frame = await codec.getNextFrame();
+        decoded = frame.image;
+        codec.dispose();
+      } catch (_) {}
+
+      if (!mounted) {
+        decoded?.dispose();
+        return;
+      }
       setState(() {
+        _decodedImage = decoded;
         _aspectRatio = dim.aspectRatio.clamp(0.35, 2.5);
         _corners = List<Offset>.from(detected);
         _loading = false;
@@ -96,6 +123,99 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
     }
   }
 
+  String _cornerLabel(int index, AppStrings s) {
+    if (s.isAr) {
+      return switch (index) {
+        0 => 'أعلى يسار • 2.8×',
+        1 => 'أعلى يمين • 2.8×',
+        2 => 'أسفل يمين • 2.8×',
+        _ => 'أسفل يسار • 2.8×',
+      };
+    }
+    return switch (index) {
+      0 => 'Top-Left • 2.8×',
+      1 => 'Top-Right • 2.8×',
+      2 => 'Bottom-Right • 2.8×',
+      _ => 'Bottom-Left • 2.8×',
+    };
+  }
+
+  Widget _buildCornerPrecisionLoupe({
+    required AppStrings s,
+    required int cornerIdx,
+  }) {
+    const double loupeSize = 128.0;
+    const double magnification = 2.8;
+    final cornerPt = _corners[cornerIdx];
+    final bool placeOnRight = cornerPt.dx < 0.5;
+    const accentColor = AppColors.secondaryTeal;
+
+    return Positioned(
+      top: 14,
+      left: placeOnRight ? null : 14,
+      right: placeOnRight ? 14 : null,
+      child: IgnorePointer(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: loupeSize,
+              height: loupeSize,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 3.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.36),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                  BoxShadow(
+                    color: accentColor.withValues(alpha: 0.45),
+                    blurRadius: 12,
+                    spreadRadius: 1,
+                  ),
+                ],
+              ),
+              child: ClipOval(
+                child: CustomPaint(
+                  size: const Size(loupeSize, loupeSize),
+                  painter: _CornerMagnifierLoupePainter(
+                    image: _decodedImage!,
+                    corners: _corners,
+                    cornerIndex: cornerIdx,
+                    magnification: magnification,
+                    accentColor: accentColor,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF181926).withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(
+                  color: accentColor.withValues(alpha: 0.72),
+                  width: 1,
+                ),
+              ),
+              child: Text(
+                _cornerLabel(cornerIdx, s),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
@@ -137,8 +257,8 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                           ),
                           Text(
                             s.isAr
-                                ? 'اسحب الزوايا الأربعة على حدود الصورة الورقية'
-                                : 'Drag the 4 corners onto the photo edges',
+                                ? 'اسحب الزوايا الأربعة بدقة باستخدام العدسة المكبرة'
+                                : 'Drag the 4 corners precisely using the loupe',
                             style: TextStyle(
                               color: Colors.white.withValues(alpha: 0.85),
                               fontSize: 10.5,
@@ -226,15 +346,16 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                                   ),
                                 ),
                               ),
-                              // 4 Large easy-to-grab draggable corner handles
+                              // 4 Large easy-to-grab draggable corner handles (56x56 forgiving target!)
                               for (int i = 0; i < 4; i++)
                                 Positioned(
-                                  left: _corners[i].dx * w - 24,
-                                  top: _corners[i].dy * h - 24,
-                                  width: 48,
-                                  height: 48,
+                                  left: _corners[i].dx * w - 28,
+                                  top: _corners[i].dy * h - 28,
+                                  width: 56,
+                                  height: 56,
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.opaque,
+                                    dragStartBehavior: DragStartBehavior.down,
                                     onPanStart: (_) {
                                       HapticFeedback.selectionClick();
                                       setState(() => _activeCorner = i);
@@ -242,6 +363,8 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                                     onPanUpdate: (d) =>
                                         _updateCorner(i, d.globalPosition),
                                     onPanEnd: (_) =>
+                                        setState(() => _activeCorner = null),
+                                    onPanCancel: () =>
                                         setState(() => _activeCorner = null),
                                     child: Center(
                                       child: Container(
@@ -275,6 +398,17 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                     ),
                   ),
                 ),
+
+                // ---- PRO 2.8× FLOATING PRECISION MAGNIFYING LOUPE (AWAY FROM FINGER!) ----
+                if (_activeCorner != null &&
+                    _decodedImage != null &&
+                    !_loading &&
+                    !_applying)
+                  _buildCornerPrecisionLoupe(
+                    s: s,
+                    cornerIdx: _activeCorner!,
+                  ),
+
                 if (_loading || _applying)
                   Positioned.fill(
                     child: Container(
@@ -345,6 +479,122 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
       ),
     );
   }
+}
+
+class _CornerMagnifierLoupePainter extends CustomPainter {
+  final ui.Image image;
+  final List<Offset> corners;
+  final int cornerIndex;
+  final double magnification;
+  final Color accentColor;
+
+  const _CornerMagnifierLoupePainter({
+    required this.image,
+    required this.corners,
+    required this.cornerIndex,
+    required this.magnification,
+    required this.accentColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Dark neutral background when corner approaches image borders
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0xFF141520),
+    );
+
+    final double imgW = image.width.toDouble();
+    final double imgH = image.height.toDouble();
+    final Offset normCenter = corners[cornerIndex];
+    final double pxX = normCenter.dx * imgW;
+    final double pxY = normCenter.dy * imgH;
+
+    final double patchSpanPx = (math.min(imgW, imgH) / 1.45) / magnification;
+    final double halfSpan = patchSpanPx * 0.5;
+    final srcRect = Rect.fromLTRB(
+      pxX - halfSpan,
+      pxY - halfSpan,
+      pxX + halfSpan,
+      pxY + halfSpan,
+    );
+    final dstRect = Offset.zero & size;
+
+    // 2. Zoomed crisp image patch centered right on the corner
+    canvas.drawImageRect(
+      image,
+      srcRect,
+      dstRect,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+
+    final double pxToLoupe = size.width / math.max(1.0, patchSpanPx);
+    Offset toLoupePt(Offset norm) {
+      return Offset(
+        (norm.dx * imgW - srcRect.left) * pxToLoupe,
+        (norm.dy * imgH - srcRect.top) * pxToLoupe,
+      );
+    }
+
+    // 3. Draw the two live quad edges meeting at this corner inside the loupe!
+    final center = Offset(size.width / 2, size.height / 2);
+    final prevPt = toLoupePt(corners[(cornerIndex + 3) % 4]);
+    final nextPt = toLoupePt(corners[(cornerIndex + 1) % 4]);
+
+    final edgeHalo = Paint()
+      ..color = Colors.black.withValues(alpha: 0.6)
+      ..strokeWidth = 3.8
+      ..strokeCap = StrokeCap.round;
+    final edgePaint = Paint()
+      ..color = accentColor
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawLine(center, prevPt, edgeHalo);
+    canvas.drawLine(center, nextPt, edgeHalo);
+    canvas.drawLine(center, prevPt, edgePaint);
+    canvas.drawLine(center, nextPt, edgePaint);
+
+    // 4. Razor-sharp precision crosshair (+) right on the exact corner pixel
+    final crossHalo = Paint()
+      ..color = Colors.white.withValues(alpha: 0.92)
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round;
+    final crossLine = Paint()
+      ..color = accentColor
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    const double arm = 10.0;
+    canvas.drawLine(
+        center + const Offset(-arm, 0), center + const Offset(arm, 0), crossHalo);
+    canvas.drawLine(
+        center + const Offset(0, -arm), center + const Offset(0, arm), crossHalo);
+    canvas.drawLine(
+        center + const Offset(-arm, 0), center + const Offset(arm, 0), crossLine);
+    canvas.drawLine(
+        center + const Offset(0, -arm), center + const Offset(0, arm), crossLine);
+
+    // Outer center target ring + inner rim highlight
+    canvas.drawCircle(
+      center,
+      5.5,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+    canvas.drawCircle(
+      center,
+      size.width / 2 - 1.5,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.6)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CornerMagnifierLoupePainter oldDelegate) => true;
 }
 
 class _QuadOverlayPainter extends CustomPainter {

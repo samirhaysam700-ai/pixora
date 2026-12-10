@@ -38,6 +38,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   NormalizedPhotoData? _photo;
   ui.Image? _originalUiImage;
   ui.Image? _previewUiImage;
+  Uint8List? _initialAlpha;
   Uint8List? _mask;
 
   final List<Uint8List> _undoStack = [];
@@ -136,8 +137,12 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       );
       final origImg = await origCompleter.future;
 
-      final fullMask = Uint8List(photo.width * photo.height)
-        ..fillRange(0, photo.width * photo.height, 255);
+      // Preserve existing PNG transparency when re-editing an already-cutout image!
+      final total = photo.width * photo.height;
+      final initialAlpha = Uint8List(total);
+      for (int i = 0; i < total; i++) {
+        initialAlpha[i] = photo.rgba[i * 4 + 3];
+      }
 
       if (!mounted) {
         origImg.dispose();
@@ -145,7 +150,8 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       }
       _photo = photo;
       _originalUiImage = origImg;
-      _mask = fullMask;
+      _initialAlpha = initialAlpha;
+      _mask = Uint8List.fromList(initialAlpha);
       await _rebuildPreview();
       if (mounted) {
         setState(() => _loadingPhoto = false);
@@ -189,8 +195,12 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     if (photo == null) return;
     HapticFeedback.mediumImpact();
     _pushUndo();
-    _mask = Uint8List(photo.width * photo.height)
-      ..fillRange(0, photo.width * photo.height, 255);
+    if (_initialAlpha != null) {
+      _mask = Uint8List.fromList(_initialAlpha!);
+    } else {
+      _mask = Uint8List(photo.width * photo.height)
+        ..fillRange(0, photo.width * photo.height, 255);
+    }
     _outlineRadius = 0;
     _edgeShift = 0;
     _edgeFeather = 0;
@@ -317,13 +327,15 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     if (photo == null || mask == null || sel == null || _busy) return;
     HapticFeedback.mediumImpact();
     _pushUndo();
-    _mask = BackgroundRemovalService.applySmartSelectionToMask(
+    final nextMask = BackgroundRemovalService.applySmartSelectionToMask(
       currentMask: mask,
       selectionMask: sel,
       width: photo.width,
       height: photo.height,
       action: action,
     );
+    _clampMaskToInitialAlpha(nextMask);
+    _mask = nextMask;
     _clearSmartSelection();
     _statusBadge = action == 'erase'
         ? (s.isAr ? 'تم حذف العنصر المحدد ✓' : 'Selected object removed ✓')
@@ -331,6 +343,19 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
             ? (s.isAr ? 'تم عزل العنصر المحدد فقط ✓' : 'Kept selected object ✓')
             : (s.isAr ? 'تم استرجاع الجزء المحدد ✓' : 'Selected area restored ✓');
     await _rebuildPreview();
+  }
+
+  void _clampMaskToInitialAlpha(Uint8List targetMask) {
+    final initA = _initialAlpha;
+    if (initA == null || initA.length != targetMask.length) return;
+    for (int i = 0; i < targetMask.length; i++) {
+      final cap = initA[i];
+      if (cap == 0) {
+        targetMask[i] = 0;
+      } else if (cap < 255) {
+        targetMask[i] = ((targetMask[i] * cap) + 127) ~/ 255;
+      }
+    }
   }
 
   Future<void> _rebuildPreview() async {
@@ -513,6 +538,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
         photo.width,
         photo.height,
       );
+      _clampMaskToInitialAlpha(alignedMask);
       _pushUndo();
       _mask = alignedMask;
       _statusBadge = res.engine == 'rmbg14'
@@ -566,6 +592,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
         height: photo.height,
         tolerance: _wandTolerance,
       );
+      _clampMaskToInitialAlpha(nextMask);
       _pushUndo();
       _mask = nextMask;
       _statusBadge = s.isAr ? 'تم حذف الخلفية السادة ✓' : 'Solid BG Removed ✓';
@@ -584,7 +611,10 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     if (_mask == null) return;
     HapticFeedback.selectionClick();
     _pushUndo();
-    _mask = BackgroundRemovalService.invertMask(_mask!);
+    _mask = BackgroundRemovalService.invertMask(
+      _mask!,
+      maxAlpha: _initialAlpha,
+    );
     _statusBadge = s.isAr ? 'تم عكس التحديد' : 'Mask Inverted';
     await _rebuildPreview();
   }
@@ -650,6 +680,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
     BackgroundRemovalService.paintBrushStroke(
       mask: mask,
+      maxAlpha: _initialAlpha,
       width: photo.width,
       height: photo.height,
       normalizedPoints: pts,

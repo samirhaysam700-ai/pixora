@@ -1,11 +1,11 @@
 ### بالعربية
-- **إصلاح وتطوير قائمة صفحات المشروع بالكامل**:
-  - إصلاح خطأ التخطيط (`RenderFlex`) الذي كان يمنع فتح قائمة الصفحات بشكل سليم، وإضافة زر واضح ومباشر `1/N` أسفل اللوحة لفتح قائمة الصفحات بضغطة واحدة مع تحسين سلاسة فتحها بضم الإصبعين
-  - معالجة خطأ الألوان المقطوعة من أطراف الصفحات بفصل الظل عن القص واستخدام معاينة كاملة الحواف بنسبة الأبعاد الحقيقية مع عرض الخلفية الضبابية والصور الأساسية بدقة
-  - إعادة تصميم قائمة الصفحات بشكل عصري واحترافي مع التبديل بين عرض الشبكة (`2` أو `3` أعمدة)، وإعادة ترتيب الصفحات، وعرض عدد العناصر، والتكرار والحذف وإضافة صفحة فارغة أو كولاج
+- **إصلاح مشكلة الخلفية السوداء عند إعادة فتح إزالة الخلفية**:
+  - الحفاظ الكامل على شفافية صور PNG المفرّغة مسبقاً عند فتحها مرة ثانية في استوديو إزالة الخلفية (بدون تحويل المساحة الشفافة إلى خلفية سوداء) مع فك الألوان بدقة (`rawStraightRgba`) وحماية الشفافية مع جميع أدوات الذكاء الاصطناعي والممحاة والفرشاة والعصا السحرية
+- **إضافة العدسة المكبرة الدقيقة في أداة تسطيح الصور (`2.8×`)**:
+  - ظهور عدسة مكبرة عائمة (`2.8×`) تلقائياً بعيداً عن إصبعك أثناء سحب أي زاوية من الزوايا الأربع في تسطيح الصور المطبوعة، مع عرض خطوط حواف الزاوية ومؤشر التصويب الدقيق (`+`) لضبط الأطراف بدقة متناهية
 
 ### English
-- **Fixed & Redesigned Project Pages Overview**:
-  - Fixed the `RenderFlex` layout crash preventing the Pages sheet from opening, added a clear 1-tap `1/N` Pages button below the canvas, and improved 2-finger pinch-in reliability
-  - Fixed clipped/cut-off edge colors on page thumbnails with separated shadow/clip layers, true edge-to-edge scaling, and full background/base-image parity
-  - Modernized the Pages Overview UI with 2/3-column grid toggle, quick page reordering, item counts, duplicate, delete, and blank/collage page actions
+- **Fixed Black Background When Re-Opening Cutout PNGs in Background Removal**:
+  - Preserves existing alpha transparency when re-opening already-cutout PNG images in Cutout Studio (using straight un-premultiplied RGBA and clamping all AI, wand, brush, and invert operations to existing source alpha)
+- **Added 2.8× Precision Magnifying Loupe to Perspective Flattening**:
+  - Auto-dodging floating `2.8×` circular loupe with live quad corner edges and precision crosshair (`+`) while dragging any of the 4 corners in Photo Flattening

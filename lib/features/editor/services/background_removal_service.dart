@@ -340,7 +340,8 @@ class BackgroundRemovalService {
     );
     final frame = await codec.getNextFrame();
     final image = frame.image;
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final byteData =
+        await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
     final w = image.width;
     final h = image.height;
     image.dispose();
@@ -558,8 +559,11 @@ class BackgroundRemovalService {
   }
 
   /// Paints a feathered manual Erase or Restore stroke into [mask] in-place.
+  /// When [maxAlpha] is provided (e.g. for an already-transparent PNG), Restore never
+  /// reveals dead zero-alpha black pixels!
   static void paintBrushStroke({
     required Uint8List mask,
+    Uint8List? maxAlpha,
     required int width,
     required int height,
     required List<Offset> normalizedPoints,
@@ -596,9 +600,10 @@ class BackgroundRemovalService {
             final target = (mask[idx] * (1.0 - strength)).round().clamp(0, 255);
             if (target < mask[idx]) mask[idx] = target;
           } else {
-            final target = (mask[idx] + (255 - mask[idx]) * strength)
+            final cap = maxAlpha != null ? maxAlpha[idx] : 255;
+            final target = (mask[idx] + (cap - mask[idx]) * strength)
                 .round()
-                .clamp(0, 255);
+                .clamp(0, cap);
             if (target > mask[idx]) mask[idx] = target;
           }
         }
@@ -630,11 +635,19 @@ class BackgroundRemovalService {
     }
   }
 
-  /// Inverts a grayscale mask (swaps subject <-> background).
-  static Uint8List invertMask(Uint8List mask) {
+  /// Inverts a grayscale mask (swaps subject <-> background) while respecting
+  /// any existing source transparency [maxAlpha] so dead transparent pixels never turn black.
+  static Uint8List invertMask(Uint8List mask, {Uint8List? maxAlpha}) {
     final out = Uint8List(mask.length);
-    for (int i = 0; i < mask.length; i++) {
-      out[i] = 255 - mask[i];
+    if (maxAlpha == null) {
+      for (int i = 0; i < mask.length; i++) {
+        out[i] = 255 - mask[i];
+      }
+    } else {
+      for (int i = 0; i < mask.length; i++) {
+        final cap = maxAlpha[i];
+        out[i] = cap == 0 ? 0 : (cap - mask[i]).clamp(0, cap);
+      }
     }
     return out;
   }
@@ -945,7 +958,8 @@ class BackgroundRemovalService {
 
     for (int i = 0; i < total; i++) {
       final o = i * 4;
-      final fgA = effectiveMask[i] / 255.0;
+      final srcA = sourceRgba[o + 3] / 255.0;
+      final fgA = (effectiveMask[i] / 255.0) * srcA;
       final sr = cleanRgb[o];
       final sg = cleanRgb[o + 1];
       final sb = cleanRgb[o + 2];

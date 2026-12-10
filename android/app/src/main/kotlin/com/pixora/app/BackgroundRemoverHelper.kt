@@ -104,29 +104,35 @@ object BackgroundRemoverHelper {
                 resized.getPixels(pixels, 0, ISNET_RES, 0, 0, ISNET_RES, ISNET_RES)
                 if (resized != bitmap) resized.recycle()
 
-                // Exact model-specific BCHW normalization:
-                // - RMBG-1.4: (pixel / 255f) - 0.5f
-                // - ISNet:    (pixel - 128f) / 256f
+                // Exact model-specific BCHW normalization (blending any existing transparent pixels
+                // over neutral gray instead of black so re-running AI on an already-cutout PNG works cleanly!)
                 val inputData = FloatArray(3 * stride)
                 val stride2 = stride * 2
                 if (isRmbg) {
                     val inv255 = 1f / 255f
                     for (i in 0 until stride) {
                         val px = pixels[i]
-                        val r = (px shr 16) and 0xFF
-                        val g = (px shr 8) and 0xFF
-                        val b = px and 0xFF
+                        val a = (px ushr 24) and 0xFF
+                        val af = a * inv255
+                        val invA = 1f - af
+                        val r = ((px shr 16) and 0xFF) * af + 128f * invA
+                        val g = ((px shr 8) and 0xFF) * af + 128f * invA
+                        val b = (px and 0xFF) * af + 128f * invA
                         inputData[i] = r * inv255 - 0.5f
                         inputData[i + stride] = g * inv255 - 0.5f
                         inputData[i + stride2] = b * inv255 - 0.5f
                     }
                 } else {
+                    val inv255 = 1f / 255f
                     val invStd = 1f / 256f
                     for (i in 0 until stride) {
                         val px = pixels[i]
-                        val r = (px shr 16) and 0xFF
-                        val g = (px shr 8) and 0xFF
-                        val b = px and 0xFF
+                        val a = (px ushr 24) and 0xFF
+                        val af = a * inv255
+                        val invA = 1f - af
+                        val r = ((px shr 16) and 0xFF) * af + 128f * invA
+                        val g = ((px shr 8) and 0xFF) * af + 128f * invA
+                        val b = (px and 0xFF) * af + 128f * invA
                         inputData[i] = (r - 128f) * invStd
                         inputData[i + stride] = (g - 128f) * invStd
                         inputData[i + stride2] = (b - 128f) * invStd
