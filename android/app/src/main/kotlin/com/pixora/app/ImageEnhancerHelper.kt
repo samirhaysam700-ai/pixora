@@ -234,15 +234,16 @@ object ImageEnhancerHelper {
                     )
                 }
 
-                outBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                outBmp.setPixels(outPixels, 0, outW, 0, 0, outW, outH)
+                val finalBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                outBmp = finalBmp
+                finalBmp.setPixels(outPixels, 0, outW, 0, 0, outW, outH)
 
                 val outFile = File(outPath)
                 outFile.parentFile?.mkdirs()
                 FileOutputStream(outFile).use { fos ->
-                    outBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                    finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
                 }
-                outBmp.recycle()
+                finalBmp.recycle()
                 outBmp = null
 
                 onProgress(1.0, totalTiles, totalTiles)
@@ -290,26 +291,29 @@ object ImageEnhancerHelper {
             try {
                 val origBounds = readUprightSize(imagePath)
                 val maxBase = if (upscale2x) 1100 else 2048
-                bmp = decodeUprightBitmap(imagePath, maxBase)
+                val decoded = decodeUprightBitmap(imagePath, maxBase)
+                bmp = decoded
 
-                val targetW = if (upscale2x) min(2200, bmp.width * 2) else bmp.width
-                val targetH = if (upscale2x) min(2200, bmp.height * 2) else bmp.height
-                workBmp = if (targetW != bmp.width || targetH != bmp.height) {
-                    val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
-                    if (scaled != bmp) bmp.recycle()
+                val targetW = if (upscale2x) min(2200, decoded.width * 2) else decoded.width
+                val targetH = if (upscale2x) min(2200, decoded.height * 2) else decoded.height
+                val work: Bitmap = if (targetW != decoded.width || targetH != decoded.height) {
+                    val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                    if (scaled != decoded) decoded.recycle()
                     bmp = null
                     scaled
                 } else {
-                    val copy = bmp.copy(Bitmap.Config.ARGB_8888, true)
-                    bmp.recycle()
+                    val copy = decoded.copy(Bitmap.Config.ARGB_8888, true)
+                        ?: throw IllegalStateException("Failed to copy bitmap")
+                    decoded.recycle()
                     bmp = null
                     copy
                 }
+                workBmp = work
 
-                val w = workBmp.width
-                val h = workBmp.height
+                val w = work.width
+                val h = work.height
                 val pixels = IntArray(w * h)
-                workBmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                work.getPixels(pixels, 0, w, 0, 0, w, h)
 
                 applyStudioFinishInPlace(
                     pixels = pixels,
@@ -321,13 +325,13 @@ object ImageEnhancerHelper {
                     vibrance = vibrance
                 )
 
-                workBmp.setPixels(pixels, 0, w, 0, 0, w, h)
+                work.setPixels(pixels, 0, w, 0, 0, w, h)
                 val outFile = File(outPath)
                 outFile.parentFile?.mkdirs()
                 FileOutputStream(outFile).use { fos ->
-                    workBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                    work.compress(Bitmap.CompressFormat.PNG, 100, fos)
                 }
-                workBmp.recycle()
+                work.recycle()
                 workBmp = null
 
                 onSuccess(
