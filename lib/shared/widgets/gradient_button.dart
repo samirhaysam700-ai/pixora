@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
@@ -44,7 +43,6 @@ class _GradientButtonState extends State<GradientButton> {
           ? null
           : (_) {
               setState(() => _pressed = false);
-              HapticFeedback.lightImpact();
               widget.onTap?.call();
             },
       onTapCancel: () => setState(() => _pressed = false),

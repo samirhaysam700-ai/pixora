@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
@@ -119,7 +118,6 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
               if (widget.onEyedropper != null)
                 IconButton(
                   onPressed: () {
-                    HapticFeedback.selectionClick();
                     Navigator.pop(context);
                     widget.onEyedropper?.call();
                   },
@@ -158,7 +156,6 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
               final selected = c.toArgbInt() == current.toArgbInt();
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   _update(HSVColor.fromColor(c));
                 },
                 child: AnimatedContainer(
@@ -191,7 +188,6 @@ class _ColorPickerSheetState extends State<ColorPickerSheet> {
                   final grad = ColorPickerSheet.gradients[idx];
                   return GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       widget.onGradientSelected?.call(grad);
                       Navigator.pop(context);
                     },

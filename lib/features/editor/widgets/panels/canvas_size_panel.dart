@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/canvas_presets.dart';
@@ -53,7 +52,6 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
 
     final wPx = _useCm ? (rawW * _pxPerCm).round() : rawW.round();
     final hPx = _useCm ? (rawH * _pxPerCm).round() : rawH.round();
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).resizeCanvas(wPx, hPx);
   }
 
@@ -130,7 +128,6 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
               tooltip: s.swapDimensions,
               icon: Icon(Icons.swap_horiz_rounded, size: 19, color: textColor),
               onPressed: () {
-                HapticFeedback.selectionClick();
                 notifier.resizeCanvas(state.canvasHeight, state.canvasWidth);
                 _syncControllers(state.canvasHeight, state.canvasWidth);
               },
@@ -196,7 +193,6 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
               final active = state.canvasWidth == p.$2 && state.canvasHeight == p.$3;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.resizeCanvas(p.$2, p.$3);
                   _syncControllers(p.$2, p.$3);
                 },
@@ -248,7 +244,6 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
   Widget _unitBtn(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

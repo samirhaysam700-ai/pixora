@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -34,7 +33,6 @@ class LayersPanel extends ConsumerWidget {
               onPressed: state.layers.length < 2
                   ? null
                   : () {
-                      HapticFeedback.mediumImpact();
                       if (state.isSelectionGrouped) {
                         notifier.ungroupSelectedLayers();
                       } else if (state.selectedCount >= 2) {
@@ -123,7 +121,6 @@ class LayersPanel extends ConsumerWidget {
             child: ReorderableListView.builder(
               itemCount: topFirst.length,
               onReorder: (oldIdx, newIdx) {
-                HapticFeedback.selectionClick();
                 notifier.reorderLayers(oldIdx, newIdx);
               },
               itemBuilder: (_, idx) {

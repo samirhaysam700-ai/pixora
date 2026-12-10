@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -55,7 +54,6 @@ class _EffectsPanelState extends ConsumerState<EffectsPanel> {
               final selected = _selectedFx == item.$1;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   setState(() => _selectedFx = item.$1);
                   _activateEffect(item.$1, fx, notifier);
                 },

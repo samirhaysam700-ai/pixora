@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_version.dart';
@@ -111,7 +110,6 @@ class ProfileScreen extends ConsumerWidget {
                     title: Text(s.darkMode),
                     value: settings.themeMode == ThemeMode.dark,
                     onChanged: (_) {
-                      HapticFeedback.selectionClick();
                       settingsNotifier.toggleTheme();
                     },
                   ),
@@ -135,7 +133,6 @@ class ProfileScreen extends ConsumerWidget {
                       ),
                     ),
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       settingsNotifier.toggleLocale();
                     },
                   ),
@@ -204,7 +201,6 @@ class ProfileScreen extends ConsumerWidget {
                             ),
                           ),
                     onTap: () async {
-                      HapticFeedback.selectionClick();
                       if (updateState.hasUpdate) {
                         showAppUpdateDialog(context, ref);
                         return;

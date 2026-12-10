@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
@@ -31,7 +30,6 @@ class _TemplatesScreenState extends ConsumerState<TemplatesScreen> {
   }
 
   void _openTemplate(TemplateModel tpl, bool isAr) {
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).startFromTemplate(tpl, isAr: isAr);
     Navigator.push(
       context,
@@ -130,7 +128,6 @@ class _TemplatesScreenState extends ConsumerState<TemplatesScreen> {
   Widget _chip(String label, bool active, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: AnimatedContainer(

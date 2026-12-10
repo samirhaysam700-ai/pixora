@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/canvas_presets.dart';
@@ -71,7 +70,6 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
 
   void _launchEditor() {
     _readFields();
-    HapticFeedback.mediumImpact();
     final s = AppStrings.of(context);
     final cmBadge = CanvasPresets.formatCm(_widthPx, _heightPx, s.isAr);
     final customName = _nameCtrl.text.trim();
@@ -244,7 +242,6 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                     final active = _widthPx == p.$2 && _heightPx == p.$3;
                     return GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         setState(() {
                           _widthPx = p.$2;
                           _heightPx = p.$3;
@@ -311,7 +308,6 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                       final active = lay.id == _layout.id;
                       return GestureDetector(
                         onTap: () {
-                          HapticFeedback.selectionClick();
                           setState(() => _layout = lay);
                         },
                         child: Container(
@@ -359,7 +355,6 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
   Widget _unitToggle(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

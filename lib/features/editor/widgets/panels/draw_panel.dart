@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -45,7 +44,6 @@ class DrawPanel extends ConsumerWidget {
                     final active = state.activeBrush == b.$1;
                     return GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         notifier.setBrush(type: b.$1);
                       },
                       child: Container(

@@ -94,7 +94,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   double _pinchAccumAngle = 0.0;
   bool _pinchRotationUnlocked = false;
   double _pinchRotDeadzoneOffset = 0.0;
-  int? _pinchLastSnapDeg;
   int _lastBodyTapMs = 0;
   String? _lastBodyTapLayerId;
 
@@ -307,7 +306,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     if (hit == null) return false;
     if (state.effectiveSelectedIds.contains(hit.layer.id)) return false;
 
-    HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
     final notifier = ref.read(editorProvider.notifier);
     if (state.multiSelectMode) {
@@ -351,11 +349,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final xs = _dedupeGuides(rawXs);
     final ys = _dedupeGuides(rawYs);
 
-    final hasNewX =
-        xs.any((x) => !_snapGuideXs.any((old) => (old - x).abs() < 0.003));
-    final hasNewY =
-        ys.any((y) => !_snapGuideYs.any((old) => (old - y).abs() < 0.003));
-    if (hasNewX || hasNewY) {
+    // Ultra-light haptic tick ONLY when snapping to the EXACT Horizontal or Vertical Center of the design!
+    final hadCenterX = _snapGuideXs.any((x) => (x - 0.5).abs() < 0.003);
+    final hadCenterY = _snapGuideYs.any((y) => (y - 0.5).abs() < 0.003);
+    final hasCenterX = xs.any((x) => (x - 0.5).abs() < 0.003);
+    final hasCenterY = ys.any((y) => (y - 0.5).abs() < 0.003);
+    if ((hasCenterX && !hadCenterX) || (hasCenterY && !hadCenterY)) {
       HapticFeedback.selectionClick();
     }
 
@@ -769,7 +768,40 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
                           if (state.showGrid)
                             IgnorePointer(
-                              child: CustomPaint(painter: _GridRulerPainter()),
+                              child: CustomPaint(
+                                painter: _GridRulerPainter(
+                                  totalCmW: state.canvasWidth /
+                                      CanvasPresets.pxPerCm300Dpi,
+                                  totalCmH: state.canvasHeight /
+                                      CanvasPresets.pxPerCm300Dpi,
+                                  zoom: state.canvasZoom,
+                                  selectedBoundsCanvas: selectedLayer != null &&
+                                          selectedLayer.visible
+                                      ? (state.selectedLayers.length >= 2
+                                          ? _computeGroupBounds(
+                                              state.selectedLayers,
+                                              canvasSize,
+                                              scaleFactor,
+                                            )
+                                          : Rect.fromCenter(
+                                              center: Offset(
+                                                selectedLayer.x * canvasW,
+                                                selectedLayer.y * canvasH,
+                                              ),
+                                              width: _layerBoxSize(
+                                                selectedLayer,
+                                                scaleFactor,
+                                                canvasSize,
+                                              ).width,
+                                              height: _layerBoxSize(
+                                                selectedLayer,
+                                                scaleFactor,
+                                                canvasSize,
+                                              ).height,
+                                            ))
+                                      : null,
+                                ),
+                              ),
                             ),
 
                           // Canva-style delicate hairline alignment & snap guides
@@ -939,7 +971,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     _pinchAccumAngle = 0.0;
                     _pinchRotationUnlocked = false;
                     _pinchRotDeadzoneOffset = 0.0;
-                    _pinchLastSnapDeg = null;
                     notifier.beginTransientEdit();
                     setState(() => _isResizingHandle = true);
 
@@ -1023,15 +1054,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           (deltaAngle / snapStep).round() * snapStep;
                       if ((deltaAngle - nearest).abs() < 0.055) {
                         deltaAngle = nearest;
-                        final snapDeg =
-                            ((nearest * 180 / math.pi).round() % 360 + 360) %
-                                360;
-                        if (_pinchLastSnapDeg != snapDeg) {
-                          _pinchLastSnapDeg = snapDeg;
-                          HapticFeedback.selectionClick();
-                        }
-                      } else {
-                        _pinchLastSnapDeg = null;
                       }
                     }
                     final cosA = math.cos(deltaAngle);
@@ -1068,15 +1090,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       final nearest = (nextRot / snapStep).round() * snapStep;
                       if ((nextRot - nearest).abs() < 0.055) {
                         nextRot = nearest;
-                        final snapDeg =
-                            ((nearest * 180 / math.pi).round() % 360 + 360) %
-                                360;
-                        if (_pinchLastSnapDeg != snapDeg) {
-                          _pinchLastSnapDeg = snapDeg;
-                          HapticFeedback.selectionClick();
-                        }
-                      } else {
-                        _pinchLastSnapDeg = null;
                       }
                     }
                     notifier.updateLayer(
@@ -1140,7 +1153,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         ? nextScale <= 0.80
                         : nextScale <= 0.68;
                     if (ready && !_pinchPagesReady) {
-                      HapticFeedback.mediumImpact();
                     }
                     if (showHint != _showingPinchPagesHint ||
                         ready != _pinchPagesReady) {
@@ -1199,7 +1211,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   _pinchElementActive = false;
                   _pinchElementId = null;
                   _pinchRotationUnlocked = false;
-                  _pinchLastSnapDeg = null;
                   if (_isResizingHandle) {
                     setState(() => _isResizingHandle = false);
                   }
@@ -1231,7 +1242,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   }
 
                   if (shouldOpenPages) {
-                    HapticFeedback.lightImpact();
                     widget.onOpenPagesOverview!.call();
                   }
                 }
@@ -1245,7 +1255,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   final bool goingNext = isRtl ? dirSign > 0 : dirSign < 0;
 
                   if (triggered && goingNext && hasNextPage) {
-                    HapticFeedback.selectionClick();
                     notifier.switchToPage(curIdx + 1);
                     setState(() {
                       _isSwipingPage = false;
@@ -1254,7 +1263,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       _pageEnterAnimSeq++;
                     });
                   } else if (triggered && !goingNext && hasPrevPage) {
-                    HapticFeedback.selectionClick();
                     notifier.switchToPage(curIdx - 1);
                     setState(() {
                       _isSwipingPage = false;
@@ -1263,7 +1271,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       _pageEnterAnimSeq++;
                     });
                   } else if (goingNext && !hasNextPage && dx.abs() > 110.0) {
-                    HapticFeedback.mediumImpact();
                     notifier.addBlankPage();
                     setState(() {
                       _isSwipingPage = false;
@@ -1292,7 +1299,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     _pinchElementActive = false;
                     _pinchElementId = null;
                     _pinchRotationUnlocked = false;
-                    _pinchLastSnapDeg = null;
                     if (_isResizingHandle) {
                       setState(() => _isResizingHandle = false);
                     }
@@ -1598,6 +1604,86 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     return Stack(
                       clipBehavior: Clip.none,
                       children: [
+                        // 4b. Pro Physical Centimeter Rulers (Top + Left, Zoom-Invariant!) & Live Element Coordinate Tracker
+                        if (state.showGrid && !isDrawMode)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: _ViewportCmRulersPainter(
+                                  isDark: isDark,
+                                  unitLabel: s.isAr ? 'سم' : 'cm',
+                                  artboardOriginInView:
+                                      MatrixUtils.transformPoint(
+                                    viewMatrix,
+                                    Offset(
+                                      stageOriginX + workspacePad,
+                                      stageOriginY + workspacePadY,
+                                    ),
+                                  ),
+                                  artboardSizeInView: Size(
+                                    canvasW * viewMatrix.getMaxScaleOnAxis(),
+                                    canvasH * viewMatrix.getMaxScaleOnAxis(),
+                                  ),
+                                  totalCmW: state.canvasWidth /
+                                      CanvasPresets.pxPerCm300Dpi,
+                                  totalCmH: state.canvasHeight /
+                                      CanvasPresets.pxPerCm300Dpi,
+                                  selectedBoundsNorm: selectedLayer != null &&
+                                          selectedLayer.visible
+                                      ? () {
+                                          final Rect r = state
+                                                      .selectedLayers.length >=
+                                                  2
+                                              ? _computeGroupBounds(
+                                                  state.selectedLayers,
+                                                  canvasSize,
+                                                  scaleFactor,
+                                                )
+                                              : Rect.fromCenter(
+                                                  center: Offset(
+                                                    selectedLayer.x * canvasW,
+                                                    selectedLayer.y * canvasH,
+                                                  ),
+                                                  width: _layerBoxSize(
+                                                    selectedLayer,
+                                                    scaleFactor,
+                                                    canvasSize,
+                                                  ).width,
+                                                  height: _layerBoxSize(
+                                                    selectedLayer,
+                                                    scaleFactor,
+                                                    canvasSize,
+                                                  ).height,
+                                                );
+                                          return Rect.fromLTRB(
+                                            r.left / math.max(1.0, canvasW),
+                                            r.top / math.max(1.0, canvasH),
+                                            r.right / math.max(1.0, canvasW),
+                                            r.bottom / math.max(1.0, canvasH),
+                                          );
+                                        }()
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // 4c. Live Physical Centimeter Position HUD while Grid/Rulers are ON and an element is selected/moving!
+                        if (state.showGrid &&
+                            !isDrawMode &&
+                            !isInlineEditingText &&
+                            selectedLayer != null &&
+                            selectedLayer.visible &&
+                            !_isResizingHandle &&
+                            !_isRotatingHandle)
+                          _buildGridCoordinatesHud(
+                            s: s,
+                            state: state,
+                            layer: selectedLayer,
+                            canvasSize: canvasSize,
+                            scaleFactor: scaleFactor,
+                          ),
+
                         // 5. Minimal Canva-Style Floating Mini-Bar (hides automatically while inline-typing, moving, resizing, rotating, or swiping pages!)
                         if (!isDrawMode &&
                             !isInlineEditingText &&
@@ -1659,7 +1745,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                                       InkWell(
                                         borderRadius: BorderRadius.circular(99),
                                         onTap: () {
-                                          HapticFeedback.lightImpact();
                                           notifier.pasteClipboardLayers();
                                         },
                                         child: Padding(
@@ -1691,7 +1776,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                                       InkWell(
                                         borderRadius: BorderRadius.circular(99),
                                         onTap: () {
-                                          HapticFeedback.selectionClick();
                                           notifier.clearClipboard();
                                         },
                                         child: Padding(
@@ -1851,7 +1935,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       const SizedBox(width: 8),
                       GestureDetector(
                         onTap: () {
-                          HapticFeedback.mediumImpact();
                           if (state.isSelectionGrouped) {
                             notifier.ungroupSelectedLayers();
                           } else {
@@ -1889,7 +1972,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     const SizedBox(width: 6),
                     GestureDetector(
                       onTap: () {
-                        HapticFeedback.lightImpact();
                         notifier.toggleMultiSelectMode();
                       },
                       child: Container(
@@ -1949,7 +2031,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         widget.onOpenPagesOverview!.call();
                       },
                       child: Container(
@@ -1994,7 +2075,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               return GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () {
-                                  HapticFeedback.selectionClick();
                                   if (active) {
                                     widget.onOpenPagesOverview!.call();
                                   } else {
@@ -2041,7 +2121,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
-                        HapticFeedback.lightImpact();
                         final isRtl =
                             Directionality.of(context) == TextDirection.rtl;
                         notifier.addBlankPage();
@@ -2077,7 +2156,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             left: 14,
             child: GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
                 _viewerController.value = Matrix4.identity();
                 notifier.setZoom(1.0);
               },
@@ -2158,7 +2236,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     const SizedBox(width: 10),
                     GestureDetector(
                       onTap: () {
-                        HapticFeedback.lightImpact();
                         notifier.exitInnerCrop();
                       },
                       child: Container(
@@ -2211,7 +2288,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
-            HapticFeedback.selectionClick();
             if (multiSelectMode) {
               notifier.toggleLayerInSelection(layer.id);
               return;
@@ -2223,7 +2299,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           },
           onLongPress: () {
             // Long-press any other element to multi-select it immediately!
-            HapticFeedback.mediumImpact();
             notifier.toggleLayerInSelection(layer.id);
           },
           onDoubleTap: () {
@@ -2234,7 +2309,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               if (layer.imagePath == null) {
                 _pickPhotoIntoLayer(layer);
               } else {
-                HapticFeedback.mediumImpact();
                 notifier.enterInnerCrop(layer.id);
               }
             }
@@ -2358,7 +2432,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
     void startGroupMove(Offset globalPos) {
       if (allLocked || _multiTouchWorkspaceLatch || _activePointers >= 2) return;
-      HapticFeedback.lightImpact();
       setState(() => _isMovingLayer = true);
       notifier.beginTransientEdit();
       _startFocal = globalPos;
@@ -2570,7 +2643,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
                         if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
-                        HapticFeedback.selectionClick();
                         notifier.beginTransientEdit();
                         setState(() => _isRotatingHandle = true);
                         _groupCenterCanvasPx = groupRect.center;
@@ -2688,7 +2760,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       dragStartBehavior: DragStartBehavior.down,
       onPanStart: (details) {
         if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
-        HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
 
@@ -2875,7 +2946,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             if (isInnerCrop) {
                               notifier.exitInnerCrop();
                             } else {
-                              HapticFeedback.mediumImpact();
                               notifier.enterInnerCrop(layer.id);
                             }
                           } else {
@@ -3158,7 +3228,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
                         if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
-                        HapticFeedback.lightImpact();
                         setState(() => _isMovingLayer = true);
                         notifier.beginTransientEdit();
                         _startFocal = details.globalPosition;
@@ -3254,7 +3323,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
                         if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
-                        HapticFeedback.selectionClick();
                         notifier.beginTransientEdit();
                         setState(() => _isRotatingHandle = true);
                         _layerGlobalCenter =
@@ -3477,7 +3545,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       dragStartBehavior: DragStartBehavior.down,
       onPanStart: (d) {
         if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
-        HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
         _edgeStartGlobalPos = d.globalPosition;
@@ -3799,7 +3866,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       dragStartBehavior: DragStartBehavior.down,
       onPanStart: (details) {
         if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
-        HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
 
@@ -3987,6 +4053,94 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 offset: const Offset(0, 1),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Live Physical Centimeter Coordinates HUD shown when Rulers & Grid are ON:
+  /// Tells the designer the exact X / Y center and Left / Top margins in centimeters (سم)!
+  Widget _buildGridCoordinatesHud({
+    required AppStrings s,
+    required EditorState state,
+    required EditorLayer layer,
+    required Size canvasSize,
+    required double scaleFactor,
+  }) {
+    final bool isMulti = state.selectedLayers.length >= 2;
+    final Rect bounds = isMulti
+        ? _computeGroupBounds(state.selectedLayers, canvasSize, scaleFactor)
+        : Rect.fromCenter(
+            center: Offset(
+              layer.x * canvasSize.width,
+              layer.y * canvasSize.height,
+            ),
+            width: _layerBoxSize(layer, scaleFactor, canvasSize).width,
+            height: _layerBoxSize(layer, scaleFactor, canvasSize).height,
+          );
+    final double totalCmW = state.canvasWidth / CanvasPresets.pxPerCm300Dpi;
+    final double totalCmH = state.canvasHeight / CanvasPresets.pxPerCm300Dpi;
+    final double invW = 1.0 / math.max(1.0, canvasSize.width);
+    final double invH = 1.0 / math.max(1.0, canvasSize.height);
+
+    final double cxCm = bounds.center.dx * invW * totalCmW;
+    final double cyCm = bounds.center.dy * invH * totalCmH;
+    final double leftCm = bounds.left * invW * totalCmW;
+    final double topCm = bounds.top * invH * totalCmH;
+    final double wCm = bounds.width * invW * totalCmW;
+    final double hCm = bounds.height * invH * totalCmH;
+    final String unit = s.isAr ? 'سم' : 'cm';
+
+    return Positioned(
+      top: 26,
+      left: 28,
+      right: 8,
+      child: IgnorePointer(
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4.5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF161724).withValues(alpha: 0.90),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.secondaryTeal.withValues(alpha: 0.45),
+                width: 1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.22),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'X: ${cxCm.toStringAsFixed(1)} $unit  •  Y: ${cyCm.toStringAsFixed(1)} $unit',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w900,
+                    height: 1.15,
+                  ),
+                ),
+                Text(
+                  s.isAr
+                      ? 'يسار ${leftCm.toStringAsFixed(1)} • أعلى ${topCm.toStringAsFixed(1)}  |  ${wCm.toStringAsFixed(1)}×${hCm.toStringAsFixed(1)} سم'
+                      : 'L ${leftCm.toStringAsFixed(1)} • T ${topCm.toStringAsFixed(1)}  |  ${wCm.toStringAsFixed(1)}×${hCm.toStringAsFixed(1)} cm',
+                  style: TextStyle(
+                    color: AppColors.secondaryTeal.withValues(alpha: 0.92),
+                    fontSize: 9.8,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -4272,7 +4426,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 if (isMulti) ...[
                   GestureDetector(
                     onTap: () {
-                      HapticFeedback.mediumImpact();
                       if (isGrouped) {
                         notifier.ungroupSelectedLayers();
                       } else {
@@ -4334,7 +4487,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   tooltip: s.isAr ? 'قفل' : 'Lock',
                   color: allLocked ? AppColors.proGold : iconDefault,
                   onTap: () {
-                    HapticFeedback.selectionClick();
                     notifier.toggleLockSelectedLayers();
                   },
                 ),
@@ -4344,7 +4496,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   tooltip: s.isAr ? 'نسخ' : 'Duplicate',
                   color: iconDefault,
                   onTap: () {
-                    HapticFeedback.lightImpact();
                     if (isMulti) {
                       notifier.duplicateSelectedLayers();
                     } else {
@@ -4365,7 +4516,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   tooltip: s.isAr ? 'حذف' : 'Delete',
                   color: AppColors.danger,
                   onTap: () {
-                    HapticFeedback.mediumImpact();
                     if (isMulti) {
                       notifier.deleteSelectedLayers();
                     } else {
@@ -4380,7 +4530,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   color: iconDefault,
                   badge: isMulti ? '${state.selectedCount}' : null,
                   onTap: () {
-                    HapticFeedback.selectionClick();
                     _showLayerMoreSheet(layer, isMulti, s, isDark);
                   },
                 ),
@@ -4489,7 +4638,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           isDark: isDark,
                           onTap: () {
                             Navigator.of(ctx).pop();
-                            HapticFeedback.lightImpact();
                             notifier.copySelectedLayers();
                             showToast(
                                 s.isAr ? 'تم النسخ للحافظة' : 'Copied');
@@ -4504,7 +4652,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           isDark: isDark,
                           onTap: () {
                             Navigator.of(ctx).pop();
-                            HapticFeedback.mediumImpact();
                             notifier.cutSelectedLayers();
                             showToast(s.isAr ? 'تم القص' : 'Cut');
                           },
@@ -4521,7 +4668,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           onTap: hasClip
                               ? () {
                                   Navigator.of(ctx).pop();
-                                  HapticFeedback.lightImpact();
                                   notifier.pasteClipboardLayers();
                                   showToast(s.isAr ? 'تم اللصق' : 'Pasted');
                                 }
@@ -4536,7 +4682,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           isDark: isDark,
                           onTap: () {
                             Navigator.of(ctx).pop();
-                            HapticFeedback.lightImpact();
                             if (isMulti) {
                               notifier.duplicateSelectedLayers();
                             } else {
@@ -4569,7 +4714,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.selectionClick();
                               notifier.bringLayerToFront(layer.id);
                             },
                           ),
@@ -4582,7 +4726,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.selectionClick();
                               notifier.moveLayerForward(layer.id);
                             },
                           ),
@@ -4595,7 +4738,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.selectionClick();
                               notifier.moveLayerBackward(layer.id);
                             },
                           ),
@@ -4608,7 +4750,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.selectionClick();
                               notifier.sendLayerToBack(layer.id);
                             },
                           ),
@@ -4634,7 +4775,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           icon: Icons.align_horizontal_left_rounded,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             notifier.alignLayer(layer.id, LayerAlignment.left);
                           },
                         ),
@@ -4642,7 +4782,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           icon: Icons.align_horizontal_center_rounded,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             notifier.alignLayer(
                                 layer.id, LayerAlignment.centerH);
                           },
@@ -4651,7 +4790,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           icon: Icons.align_horizontal_right_rounded,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             notifier.alignLayer(layer.id, LayerAlignment.right);
                           },
                         ),
@@ -4659,7 +4797,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           icon: Icons.align_vertical_top_rounded,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             notifier.alignLayer(layer.id, LayerAlignment.top);
                           },
                         ),
@@ -4667,7 +4804,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           icon: Icons.align_vertical_center_rounded,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             notifier.alignLayer(
                                 layer.id, LayerAlignment.centerV);
                           },
@@ -4676,7 +4812,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           icon: Icons.align_vertical_bottom_rounded,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             notifier.alignLayer(
                                 layer.id, LayerAlignment.bottom);
                           },
@@ -4719,7 +4854,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                               isDark: isDark,
                               onTap: () {
                                 Navigator.of(ctx).pop();
-                                HapticFeedback.mediumImpact();
                                 notifier.enterInnerCrop(layer.id);
                               },
                             ),
@@ -4762,7 +4896,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           isDark: isDark,
                           onTap: () {
                             Navigator.of(ctx).pop();
-                            HapticFeedback.selectionClick();
                             notifier.toggleMultiSelectMode();
                           },
                         ),
@@ -4774,7 +4907,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.mediumImpact();
                               notifier.ungroupSelectedLayers();
                             },
                           )
@@ -4791,7 +4923,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.lightImpact();
                               notifier.groupSelectedLayers();
                             },
                           ),
@@ -4802,7 +4933,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();
-                              HapticFeedback.selectionClick();
                               notifier.updateLayer(
                                 layer.id,
                                 (l) => l.copyWith(visible: false),
@@ -4820,7 +4950,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           isDark: isDark,
                           onTap: () {
                             Navigator.of(ctx).pop();
-                            HapticFeedback.selectionClick();
                             notifier.updateLayer(
                               layer.id,
                               (l) => l.copyWith(locked: !l.locked),
@@ -4835,7 +4964,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           showDivider: false,
                           onTap: () {
                             Navigator.of(ctx).pop();
-                            HapticFeedback.mediumImpact();
                             if (isMulti) {
                               notifier.deleteSelectedLayers();
                             } else {
@@ -5171,7 +5299,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     EditorLayer fallbackLayer,
     AppStrings s,
   ) async {
-    HapticFeedback.mediumImpact();
     final ids = state.effectiveSelectedIds;
     final selected = ids.isNotEmpty
         ? state.layers.where((l) => ids.contains(l.id)).toList()
@@ -5315,33 +5442,408 @@ class _InnerCropGridPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+/// Real physical centimeter grid drawn inside the artboard (1 cm / adaptive step +
+/// exact center crosshair + dotted projection rays from the selected element to the rulers!).
 class _GridRulerPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = const Color(0xFF7C5CFF).withValues(alpha: 0.35)
-      ..strokeWidth = 0.9;
+  final double totalCmW;
+  final double totalCmH;
+  final double zoom;
+  final Rect? selectedBoundsCanvas;
 
-    for (int i = 1; i <= 2; i++) {
-      final x = size.width * i / 3;
-      final y = size.height * i / 3;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
+  const _GridRulerPainter({
+    required this.totalCmW,
+    required this.totalCmH,
+    required this.zoom,
+    this.selectedBoundsCanvas,
+  });
 
-    final tickPaint = Paint()
-      ..color = AppColors.secondaryTeal.withValues(alpha: 0.65)
-      ..strokeWidth = 1.1;
-    for (double x = 0; x < size.width; x += 24) {
-      canvas.drawLine(Offset(x, 0), Offset(x, 5), tickPaint);
-    }
-    for (double y = 0; y < size.height; y += 24) {
-      canvas.drawLine(Offset(0, y), Offset(5, y), tickPaint);
+  static double _pickGridStepCm(double pxPerCm) {
+    if (pxPerCm >= 44.0) return 0.5;
+    if (pxPerCm >= 16.0) return 1.0;
+    if (pxPerCm >= 8.0) return 2.0;
+    if (pxPerCm >= 3.2) return 5.0;
+    return 10.0;
+  }
+
+  void _drawDotted(Canvas canvas, Offset a, Offset b, Paint paint, double invZoom) {
+    final dist = (b - a).distance;
+    if (dist <= 0) return;
+    final dir = (b - a) / dist;
+    final step = 4.0 * invZoom;
+    final gap = 3.0 * invZoom;
+    double d = 0.0;
+    while (d < dist) {
+      final end = math.min(d + step, dist);
+      canvas.drawLine(a + dir * d, a + dir * end, paint);
+      d += step + gap;
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  void paint(Canvas canvas, Size size) {
+    if (totalCmW <= 0 || totalCmH <= 0) return;
+    final double invZoom = (1.0 / math.max(1.0, zoom)).clamp(0.25, 1.0).toDouble();
+    final double pxPerCmX = size.width / totalCmW;
+    final double pxPerCmY = size.height / totalCmH;
+    final double screenPxPerCm = math.min(pxPerCmX, pxPerCmY) * math.max(1.0, zoom);
+    final double stepCm = _pickGridStepCm(screenPxPerCm);
+
+    final minorGrid = Paint()
+      ..color = const Color(0xFF7C5CFF).withValues(alpha: 0.14)
+      ..strokeWidth = 0.7 * invZoom;
+    final majorGrid = Paint()
+      ..color = const Color(0xFF7C5CFF).withValues(alpha: 0.28)
+      ..strokeWidth = 0.95 * invZoom;
+
+    // Vertical centimeter grid lines
+    int ix = 1;
+    while (true) {
+      final cm = ix * stepCm;
+      if (cm >= totalCmW - 0.01) break;
+      final x = cm * pxPerCmX;
+      final isMajor = (cm % (stepCm * 5) < 0.01) || (stepCm < 1.0 && (cm - cm.round()).abs() < 0.01);
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), isMajor ? majorGrid : minorGrid);
+      ix++;
+    }
+
+    // Horizontal centimeter grid lines
+    int iy = 1;
+    while (true) {
+      final cm = iy * stepCm;
+      if (cm >= totalCmH - 0.01) break;
+      final y = cm * pxPerCmY;
+      final isMajor = (cm % (stepCm * 5) < 0.01) || (stepCm < 1.0 && (cm - cm.round()).abs() < 0.01);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), isMajor ? majorGrid : minorGrid);
+      iy++;
+    }
+
+    // Exact physical centerlines (totalCmW/2 & totalCmH/2)
+    final centerPaint = Paint()
+      ..color = AppColors.secondaryTeal.withValues(alpha: 0.55)
+      ..strokeWidth = 1.0 * invZoom;
+    _drawDotted(
+      canvas,
+      Offset(size.width * 0.5, 0),
+      Offset(size.width * 0.5, size.height),
+      centerPaint,
+      invZoom,
+    );
+    _drawDotted(
+      canvas,
+      Offset(0, size.height * 0.5),
+      Offset(size.width, size.height * 0.5),
+      centerPaint,
+      invZoom,
+    );
+
+    // Live dotted projection lines from the selected element straight to Top & Left rulers!
+    final sel = selectedBoundsCanvas;
+    if (sel != null) {
+      final projEdge = Paint()
+        ..color = AppColors.primaryViolet.withValues(alpha: 0.50)
+        ..strokeWidth = 0.95 * invZoom;
+      final projCenter = Paint()
+        ..color = AppColors.secondaryTeal.withValues(alpha: 0.85)
+        ..strokeWidth = 1.15 * invZoom;
+
+      // Center rays to top & left borders
+      _drawDotted(
+        canvas,
+        Offset(sel.center.dx, 0),
+        Offset(sel.center.dx, sel.center.dy),
+        projCenter,
+        invZoom,
+      );
+      _drawDotted(
+        canvas,
+        Offset(0, sel.center.dy),
+        Offset(sel.center.dx, sel.center.dy),
+        projCenter,
+        invZoom,
+      );
+      // Left & top edge rays to top & left borders
+      if (sel.left > 0 && sel.left < size.width) {
+        _drawDotted(
+          canvas,
+          Offset(sel.left, 0),
+          Offset(sel.left, sel.top.clamp(0.0, size.height)),
+          projEdge,
+          invZoom,
+        );
+      }
+      if (sel.top > 0 && sel.top < size.height) {
+        _drawDotted(
+          canvas,
+          Offset(0, sel.top),
+          Offset(sel.left.clamp(0.0, size.width), sel.top),
+          projEdge,
+          invZoom,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GridRulerPainter oldDelegate) =>
+      oldDelegate.totalCmW != totalCmW ||
+      oldDelegate.totalCmH != totalCmH ||
+      (oldDelegate.zoom - zoom).abs() > 0.04 ||
+      oldDelegate.selectedBoundsCanvas != selectedBoundsCanvas;
+}
+
+/// Zoom-Invariant Physical Centimeter Rulers pinned cleanly along the Top & Left viewport edges
+/// (just like Photoshop / Illustrator / Canva Pro Rulers!), showing exact cm ticks + live
+/// highlighted position & center markers for the currently selected / moving element!
+class _ViewportCmRulersPainter extends CustomPainter {
+  final bool isDark;
+  final String unitLabel;
+  final Offset artboardOriginInView;
+  final Size artboardSizeInView;
+  final double totalCmW;
+  final double totalCmH;
+  final Rect? selectedBoundsNorm;
+
+  static const double rulerThickness = 21.0;
+
+  const _ViewportCmRulersPainter({
+    required this.isDark,
+    required this.unitLabel,
+    required this.artboardOriginInView,
+    required this.artboardSizeInView,
+    required this.totalCmW,
+    required this.totalCmH,
+    this.selectedBoundsNorm,
+  });
+
+  static ({double major, int subDiv}) _chooseRulerScale(double pxPerCm) {
+    if (pxPerCm >= 75.0) return (major: 1.0, subDiv: 10); // 1 mm ticks!
+    if (pxPerCm >= 28.0) return (major: 1.0, subDiv: 2);  // 0.5 cm ticks
+    if (pxPerCm >= 13.0) return (major: 2.0, subDiv: 2);  // 1 cm ticks, label every 2 cm
+    if (pxPerCm >= 5.5) return (major: 5.0, subDiv: 5);   // 1 cm ticks, label every 5 cm
+    return (major: 10.0, subDiv: 2);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (totalCmW <= 0 || totalCmH <= 0 ||
+        artboardSizeInView.width <= 1 ||
+        artboardSizeInView.height <= 1) {
+      return;
+    }
+
+    final bgColor = isDark
+        ? const Color(0xFF161824).withValues(alpha: 0.94)
+        : Colors.white.withValues(alpha: 0.95);
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.12);
+    final tickColor = isDark
+        ? Colors.white.withValues(alpha: 0.55)
+        : const Color(0xFF475569);
+    final labelColor = isDark
+        ? Colors.white.withValues(alpha: 0.84)
+        : const Color(0xFF1E293B);
+
+    final bgPaint = Paint()..color = bgColor;
+    final borderPaint = Paint()
+      ..color = borderColor
+      ..strokeWidth = 1.0;
+
+    // Ruler strips
+    canvas.drawRect(Rect.fromLTWH(rulerThickness, 0, size.width - rulerThickness, rulerThickness), bgPaint);
+    canvas.drawRect(Rect.fromLTWH(0, rulerThickness, rulerThickness, size.height - rulerThickness), bgPaint);
+    canvas.drawRect(const Rect.fromLTWH(0, 0, rulerThickness, rulerThickness), bgPaint);
+
+    final double pxPerCmX = artboardSizeInView.width / totalCmW;
+    final double pxPerCmY = artboardSizeInView.height / totalCmH;
+
+    // Highlight active artboard range on Top & Left rulers
+    final artHighlight = Paint()
+      ..color = AppColors.primaryViolet.withValues(alpha: isDark ? 0.16 : 0.08);
+    final double topArtL = math.max(rulerThickness, artboardOriginInView.dx);
+    final double topArtR = math.min(size.width, artboardOriginInView.dx + artboardSizeInView.width);
+    if (topArtR > topArtL) {
+      canvas.drawRect(Rect.fromLTRB(topArtL, 0, topArtR, rulerThickness), artHighlight);
+    }
+    final double leftArtT = math.max(rulerThickness, artboardOriginInView.dy);
+    final double leftArtB = math.min(size.height, artboardOriginInView.dy + artboardSizeInView.height);
+    if (leftArtB > leftArtT) {
+      canvas.drawRect(Rect.fromLTRB(0, leftArtT, rulerThickness, leftArtB), artHighlight);
+    }
+
+    // Highlight selected element's exact span on Top & Left rulers!
+    final sel = selectedBoundsNorm;
+    if (sel != null) {
+      final selBand = Paint()
+        ..color = AppColors.primaryViolet.withValues(alpha: isDark ? 0.40 : 0.24);
+      final double sxL =
+          (artboardOriginInView.dx + sel.left * artboardSizeInView.width)
+              .clamp(rulerThickness, size.width);
+      final double sxR =
+          (artboardOriginInView.dx + sel.right * artboardSizeInView.width)
+              .clamp(rulerThickness, size.width);
+      if (sxR > sxL) {
+        canvas.drawRect(Rect.fromLTRB(sxL, 0, sxR, rulerThickness), selBand);
+      }
+      final double syT =
+          (artboardOriginInView.dy + sel.top * artboardSizeInView.height)
+              .clamp(rulerThickness, size.height);
+      final double syB =
+          (artboardOriginInView.dy + sel.bottom * artboardSizeInView.height)
+              .clamp(rulerThickness, size.height);
+      if (syB > syT) {
+        canvas.drawRect(Rect.fromLTRB(0, syT, rulerThickness, syB), selBand);
+      }
+    }
+
+    final tickPaint = Paint()
+      ..color = tickColor
+      ..strokeWidth = 0.9;
+    final subTickPaint = Paint()
+      ..color = tickColor.withValues(alpha: 0.48)
+      ..strokeWidth = 0.7;
+
+    // ---- TOP HORIZONTAL RULER (cm) ----
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(rulerThickness, 0, size.width - rulerThickness, rulerThickness));
+    final hScale = _chooseRulerScale(pxPerCmX);
+    final double hSubStep = hScale.major / hScale.subDiv;
+    final int hMaxSub = (totalCmW / hSubStep).ceil();
+    for (int i = 0; i <= hMaxSub; i++) {
+      final cm = i * hSubStep;
+      if (cm > totalCmW + 0.001) break;
+      final x = artboardOriginInView.dx + cm * pxPerCmX;
+      if (x < rulerThickness - 10 || x > size.width + 10) continue;
+      final isMajor = i % hScale.subDiv == 0;
+      final isHalf = !isMajor && hScale.subDiv.isEven && (i % (hScale.subDiv ~/ 2) == 0);
+      final double tickH = isMajor ? 8.5 : (isHalf ? 5.5 : 3.5);
+      canvas.drawLine(
+        Offset(x, rulerThickness - tickH),
+        Offset(x, rulerThickness),
+        isMajor ? tickPaint : subTickPaint,
+      );
+      if (isMajor) {
+        final labelStr = cm == cm.roundToDouble() ? '${cm.round()}' : cm.toStringAsFixed(1);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: labelStr,
+            style: TextStyle(
+              fontSize: 8.2,
+              fontWeight: FontWeight.w700,
+              color: labelColor,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(x + 2.0, 2.0));
+      }
+    }
+    // Live center indicator triangle on Top Ruler for selected element
+    if (sel != null) {
+      final cx = artboardOriginInView.dx + sel.center.dx * artboardSizeInView.width;
+      if (cx >= rulerThickness && cx <= size.width) {
+        final tri = Path()
+          ..moveTo(cx, rulerThickness)
+          ..lineTo(cx - 4.5, rulerThickness - 6.5)
+          ..lineTo(cx + 4.5, rulerThickness - 6.5)
+          ..close();
+        canvas.drawPath(tri, Paint()..color = AppColors.secondaryTeal);
+      }
+    }
+    canvas.restore();
+
+    // ---- LEFT VERTICAL RULER (cm) ----
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, rulerThickness, rulerThickness, size.height - rulerThickness));
+    final vScale = _chooseRulerScale(pxPerCmY);
+    final double vSubStep = vScale.major / vScale.subDiv;
+    final int vMaxSub = (totalCmH / vSubStep).ceil();
+    for (int i = 0; i <= vMaxSub; i++) {
+      final cm = i * vSubStep;
+      if (cm > totalCmH + 0.001) break;
+      final y = artboardOriginInView.dy + cm * pxPerCmY;
+      if (y < rulerThickness - 10 || y > size.height + 10) continue;
+      final isMajor = i % vScale.subDiv == 0;
+      final isHalf = !isMajor && vScale.subDiv.isEven && (i % (vScale.subDiv ~/ 2) == 0);
+      final double tickW = isMajor ? 8.5 : (isHalf ? 5.5 : 3.5);
+      canvas.drawLine(
+        Offset(rulerThickness - tickW, y),
+        Offset(rulerThickness, y),
+        isMajor ? tickPaint : subTickPaint,
+      );
+      if (isMajor) {
+        final labelStr = cm == cm.roundToDouble() ? '${cm.round()}' : cm.toStringAsFixed(1);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: labelStr,
+            style: TextStyle(
+              fontSize: 8.2,
+              fontWeight: FontWeight.w700,
+              color: labelColor,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        canvas.save();
+        canvas.translate(2.0, y + tp.width + 2.0);
+        canvas.rotate(-math.pi / 2);
+        tp.paint(canvas, Offset.zero);
+        canvas.restore();
+      }
+    }
+    // Live center indicator triangle on Left Ruler for selected element
+    if (sel != null) {
+      final cy = artboardOriginInView.dy + sel.center.dy * artboardSizeInView.height;
+      if (cy >= rulerThickness && cy <= size.height) {
+        final tri = Path()
+          ..moveTo(rulerThickness, cy)
+          ..lineTo(rulerThickness - 6.5, cy - 4.5)
+          ..lineTo(rulerThickness - 6.5, cy + 4.5)
+          ..close();
+        canvas.drawPath(tri, Paint()..color = AppColors.secondaryTeal);
+      }
+    }
+    canvas.restore();
+
+    // Ruler inner separator borders + top-left unit badge ("سم" / "cm")
+    canvas.drawLine(
+      Offset(0, rulerThickness),
+      Offset(size.width, rulerThickness),
+      borderPaint,
+    );
+    canvas.drawLine(
+      Offset(rulerThickness, 0),
+      Offset(rulerThickness, size.height),
+      borderPaint,
+    );
+    final unitTp = TextPainter(
+      text: TextSpan(
+        text: unitLabel,
+        style: TextStyle(
+          fontSize: 8.2,
+          fontWeight: FontWeight.w900,
+          color: AppColors.primaryViolet,
+        ),
+      ),
+      textDirection: TextDirection.rtl,
+    )..layout();
+    unitTp.paint(
+      canvas,
+      Offset(
+        (rulerThickness - unitTp.width) * 0.5,
+        (rulerThickness - unitTp.height) * 0.5,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ViewportCmRulersPainter oldDelegate) =>
+      oldDelegate.isDark != isDark ||
+      oldDelegate.artboardOriginInView != artboardOriginInView ||
+      oldDelegate.artboardSizeInView != artboardSizeInView ||
+      oldDelegate.totalCmW != totalCmW ||
+      oldDelegate.totalCmH != totalCmH ||
+      oldDelegate.selectedBoundsNorm != selectedBoundsNorm;
 }
 
 class _MagneticSnapGuidesPainter extends CustomPainter {

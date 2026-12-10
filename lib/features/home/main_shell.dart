@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -53,7 +52,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   }
 
   void _openCreateSheet() {
-    HapticFeedback.mediumImpact();
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet<void>(
@@ -248,7 +246,6 @@ class _MainShellState extends ConsumerState<MainShell> {
     return Expanded(
       child: InkWell(
         onTap: () {
-          HapticFeedback.selectionClick();
           setState(() => _index = idx);
         },
         child: Column(

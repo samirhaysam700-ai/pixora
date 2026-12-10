@@ -1,6 +1,5 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -197,7 +196,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
             ),
           );
         } else {
-          HapticFeedback.mediumImpact();
           final family = added.first.familyName;
           for (final item in added.reversed) {
             ref.read(recentUsedFontsProvider.notifier).recordUsed(item.familyName);
@@ -232,7 +230,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
 
   Future<void> _applyGoogleFont(GoogleFontEntry entry, AppStrings s) async {
     if (_downloadingFamily != null) return;
-    HapticFeedback.selectionClick();
 
     final alreadySaved =
         ref.read(downloadedGoogleFontsProvider).contains(entry.family);
@@ -582,7 +579,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                 PopupMenuButton<_FontSortMode>(
                   initialValue: _sort,
                   onSelected: (v) {
-                    HapticFeedback.selectionClick();
                     setState(() => _sort = v);
                   },
                   itemBuilder: (_) => [
@@ -636,7 +632,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                 // Toggle live sample editor
                 GestureDetector(
                   onTap: () {
-                    HapticFeedback.selectionClick();
                     setState(() => _showSampleEditor = !_showSampleEditor);
                   },
                   child: Container(
@@ -783,7 +778,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
     return Expanded(
       child: GestureDetector(
         onTap: () {
-          HapticFeedback.selectionClick();
           setState(() {
             _tab = tab;
             _arabicStyle = 'all';
@@ -859,7 +853,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
               : _englishCat == ch.value;
           return GestureDetector(
             onTap: () {
-              HapticFeedback.selectionClick();
               setState(() {
                 if (_tab == _FontLangTab.arabic) {
                   _arabicStyle = ch.value;
@@ -1071,7 +1064,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
         : (s.isAr ? 'خطك المستورد • ${cf.displayName}' : cf.displayName);
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         ref.read(recentUsedFontsProvider.notifier).recordUsed(cf.familyName);
         setState(() => _selectedFamily = cf.familyName);
         widget.onSelectFont(cf.familyName);
@@ -1160,7 +1152,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                 const SizedBox(width: 6),
                 GestureDetector(
                   onTap: () {
-                    HapticFeedback.selectionClick();
                     ref
                         .read(recentUsedFontsProvider.notifier)
                         .removeFont(cf.familyName);
@@ -1353,7 +1344,6 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                         const SizedBox(width: 6),
                         GestureDetector(
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             ref
                                 .read(recentUsedFontsProvider.notifier)
                                 .removeFont(entry.family);

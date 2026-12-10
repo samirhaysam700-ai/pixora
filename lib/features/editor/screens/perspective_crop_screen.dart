@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
@@ -103,7 +102,6 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
 
   Future<void> _apply() async {
     if (_applying) return;
-    HapticFeedback.mediumImpact();
     setState(() => _applying = true);
     try {
       final outPath = await ImageEnhancerService.applyPerspectiveCrop(
@@ -357,7 +355,6 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                                     behavior: HitTestBehavior.opaque,
                                     dragStartBehavior: DragStartBehavior.down,
                                     onPanStart: (_) {
-                                      HapticFeedback.selectionClick();
                                       setState(() => _activeCorner = i);
                                     },
                                     onPanUpdate: (d) =>
@@ -437,7 +434,6 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                     onPressed: _loading
                         ? null
                         : () async {
-                            HapticFeedback.selectionClick();
                             final c =
                                 await ImageEnhancerService.detectPaperCorners(
                                     widget.imagePath);
@@ -455,7 +451,6 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                     onPressed: _loading
                         ? null
                         : () {
-                            HapticFeedback.selectionClick();
                             setState(() {
                               _corners = const [
                                 Offset(0.0, 0.0),

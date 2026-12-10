@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -30,7 +29,6 @@ class _NudgePanelState extends ConsumerState<NudgePanel> {
 
   void _startNudge(double dx, double dy) {
     final notifier = ref.read(editorProvider.notifier);
-    HapticFeedback.selectionClick();
     notifier.beginTransientEdit();
     notifier.nudgeSelectedLayers(dx * _stepPx, dy * _stepPx, commit: false);
     _repeatTimer?.cancel();
@@ -93,7 +91,6 @@ class _NudgePanelState extends ConsumerState<NudgePanel> {
                 padding: const EdgeInsetsDirectional.only(start: 5),
                 child: GestureDetector(
                   onTap: () {
-                    HapticFeedback.selectionClick();
                     setState(() => _stepPx = st.$1);
                   },
                   child: AnimatedContainer(
@@ -182,7 +179,6 @@ class _NudgePanelState extends ConsumerState<NudgePanel> {
                 label: s.isAr ? 'توسيط أفقي' : 'Center H',
                 isDark: isDark,
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.alignLayer(selected.id, LayerAlignment.centerH);
                 },
               ),
@@ -194,7 +190,6 @@ class _NudgePanelState extends ConsumerState<NudgePanel> {
                 label: s.isAr ? 'توسيط رأسي' : 'Center V',
                 isDark: isDark,
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.alignLayer(selected.id, LayerAlignment.centerV);
                 },
               ),

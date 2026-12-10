@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -88,7 +87,6 @@ class _ContextualPropertiesPanelState
           ),
         );
       } else {
-        HapticFeedback.mediumImpact();
         for (final item in added.reversed) {
           ref.read(recentUsedFontsProvider.notifier).recordUsed(item.familyName);
         }
@@ -252,7 +250,6 @@ class _ContextualPropertiesPanelState
                 Switch(
                   value: state.showGrid,
                   onChanged: (_) {
-                    HapticFeedback.selectionClick();
                     notifier.toggleGrid();
                   },
                 ),
@@ -289,7 +286,6 @@ class _ContextualPropertiesPanelState
                   await ref
                       .read(customAssetsProvider.notifier)
                       .saveTextFromLayer(layer);
-                  HapticFeedback.mediumImpact();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
@@ -458,7 +454,6 @@ class _ContextualPropertiesPanelState
             children: [
               GestureDetector(
                 onTap: () {
-                  HapticFeedback.lightImpact();
                   showCanvaFontLibrarySheet(
                     context,
                     currentFontFamily: layer.fontFamily,
@@ -604,7 +599,6 @@ class _ContextualPropertiesPanelState
                   children: [
                     GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         ref
                             .read(recentUsedFontsProvider.notifier)
                             .recordUsed(item.family);
@@ -715,7 +709,6 @@ class _ContextualPropertiesPanelState
     if (result != null && result.isFinite) {
       final clamped = result.clamp(8.0, 240.0).toDouble();
       final nextRaw = (clamped / safeScale).clamp(6.0, 420.0).toDouble();
-      HapticFeedback.selectionClick();
       notifier.updateLayer(layer.id, (l) => l.copyWith(fontSize: nextRaw));
     }
   }
@@ -754,7 +747,6 @@ class _ContextualPropertiesPanelState
           children: [
             GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
                 applyVisualSize(visualSize - step);
               },
               child: Container(
@@ -775,7 +767,6 @@ class _ContextualPropertiesPanelState
             const SizedBox(width: 6),
             GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
                 _openExactFontSizeDialog(context, notifier, layer, s);
               },
               child: Container(
@@ -814,7 +805,6 @@ class _ContextualPropertiesPanelState
             const SizedBox(width: 6),
             GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
                 applyVisualSize(visualSize + step);
               },
               child: Container(
@@ -858,7 +848,6 @@ class _ContextualPropertiesPanelState
               final active = (roundedVisual - p).abs() <= 0;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   applyVisualSize(p.toDouble());
                 },
                 child: Container(
@@ -1221,7 +1210,6 @@ class _ContextualPropertiesPanelState
               final sel = activeFx == fx.$1;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.updateLayer(
                     layer.id,
                     (l) => l.copyWith(
@@ -1338,7 +1326,6 @@ class _ContextualPropertiesPanelState
                     padding: const EdgeInsetsDirectional.only(end: 6),
                     child: GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         notifier.updateLayer(
                           layer.id,
                           (l) => l.copyWith(effectColor: c.toArgbInt()),
@@ -1679,7 +1666,6 @@ class _ContextualPropertiesPanelState
               final modified = c.$5.abs() > 0.01;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   setState(() => _imgAdjIdx = idx);
                 },
                 child: Container(
@@ -2361,7 +2347,6 @@ class _ContextualPropertiesPanelState
               final sel = activeFx == fx.$1;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.updateLayer(
                     layer.id,
                     (l) => l.copyWith(
@@ -2479,7 +2464,6 @@ class _ContextualPropertiesPanelState
                     padding: const EdgeInsetsDirectional.only(end: 6),
                     child: GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         notifier.updateLayer(
                           layer.id,
                           (l) => l.copyWith(effectColor: c.toArgbInt()),
@@ -2699,7 +2683,6 @@ class _ContextualPropertiesPanelState
               final a = alignItems[idx];
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.alignLayer(layer.id, a.$3);
                 },
                 child: Container(
@@ -2794,7 +2777,6 @@ class _ContextualPropertiesPanelState
   Widget _smallTabChip(String label, bool active, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: AnimatedContainer(
@@ -2820,7 +2802,6 @@ class _ContextualPropertiesPanelState
   Widget _pillAction(IconData icon, String label, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.lightImpact();
         onTap();
       },
       child: Container(
@@ -2858,7 +2839,6 @@ class _ContextualPropertiesPanelState
     final fg = color ?? AppColors.textPrimary(_isDark);
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(
@@ -2914,7 +2894,6 @@ class _ContextualPropertiesPanelState
               padding: const EdgeInsets.only(right: 7),
               child: GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   onColor(c);
                 },
                 child: Container(
@@ -2939,7 +2918,6 @@ class _ContextualPropertiesPanelState
               padding: const EdgeInsets.only(right: 7),
               child: GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   onGradient(grad);
                 },
                 child: Container(

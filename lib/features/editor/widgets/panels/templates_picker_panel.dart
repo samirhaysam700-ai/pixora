@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -279,7 +278,6 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
                   .length;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.lightImpact();
                   notifier.applyTemplateToCurrent(tpl);
                 },
                 child: SizedBox(
@@ -316,7 +314,6 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
                                   left: 4,
                                   child: GestureDetector(
                                     onTap: () {
-                                      HapticFeedback.mediumImpact();
                                       customNotifier
                                           .removeCustomTemplate(tpl.id);
                                     },
@@ -398,7 +395,6 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
   }) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

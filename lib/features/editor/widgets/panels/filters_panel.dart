@@ -173,7 +173,6 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
               final selected = f.id == state.activeFilterId;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.setFilter(f.id, intensity: 1.0);
                 },
                 child: Column(
@@ -243,7 +242,6 @@ class _FiltersPanelState extends ConsumerState<FiltersPanel> {
   Widget _catChip(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: AnimatedContainer(

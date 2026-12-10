@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/canvas_presets.dart';
@@ -169,7 +168,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                           // Grid density toggle (2 cols <-> 3 cols)
                           GestureDetector(
                             onTap: () {
-                              HapticFeedback.selectionClick();
                               setState(() => _compactGrid = !_compactGrid);
                             },
                             child: Container(
@@ -236,7 +234,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                           isDark: isDark,
                           compact: _compactGrid,
                           onTap: () {
-                            HapticFeedback.lightImpact();
                             notifier.addBlankPage();
                             Navigator.pop(context);
                           },
@@ -288,7 +285,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                           primary: true,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.lightImpact();
                             notifier.addBlankPage();
                             Navigator.pop(context);
                           },
@@ -303,7 +299,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                           primary: false,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.lightImpact();
                             final layout = CollageLayouts.all.length > 11
                                 ? CollageLayouts.all[11]
                                 : CollageLayouts.all.first;
@@ -321,7 +316,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                           primary: false,
                           isDark: isDark,
                           onTap: () {
-                            HapticFeedback.lightImpact();
                             notifier.duplicatePage(currentIdx);
                           },
                         ),
@@ -415,7 +409,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
 
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         notifier.switchToPage(index);
         Navigator.pop(context);
       },
@@ -534,7 +527,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                                 _miniOverlayBtn(
                                   icon: Icons.chevron_right_rounded,
                                   onTap: () {
-                                    HapticFeedback.selectionClick();
                                     notifier.reorderPages(index, index - 1);
                                   },
                                 ),
@@ -543,7 +535,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                                 _miniOverlayBtn(
                                   icon: Icons.chevron_left_rounded,
                                   onTap: () {
-                                    HapticFeedback.selectionClick();
                                     notifier.reorderPages(index, index + 2);
                                   },
                                 ),
@@ -610,7 +601,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                       bg: AppColors.chipFill(isDark),
                       compact: compact,
                       onTap: () {
-                        HapticFeedback.lightImpact();
                         notifier.duplicatePage(index);
                       },
                     ),
@@ -622,7 +612,6 @@ class _PagesOverviewSheetState extends ConsumerState<PagesOverviewSheet> {
                         bg: AppColors.danger.withValues(alpha: 0.11),
                         compact: compact,
                         onTap: () {
-                          HapticFeedback.mediumImpact();
                           notifier.deletePage(index);
                         },
                       ),

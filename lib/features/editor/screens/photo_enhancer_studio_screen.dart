@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 
 import '../../../core/l10n/app_strings.dart';
@@ -103,7 +102,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   Future<void> _openPerspectiveStraighten() async {
     if (_busy) return;
-    HapticFeedback.lightImpact();
     final flattened = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => PerspectiveCropScreen(imagePath: _workingInputPath),
@@ -125,7 +123,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
     required AppStrings s,
   }) async {
     if (_busy) return;
-    HapticFeedback.mediumImpact();
     setState(() {
       _busy = true;
       _busyProgress = null;
@@ -238,7 +235,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
       );
 
       if (!mounted) return;
-      HapticFeedback.lightImpact();
       setState(() {
         _result = res;
         _aiBasePath = res.outPath;
@@ -288,7 +284,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   Future<void> _runAiUpscale(UpscaleAiModel model, AppStrings s) async {
     if (_busy) return;
-    HapticFeedback.mediumImpact();
     final isX4 = model == UpscaleAiModel.realesrganX4;
 
     setState(() {
@@ -386,7 +381,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
       if (!mounted) return;
       // Clear Flutter image cache for path if reused
-      HapticFeedback.lightImpact();
       setState(() {
         _result = res;
         _aiBasePath = res.outPath;
@@ -428,7 +422,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
     bool reuseAiBase = false,
   }) async {
     if (_busy) return;
-    HapticFeedback.lightImpact();
     setState(() {
       _busy = true;
       _busyProgress = null;
@@ -482,7 +475,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
   Future<void> _saveToGallery(AppStrings s) async {
     final res = _result;
     if (res == null || _busy) return;
-    HapticFeedback.mediumImpact();
     try {
       final exportPath = await ImageEnhancerService.prepareBlendedForGallery(
         originalPath: _workingInputPath,
@@ -519,7 +511,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
       Navigator.of(context).pop();
       return;
     }
-    HapticFeedback.mediumImpact();
     setState(() {
       _busy = true;
       _busyMessage = s.isAr ? 'جاري حفظ الصورة عالية الدقة...' : 'Saving HD image...';
@@ -795,7 +786,6 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                                       child: GestureDetector(
                                         behavior: HitTestBehavior.opaque,
                                         onHorizontalDragStart: (_) {
-                                          HapticFeedback.selectionClick();
                                           setState(() => _draggingSplit = true);
                                         },
                                         onHorizontalDragUpdate: (d) {

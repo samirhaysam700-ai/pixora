@@ -25,7 +25,6 @@ class UpdateBannerCard extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
       child: GestureDetector(
         onTap: () {
-          HapticFeedback.lightImpact();
           showAppUpdateDialog(context, ref);
         },
         child: Container(
@@ -719,7 +718,6 @@ class _AppUpdateDialog extends ConsumerWidget {
                               flex: 3,
                               child: GestureDetector(
                                 onTap: () {
-                                  HapticFeedback.lightImpact();
                                   Navigator.of(context).pop();
                                 },
                                 child: Container(
@@ -757,7 +755,6 @@ class _AppUpdateDialog extends ConsumerWidget {
                               flex: 2,
                               child: OutlinedButton(
                                 onPressed: () {
-                                  HapticFeedback.mediumImpact();
                                   notifier.cancelDownload();
                                 },
                                 style: OutlinedButton.styleFrom(
@@ -785,7 +782,6 @@ class _AppUpdateDialog extends ConsumerWidget {
                       else
                         GestureDetector(
                           onTap: () {
-                            HapticFeedback.mediumImpact();
                             notifier.downloadAndInstallUpdate();
                           },
                           child: Container(
@@ -848,7 +844,6 @@ class _AppUpdateDialog extends ConsumerWidget {
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: () {
-                                HapticFeedback.selectionClick();
                                 notifier.openDirectDownloadInBrowser();
                               },
                               icon: const Icon(Icons.open_in_browser_rounded,
@@ -875,7 +870,6 @@ class _AppUpdateDialog extends ConsumerWidget {
                           const SizedBox(width: 8),
                           OutlinedButton.icon(
                             onPressed: () {
-                              HapticFeedback.selectionClick();
                               Clipboard.setData(
                                 ClipboardData(text: update.downloadUrl),
                               );

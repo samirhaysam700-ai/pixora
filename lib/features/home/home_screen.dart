@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -71,7 +70,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> _pickPhotoAndEnhanceHd() async {
-    HapticFeedback.lightImpact();
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(source: ImageSource.gallery);
@@ -106,7 +104,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> _pickPhotoAndRemoveBg() async {
-    HapticFeedback.lightImpact();
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(source: ImageSource.gallery);
@@ -141,7 +138,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> _pickAndEditPhoto() async {
-    HapticFeedback.lightImpact();
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
@@ -172,7 +168,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   void _openSizeSheet({required bool collageMode}) {
-    HapticFeedback.lightImpact();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -182,7 +177,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   void _openPresetCanvas(CanvasPreset preset, bool isAr) {
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).startBlank(
           name: preset.label(isAr),
           width: preset.width,
@@ -416,7 +410,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                               padding: const EdgeInsetsDirectional.only(end: 4),
                               child: GestureDetector(
                                 onTap: () {
-                                  HapticFeedback.lightImpact();
                                   showAppUpdateDialog(context, ref);
                                 },
                                 child: Container(
@@ -451,7 +444,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             ),
                           IconButton(
                             onPressed: () {
-                              HapticFeedback.selectionClick();
                               ref.read(appSettingsProvider.notifier).toggleTheme();
                             },
                             icon: Icon(

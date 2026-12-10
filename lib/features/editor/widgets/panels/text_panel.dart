@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -42,7 +41,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
           children: [
             GestureDetector(
               onTap: () {
-                HapticFeedback.lightImpact();
                 final recent = ref.read(recentUsedFontsProvider);
                 final chosenFont = recent.isNotEmpty
                     ? recent.first
@@ -135,7 +133,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
     final active = _tab == index;
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         setState(() => _tab = index);
       },
       child: Container(
@@ -177,7 +174,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
           final p = presets[i];
           return GestureDetector(
             onTap: () {
-              HapticFeedback.lightImpact();
               ref.read(recentUsedFontsProvider.notifier).recordUsed(p.$2);
               final layer = target ?? notifier.addTextLayer(text: p.$1, fontFamily: p.$2);
               notifier.updateLayer(
@@ -256,7 +252,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
           children: [
             GestureDetector(
               onTap: () {
-                HapticFeedback.lightImpact();
                 showCanvaFontLibrarySheet(
                   context,
                   currentFontFamily: layer.fontFamily,
@@ -336,7 +331,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               final isArabicFont = arabicFontCatalog.contains(family);
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   ref.read(recentUsedFontsProvider.notifier).recordUsed(family);
                   notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
                   ref
@@ -384,7 +378,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
     final active = _fontGroup == group;
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         setState(() => _fontGroup = group);
       },
       child: Container(
@@ -625,7 +618,6 @@ class _TextPanelState extends ConsumerState<TextPanel> {
   Widget _togglePill(String label, bool active, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

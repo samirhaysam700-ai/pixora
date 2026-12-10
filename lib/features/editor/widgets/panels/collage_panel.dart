@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -99,7 +98,6 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
             const SizedBox(width: 6),
             GestureDetector(
               onTap: () {
-                HapticFeedback.lightImpact();
                 notifier.addCollagePage(
                   activeLayout,
                   spacing: state.collageSpacing,
@@ -158,7 +156,6 @@ class _CollagePanelState extends ConsumerState<CollagePanel> {
               final selected = lay.id == state.activeCollageLayoutId;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.applyCollageLayout(lay);
                 },
                 child: Container(

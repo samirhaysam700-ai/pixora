@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
@@ -68,7 +67,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                 children: [
                   GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       ref.read(appSettingsProvider.notifier).toggleLocale();
                     },
                     child: GlassPanel(

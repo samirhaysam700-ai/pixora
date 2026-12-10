@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -52,7 +51,6 @@ class AlignPanel extends ConsumerWidget {
               final b = alignButtons[idx];
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.alignLayer(selected.id, b.$3);
                 },
                 child: Container(
@@ -116,7 +114,6 @@ class AlignPanel extends ConsumerWidget {
     final fg = color ?? AppColors.textPrimary(isDark);
     return GestureDetector(
       onTap: () {
-        HapticFeedback.lightImpact();
         onTap();
       },
       child: Container(

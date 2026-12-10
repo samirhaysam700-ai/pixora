@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -162,7 +161,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
         await ref
             .read(customAssetsProvider.notifier)
             .importImages(picked.map((e) => e.path).toList());
-        HapticFeedback.mediumImpact();
       }
     } catch (e) {
       if (mounted) {
@@ -179,7 +177,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
     final selected = ref.read(editorProvider).selectedLayer;
     if (selected != null && selected.type == LayerType.text) {
       await ref.read(customAssetsProvider.notifier).saveTextFromLayer(selected);
-      HapticFeedback.mediumImpact();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -224,7 +221,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
             text: typed.trim(),
             fontFamily: s.isAr ? 'Cairo' : 'Inter',
           );
-      HapticFeedback.mediumImpact();
     }
   }
 
@@ -424,7 +420,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
               final kind = ShapeKind.values[idx];
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.lightImpact();
                   notifier.addShapeLayer(kind);
                 },
                 child: Container(
@@ -466,7 +461,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
               final item = styledPresets[idx];
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.lightImpact();
                   notifier.addLayerDirect(item.$3, actionName: 'Add ${item.$1}');
                 },
                 child: Container(
@@ -520,7 +514,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
           final item = items[idx];
           return GestureDetector(
             onTap: () {
-              HapticFeedback.lightImpact();
               notifier.addLayerDirect(
                 EditorLayer(
                   id: 'icon',
@@ -574,7 +567,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
           final item = items[idx];
           return GestureDetector(
             onTap: () {
-              HapticFeedback.lightImpact();
               notifier.addStickerLayer(item.$1);
             },
             child: Container(
@@ -707,7 +699,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                       children: [
                         GestureDetector(
                           onTap: () {
-                            HapticFeedback.lightImpact();
                             notifier.addImageLayer(
                               el.filePath,
                               fullResPath: el.filePath,
@@ -766,7 +757,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                       children: [
                         GestureDetector(
                           onTap: () {
-                            HapticFeedback.lightImpact();
                             notifier.addLayerDirect(
                               t.templateLayer,
                               actionName: 'Insert Saved Text',
@@ -875,7 +865,6 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
   Widget _modeBtn(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

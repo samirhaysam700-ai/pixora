@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -81,7 +80,6 @@ class InnerCropPanel extends ConsumerWidget {
             ),
             GestureDetector(
               onTap: () {
-                HapticFeedback.lightImpact();
                 if (isInnerActive) {
                   notifier.exitInnerCrop();
                 } else {
@@ -120,7 +118,6 @@ class InnerCropPanel extends ConsumerWidget {
                   padding: const EdgeInsets.only(right: 6),
                   child: GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       final baseSide = target.width.clamp(120.0, 280.0);
                       final newW = baseSide;
                       final newH = (baseSide / r.$2).clamp(80.0, 340.0);
@@ -190,7 +187,6 @@ class InnerCropPanel extends ConsumerWidget {
                 padding: const EdgeInsets.only(right: 6),
                 child: GestureDetector(
                   onTap: () {
-                    HapticFeedback.selectionClick();
                     notifier.updateLayer(
                       target.id,
                       (l) => l.copyWith(imageMask: m.$1),
@@ -251,7 +247,6 @@ class InnerCropPanel extends ConsumerWidget {
   ) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

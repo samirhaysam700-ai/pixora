@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:gal/gal.dart';
@@ -449,7 +448,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
         _similarStack.isEmpty) {
       return;
     }
-    HapticFeedback.selectionClick();
     setState(() {
       _pixabayType = type;
       _viewMode = _PinViewMode.search;
@@ -489,7 +487,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       return;
     }
     FocusScope.of(context).unfocus();
-    HapticFeedback.selectionClick();
     final gen = ++_requestGen;
     _serviceCancelActiveRequests();
     ref.read(_historyProvider.notifier).addQuery(q);
@@ -540,7 +537,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }
 
   Future<void> _openSimilar(PinterestPin pin) async {
-    HapticFeedback.selectionClick();
     final gen = ++_requestGen;
     _serviceCancelActiveRequests();
     setState(() {
@@ -565,7 +561,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
   Future<void> _usePinInDesign(PinterestPin pin, AppStrings s) async {
     if (_downloadingPinId != null) return;
-    HapticFeedback.mediumImpact();
     setState(() => _downloadingPinId = pin.id);
     try {
       final localPath = await _serviceDownloadLocal(pin);
@@ -611,7 +606,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }
 
   Future<void> _toggleFavoritePin(PinterestPin pin, AppStrings s) async {
-    HapticFeedback.selectionClick();
     final res = await ref.read(_favProvider.notifier).toggle(pin);
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -727,7 +721,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
   Future<void> _savePinToGallery(PinterestPin pin, AppStrings s) async {
     if (_downloadingPinId != null) return;
-    HapticFeedback.lightImpact();
     setState(() => _downloadingPinId = pin.id);
     try {
       final tempPath = await _serviceDownloadTemp(pin);
@@ -763,7 +756,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }
 
   void _openPinPreview(PinterestPin pin, AppStrings s) {
-    HapticFeedback.selectionClick();
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet<void>(
       context: context,
@@ -1044,7 +1036,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.arrow_back_rounded),
                         onPressed: () {
-                          HapticFeedback.selectionClick();
                           setState(() => _similarStack.removeLast());
                         },
                       ),
@@ -1104,7 +1095,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     // Recently Used Pins Toggle Pill
                     GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         final goingToUsed = _viewMode != _PinViewMode.used;
                         if (goingToUsed) _serviceCancelActiveRequests();
                         setState(() {
@@ -1158,7 +1148,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     // Favorites Toggle Pill
                     GestureDetector(
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         final goingToFavs = _viewMode != _PinViewMode.favorites;
                         if (goingToFavs) _serviceCancelActiveRequests();
                         setState(() {
@@ -1383,7 +1372,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         if (widget.onOpenLocalShapes != null)
                           GestureDetector(
                             onTap: () {
-                              HapticFeedback.selectionClick();
                               widget.onOpenLocalShapes!();
                             },
                             child: Container(
@@ -1484,7 +1472,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                       const Spacer(),
                       GestureDetector(
                         onTap: () {
-                          HapticFeedback.selectionClick();
                           ref
                               .read(_historyProvider.notifier)
                               .clearAll();
@@ -1544,7 +1531,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                               const SizedBox(width: 4),
                               GestureDetector(
                                 onTap: () {
-                                  HapticFeedback.selectionClick();
                                   ref
                                       .read(_historyProvider
                                           .notifier)
@@ -1711,7 +1697,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                     const SizedBox(width: 8),
                                     GestureDetector(
                                       onTap: () {
-                                        HapticFeedback.selectionClick();
                                         _loadSmartSuggestions(shuffle: true);
                                       },
                                       child: Container(
@@ -1811,7 +1796,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                         if (missingCount > 0)
                                           GestureDetector(
                                             onTap: () {
-                                              HapticFeedback.selectionClick();
                                               ref
                                                   .read(_favProvider
                                                       .notifier)
@@ -1862,7 +1846,6 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                     ),
                                     GestureDetector(
                                       onTap: () {
-                                        HapticFeedback.selectionClick();
                                         ref
                                             .read(_usedProvider
                                                 .notifier)

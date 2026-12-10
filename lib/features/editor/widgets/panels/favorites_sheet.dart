@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -264,12 +263,10 @@ class _FavoritesLibrarySheetState
                           item: item,
                           isDark: isDark,
                           onInsert: () {
-                            HapticFeedback.lightImpact();
                             editorNotifier.addLayersFromFavorite(item.layers);
                             Navigator.of(context).pop();
                           },
                           onDelete: () {
-                            HapticFeedback.mediumImpact();
                             assetsNotifier.removeFavorite(item.id);
                           },
                         );
@@ -286,7 +283,6 @@ class _FavoritesLibrarySheetState
     final active = _filter == id;
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         setState(() => _filter = id);
       },
       child: Container(

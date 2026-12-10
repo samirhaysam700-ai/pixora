@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -116,7 +115,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
     final h = bottom - top;
     if (w < 0.05 || h < 0.05) return;
 
-    HapticFeedback.lightImpact();
     final created = DetectedTableauRegion(
       id: const Uuid().v4(),
       kind: DetectedRegionKind.photo,
@@ -137,7 +135,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
   }
 
   void _updateRegionKind(String id, DetectedRegionKind nextKind) {
-    HapticFeedback.selectionClick();
     setState(() {
       _regions = _regions
           .map((r) => r.id == id ? r.copyWith(kind: nextKind) : r)
@@ -146,7 +143,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
   }
 
   void _deleteRegion(String id) {
-    HapticFeedback.mediumImpact();
     setState(() {
       _regions = _regions.where((r) => r.id != id).toList();
       if (_selectedRegionId == id) _selectedRegionId = null;
@@ -156,7 +152,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
   Future<void> _convertAndReturn() async {
     final analysis = _analysis;
     if (analysis == null) return;
-    HapticFeedback.mediumImpact();
 
     final tpl = TableauCloneService.buildEmptyTemplate(
       analysis: analysis,
@@ -416,7 +411,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                                           onTap: _drawFrameMode
                                               ? null
                                               : () {
-                                                  HapticFeedback.selectionClick();
                                                   setState(() => _selectedRegionId =
                                                       isSelected ? null : r.id);
                                                 },
@@ -855,7 +849,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
   ) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

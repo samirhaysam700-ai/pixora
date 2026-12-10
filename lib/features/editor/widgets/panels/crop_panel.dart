@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -34,7 +33,6 @@ class CropPanel extends ConsumerWidget {
               final active = crop.ratioId == r;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   notifier.setCrop(crop.copyWith(ratioId: r));
                 },
                 child: Container(
@@ -144,7 +142,6 @@ class CropPanel extends ConsumerWidget {
       {bool active = false}) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.lightImpact();
         onTap();
       },
       child: Container(

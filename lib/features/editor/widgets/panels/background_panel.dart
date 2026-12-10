@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -99,7 +98,6 @@ class BackgroundPanel extends ConsumerWidget {
                   padding: const EdgeInsets.only(right: 8),
                   child: GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       notifier.setBackground(
                         bg.copyWith(type: BackgroundType.solid, solidColor: c.toArgbInt()),
                       );
@@ -126,7 +124,6 @@ class BackgroundPanel extends ConsumerWidget {
                   padding: const EdgeInsets.only(right: 8),
                   child: GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       notifier.setBackground(
                         bg.copyWith(
                           type: BackgroundType.gradient,
@@ -181,7 +178,6 @@ class BackgroundPanel extends ConsumerWidget {
   Widget _chip(String label, bool active, bool isDark, VoidCallback onTap) {
     return GestureDetector(
       onTap: () {
-        HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(

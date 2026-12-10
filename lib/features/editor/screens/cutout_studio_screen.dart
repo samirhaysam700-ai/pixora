@@ -178,7 +178,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
   Future<void> _undo() async {
     if (_undoStack.isEmpty || _mask == null) return;
-    HapticFeedback.selectionClick();
     _redoStack.add(Uint8List.fromList(_mask!));
     _mask = _undoStack.removeLast();
     await _rebuildPreview();
@@ -186,7 +185,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
   Future<void> _redo() async {
     if (_redoStack.isEmpty || _mask == null) return;
-    HapticFeedback.selectionClick();
     _undoStack.add(Uint8List.fromList(_mask!));
     _mask = _redoStack.removeLast();
     await _rebuildPreview();
@@ -195,7 +193,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   Future<void> _resetMask() async {
     final photo = _photo;
     if (photo == null) return;
-    HapticFeedback.mediumImpact();
     _pushUndo();
     if (_initialAlpha != null) {
       _mask = Uint8List.fromList(_initialAlpha!);
@@ -258,7 +255,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     final photo = _photo;
     final mask = _mask;
     if (photo == null || mask == null || normPoints.isEmpty || _busy) return;
-    HapticFeedback.lightImpact();
 
     final edgeMap = _ensureEdgeMap(photo);
     final boxRO = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
@@ -327,7 +323,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     final mask = _mask;
     final sel = _smartSelectionMask;
     if (photo == null || mask == null || sel == null || _busy) return;
-    HapticFeedback.mediumImpact();
     _pushUndo();
     final nextMask = BackgroundRemovalService.applySmartSelectionToMask(
       currentMask: mask,
@@ -397,7 +392,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   Future<void> _runAiRemoval(String mode, AppStrings s) async {
     final photo = _photo;
     if (photo == null || _busy) return;
-    HapticFeedback.mediumImpact();
     setState(() {
       _busy = true;
       _busyProgress = null;
@@ -559,7 +553,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                   : (s.isAr ? 'تم عزل البورتريه ✓' : 'AI Portrait Cutout ✓');
       await _rebuildPreview();
       if (mounted) {
-        HapticFeedback.lightImpact();
       }
     } catch (e) {
       if (mounted) {
@@ -588,7 +581,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   Future<void> _runAutoSolidBgRemoval(AppStrings s) async {
     final photo = _photo;
     if (photo == null || _busy) return;
-    HapticFeedback.mediumImpact();
     setState(() {
       _busy = true;
       _busyMessage = s.isAr ? 'جاري إزالة الخلفية السادة...' : 'Removing solid background...';
@@ -618,7 +610,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
   Future<void> _runInvertMask(AppStrings s) async {
     if (_mask == null) return;
-    HapticFeedback.selectionClick();
     _pushUndo();
     _mask = BackgroundRemovalService.invertMask(
       _mask!,
@@ -651,7 +642,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     final norm = _globalToNormalizedImagePoint(globalPos);
     if (norm == null) return;
 
-    HapticFeedback.selectionClick();
     final sx = (norm.dx * photo.width).round().clamp(0, photo.width - 1);
     final sy = (norm.dy * photo.height).round().clamp(0, photo.height - 1);
 
@@ -703,7 +693,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   Future<void> _applyAndReturn(AppStrings s) async {
     final img = _previewUiImage;
     if (img == null || _busy) return;
-    HapticFeedback.mediumImpact();
     setState(() {
       _busy = true;
       _busyMessage = s.isAr ? 'جاري حفظ الصورة المفرّغة...' : 'Saving cutout PNG...';
@@ -880,7 +869,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   }
 
   void _resetZoomView() {
-    HapticFeedback.selectionClick();
     setState(() => _viewerCtrl.value = Matrix4.identity());
   }
 
@@ -1314,7 +1302,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        HapticFeedback.selectionClick();
         setState(() {
           _activeTool = tool;
           if (tool == _CutoutTool.brush || tool == _CutoutTool.magicWand) {
@@ -1411,7 +1398,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     _defringe,
                     isDark,
                     () {
-                      HapticFeedback.selectionClick();
                       setState(() => _defringe = !_defringe);
                       _rebuildPreview();
                     },
@@ -1507,7 +1493,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     _smartInstantErase,
                     isDark,
                     () {
-                      HapticFeedback.selectionClick();
                       setState(() {
                         _smartInstantErase = true;
                         _clearSmartSelection();
@@ -1524,7 +1509,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     !_smartInstantErase,
                     isDark,
                     () {
-                      HapticFeedback.selectionClick();
                       setState(() {
                         _smartInstantErase = false;
                         _statusBadge = s.isAr
@@ -1543,7 +1527,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                       false,
                       isDark,
                       () {
-                        HapticFeedback.selectionClick();
                         setState(() => _smartAddMode = !_smartAddMode);
                       },
                     ),
@@ -1585,7 +1568,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                       false,
                       isDark,
                       () {
-                        HapticFeedback.selectionClick();
                         setState(() {
                           _clearSmartSelection();
                           _statusBadge = null;
@@ -1890,7 +1872,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                       padding: const EdgeInsetsDirectional.only(end: 7),
                       child: GestureDetector(
                         onTap: () {
-                          HapticFeedback.selectionClick();
                           setState(() {
                             _outlineColor = c.toArgbInt();
                             if (_outlineRadius == 0) _outlineRadius = 6;
@@ -2042,7 +2023,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                         padding: const EdgeInsetsDirectional.only(end: 7),
                         child: GestureDetector(
                           onTap: () {
-                            HapticFeedback.selectionClick();
                             setState(() => _bgSolidColor = c.toArgbInt());
                             _rebuildPreview();
                           },

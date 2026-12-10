@@ -130,7 +130,6 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         }
       }
 
-      HapticFeedback.heavyImpact();
       if (mounted) {
         setState(() {
           _busy = false;
@@ -260,7 +259,6 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: GestureDetector(
                             onTap: () {
-                              HapticFeedback.selectionClick();
                               setState(() => _format = f);
                             },
                             child: AnimatedContainer(
@@ -309,7 +307,6 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                           padding: const EdgeInsets.symmetric(horizontal: 3),
                           child: GestureDetector(
                             onTap: () {
-                              HapticFeedback.selectionClick();
                               setState(() => _scale = tier.$1);
                             },
                             child: AnimatedContainer(

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/l10n/app_strings.dart';
@@ -215,7 +214,6 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
             // Press-and-hold Compare button
             GestureDetector(
               onTapDown: (_) {
-                HapticFeedback.selectionClick();
                 notifier.setComparing(true);
               },
               onTapUp: (_) => notifier.setComparing(false),
@@ -248,7 +246,6 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
               onPressed: state.adjustments.isDefault
                   ? null
                   : () {
-                      HapticFeedback.lightImpact();
                       notifier.resetAdjustments();
                     },
               style: TextButton.styleFrom(
@@ -281,7 +278,6 @@ class _AdjustPanelState extends ConsumerState<AdjustPanel> {
 
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   setState(() => _selectedIdx = idx);
                 },
                 child: AnimatedContainer(

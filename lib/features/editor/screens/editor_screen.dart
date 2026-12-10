@@ -124,7 +124,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   void _openEditTextDialog() {
     final selected = ref.read(editorProvider).selectedLayer;
     if (selected == null || selected.type != LayerType.text) return;
-    HapticFeedback.selectionClick();
     if (_sheetOpen) {
       setState(() => _sheetOpen = false);
     }
@@ -168,7 +167,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _openPinterestSearch() {
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).closeTool();
     showPinterestEditorSheet(
       context,
@@ -187,7 +185,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _openPicsartSearch() {
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).closeTool();
     showPicsartEditorSheet(
       context,
@@ -206,7 +203,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _openPixabayElements() {
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).closeTool();
     showPixabayElementsSheet(
       context,
@@ -257,7 +253,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       await _replaceSelectedImage(layer);
       return;
     }
-    HapticFeedback.mediumImpact();
     ref.read(editorProvider.notifier).exitInnerCrop();
     final enhancedPath = await Navigator.of(context).push<String>(
       MaterialPageRoute(
@@ -283,7 +278,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       await _replaceSelectedImage(layer);
       return;
     }
-    HapticFeedback.mediumImpact();
     ref.read(editorProvider.notifier).exitInnerCrop();
     final savedCutoutPath = await Navigator.of(context).push<String>(
       MaterialPageRoute(
@@ -356,7 +350,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _openPagesOverview() {
-    HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
     final notifier = ref.read(editorProvider.notifier);
     if (ref.read(editorProvider).editingTextLayerId != null) {
@@ -373,7 +366,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _openExportSheet() {
-    HapticFeedback.lightImpact();
     ref.read(editorProvider.notifier).exitInnerCrop();
     showModalBottomSheet(
       context: context,
@@ -435,7 +427,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           label: s.isAr ? 'نص' : 'Text',
           icon: Icons.title_rounded,
           onTap: () {
-            HapticFeedback.selectionClick();
             if (_sheetOpen) {
               setState(() => _sheetOpen = false);
             }
@@ -476,7 +467,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           label: s.isAr ? 'المفضلة' : 'Favorites',
           icon: Icons.star_rounded,
           onTap: () {
-            HapticFeedback.selectionClick();
             notifier.closeTool();
             showFavoritesLibrarySheet(context);
           },
@@ -555,7 +545,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           icon: Icons.font_download_outlined,
           active: false,
           onTap: () {
-            HapticFeedback.lightImpact();
             notifier.closeTool();
             showCanvaFontLibrarySheet(
               context,
@@ -907,7 +896,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         ),
                         onPressed: notifier.canUndo
                             ? () {
-                                HapticFeedback.selectionClick();
                                 notifier.undo();
                               }
                             : null,
@@ -923,7 +911,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         ),
                         onPressed: notifier.canRedo
                             ? () {
-                                HapticFeedback.selectionClick();
                                 notifier.redo();
                               }
                             : null,
@@ -934,7 +921,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         child: Center(
                           child: GestureDetector(
                             onTap: () {
-                              HapticFeedback.selectionClick();
                               _openRenameProjectDialog();
                             },
                             child: Container(
@@ -1018,7 +1004,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           ),
                         ),
                         onPressed: () {
-                          HapticFeedback.selectionClick();
                           notifier.toggleGrid();
                         },
                       ),
@@ -1203,7 +1188,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             // 1. Cycle Alignment (Center -> Start -> End)
             GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
                 final nextAlign = switch (layer.textAlign) {
                   1 => 0,
                   0 => 2,
@@ -1234,7 +1218,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             // 2. Toggle RTL / LTR
             GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
                 notifier.updateLayer(
                   layer.id,
                   (l) => l.copyWith(isRtl: !isRtlText),
@@ -1274,7 +1257,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                 children: [
                   GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       final sc = layer.scale < 0.15 ? 0.15 : layer.scale;
                       final cur = layer.fontSize * sc;
                       final next = (cur - (cur <= 20 ? 1.0 : 2.0)).clamp(8.0, 240.0);
@@ -1297,7 +1279,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   ),
                   GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       FocusScope.of(context).unfocus();
                       notifier.finishInlineTextEdit(removeIfEmpty: false);
                       _openContextualTab(7);
@@ -1317,7 +1298,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   ),
                   GestureDetector(
                     onTap: () {
-                      HapticFeedback.selectionClick();
                       final sc = layer.scale < 0.15 ? 0.15 : layer.scale;
                       final cur = layer.fontSize * sc;
                       final next = (cur + (cur < 20 ? 1.0 : 2.0)).clamp(8.0, 240.0);
@@ -1346,7 +1326,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             Expanded(
               child: GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
                   FocusScope.of(context).unfocus();
                   final targetId = layer.id;
                   notifier.finishInlineTextEdit(removeIfEmpty: false);
@@ -1401,7 +1380,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             // 4. Done Editing Button
             GestureDetector(
               onTap: () {
-                HapticFeedback.lightImpact();
                 FocusScope.of(context).unfocus();
                 notifier.finishInlineTextEdit();
               },
