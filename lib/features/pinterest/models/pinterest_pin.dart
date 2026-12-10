@@ -73,10 +73,12 @@ class PinterestSearchResult {
   final List<PinterestPin> pins;
   final String? nextBookmark;
   final String? error;
+  final String? translatedQuery;
 
   const PinterestSearchResult({
     required this.pins,
     this.nextBookmark,
     this.error,
+    this.translatedQuery,
   });
 }

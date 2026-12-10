@@ -225,6 +225,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
   }
 
+  void _openPixabayElements() {
+    HapticFeedback.lightImpact();
+    ref.read(editorProvider.notifier).closeTool();
+    showPixabayElementsSheet(
+      context,
+      onInsertLocalFile: (localPath, pin) async {
+        final dim = await ImageHelper.readImageDimensions(localPath);
+        ref.read(editorProvider.notifier).addMultipleImageLayers([
+          (
+            path: localPath,
+            pixelW: dim.width,
+            pixelH: dim.height,
+            aspectRatio: dim.aspectRatio,
+          ),
+        ]);
+      },
+      onOpenLocalShapes: () => _openGlobalOverlay(EditorTool.shapes),
+    );
+  }
+
   Future<void> _addPhotoOverlay() async {
     try {
       final picker = ImagePicker();
@@ -416,7 +436,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           label: s.isAr ? 'العناصر' : 'Elements',
           icon: Icons.category_outlined,
           active: state.activeTool == EditorTool.shapes,
-          onTap: () => _openGlobalOverlay(EditorTool.shapes),
+          onTap: _openPixabayElements,
         ),
         BottomBarToolItem(
           id: 'collage',

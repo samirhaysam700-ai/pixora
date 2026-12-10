@@ -15,6 +15,7 @@ import '../models/pinterest_pin.dart';
 import '../providers/pinterest_favorites_provider.dart';
 import '../services/picsart_service.dart';
 import '../services/pinterest_service.dart';
+import '../services/pixabay_service.dart';
 
 /// Opens the Canva-style in-app Pinterest Search bottom sheet directly inside the Editor.
 /// Calls [onInsertLocalFile] with the downloaded high-res local file path when user picks a photo.
@@ -43,11 +44,29 @@ Future<void> showPicsartEditorSheet(
       onInsertLocalFile: onInsertLocalFile,
     );
 
+/// Opens the Pixabay-powered Elements bottom sheet directly inside the Editor:
+/// immediately loads randomized curated elements on open, supports Arabic -> English
+/// auto-translation, category tabs (All / Illustrations / Icons / Photos),
+/// infinite scroll, similar elements, search history, used history & offline Favorites.
+Future<void> showPixabayElementsSheet(
+  BuildContext context, {
+  required Future<void> Function(String localPath, PinterestPin pin)
+      onInsertLocalFile,
+  VoidCallback? onOpenLocalShapes,
+}) =>
+    _showMediaSearchEditorSheet(
+      context,
+      source: MediaSearchSource.pixabay,
+      onInsertLocalFile: onInsertLocalFile,
+      onOpenLocalShapes: onOpenLocalShapes,
+    );
+
 Future<void> _showMediaSearchEditorSheet(
   BuildContext context, {
   required MediaSearchSource source,
   required Future<void> Function(String localPath, PinterestPin pin)
       onInsertLocalFile,
+  VoidCallback? onOpenLocalShapes,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -70,13 +89,19 @@ Future<void> _showMediaSearchEditorSheet(
             Navigator.of(ctx).pop();
             await onInsertLocalFile(path, pin);
           },
+          onOpenLocalShapes: onOpenLocalShapes == null
+              ? null
+              : () {
+                  Navigator.of(ctx).pop();
+                  onOpenLocalShapes();
+                },
         ),
       );
     },
   );
 }
 
-/// Reusable Native In-App Masonry Search (Pinterest Photos & Picsart Stickers),
+/// Reusable Native In-App Masonry Search (Pinterest Photos, Picsart Stickers & Pixabay Elements),
 /// Similar Items, Infinite Scroll Pagination, Offline Favorites, Used History,
 /// Search History, Save-to-Gallery & Insert-to-Canvas View!
 class PinterestSearchView extends ConsumerStatefulWidget {
@@ -84,12 +109,14 @@ class PinterestSearchView extends ConsumerStatefulWidget {
   final bool inEditorSheet;
   final Future<void> Function(String localPath, PinterestPin pin)?
       onInsertLocalFile;
+  final VoidCallback? onOpenLocalShapes;
 
   const PinterestSearchView({
     super.key,
     this.source = MediaSearchSource.pinterest,
     this.inEditorSheet = false,
     this.onInsertLocalFile,
+    this.onOpenLocalShapes,
   });
 
   @override
@@ -112,63 +139,110 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   _PinViewMode _viewMode = _PinViewMode.search;
   String? _downloadingPinId;
 
-  // Stack for "Similar Photos" drill-down navigation (with Back button!)
+  // Stack for "Similar" drill-down navigation (with Back button!)
   final List<({PinterestPin sourcePin, List<PinterestPin> pins})> _similarStack =
       [];
   bool _loadingSimilar = false;
 
+  // Pixabay Elements state: category filter + Arabic->English translation banner
+  String _pixabayType = 'all'; // all | illustration | vector | photo
+  String? _translatedQuery;
+
   bool get _isPicsart => widget.source == MediaSearchSource.picsart;
+  bool get _isPixabay => widget.source == MediaSearchSource.pixabay;
+
+  bool _needsCheckerboard(PinterestPin pin) =>
+      _isPicsart || (_isPixabay && PixabayService.isTransparentImage(pin));
 
   StateNotifierProvider<PinterestFavoritesNotifier, List<PinterestPin>>
-      get _favProvider =>
-          _isPicsart ? picsartFavoritesProvider : pinterestFavoritesProvider;
+      get _favProvider => switch (widget.source) {
+            MediaSearchSource.picsart => picsartFavoritesProvider,
+            MediaSearchSource.pixabay => pixabayFavoritesProvider,
+            MediaSearchSource.pinterest => pinterestFavoritesProvider,
+          };
 
   StateNotifierProvider<PinterestUsedHistoryNotifier, List<PinterestPin>>
-      get _usedProvider => _isPicsart
-          ? picsartUsedHistoryProvider
-          : pinterestUsedHistoryProvider;
+      get _usedProvider => switch (widget.source) {
+            MediaSearchSource.picsart => picsartUsedHistoryProvider,
+            MediaSearchSource.pixabay => pixabayUsedHistoryProvider,
+            MediaSearchSource.pinterest => pinterestUsedHistoryProvider,
+          };
 
   StateNotifierProvider<PinterestSearchHistoryNotifier, List<String>>
-      get _historyProvider => _isPicsart
-          ? picsartSearchHistoryProvider
-          : pinterestSearchHistoryProvider;
+      get _historyProvider => switch (widget.source) {
+            MediaSearchSource.picsart => picsartSearchHistoryProvider,
+            MediaSearchSource.pixabay => pixabaySearchHistoryProvider,
+            MediaSearchSource.pinterest => pinterestSearchHistoryProvider,
+          };
 
-  String get _userAgent =>
-      _isPicsart ? PicsartService.userAgent : PinterestService.userAgent;
+  String get _userAgent => switch (widget.source) {
+        MediaSearchSource.picsart => PicsartService.userAgent,
+        MediaSearchSource.pixabay => PixabayService.userAgent,
+        MediaSearchSource.pinterest => PinterestService.userAgent,
+      };
 
   Future<PinterestSearchResult> _serviceSearch(
     String query, {
     String? bookmark,
   }) =>
-      _isPicsart
-          ? PicsartService.search(query, bookmark: bookmark)
-          : PinterestService.search(query, bookmark: bookmark);
+      switch (widget.source) {
+        MediaSearchSource.picsart =>
+          PicsartService.search(query, bookmark: bookmark),
+        MediaSearchSource.pixabay => PixabayService.search(
+            query,
+            imageType: _pixabayType,
+            bookmark: bookmark,
+          ),
+        MediaSearchSource.pinterest =>
+          PinterestService.search(query, bookmark: bookmark),
+      };
 
   Future<List<PinterestPin>> _serviceSimilar(
     PinterestPin pin, {
     String? backQuery,
   }) =>
-      _isPicsart
-          ? PicsartService.getSimilarPins(pin, backQuery: backQuery)
-          : PinterestService.getSimilarPins(pin, backQuery: backQuery);
+      switch (widget.source) {
+        MediaSearchSource.picsart =>
+          PicsartService.getSimilarPins(pin, backQuery: backQuery),
+        MediaSearchSource.pixabay => PixabayService.getSimilarPins(
+            pin,
+            backQuery: backQuery,
+            imageType: _pixabayType,
+          ),
+        MediaSearchSource.pinterest =>
+          PinterestService.getSimilarPins(pin, backQuery: backQuery),
+      };
 
-  Future<String> _serviceDownloadLocal(PinterestPin pin) => _isPicsart
-      ? PicsartService.downloadPinToLocalFile(pin)
-      : PinterestService.downloadPinToLocalFile(pin);
+  Future<String> _serviceDownloadLocal(PinterestPin pin) =>
+      switch (widget.source) {
+        MediaSearchSource.picsart => PicsartService.downloadPinToLocalFile(pin),
+        MediaSearchSource.pixabay => PixabayService.downloadPinToLocalFile(pin),
+        MediaSearchSource.pinterest =>
+          PinterestService.downloadPinToLocalFile(pin),
+      };
 
-  Future<String> _serviceDownloadTemp(PinterestPin pin) => _isPicsart
-      ? PicsartService.downloadPinToTempFile(pin)
-      : PinterestService.downloadPinToTempFile(pin);
+  Future<String> _serviceDownloadTemp(PinterestPin pin) =>
+      switch (widget.source) {
+        MediaSearchSource.picsart => PicsartService.downloadPinToTempFile(pin),
+        MediaSearchSource.pixabay => PixabayService.downloadPinToTempFile(pin),
+        MediaSearchSource.pinterest =>
+          PinterestService.downloadPinToTempFile(pin),
+      };
 
-  Future<void> _serviceDeleteTemp(String? path) => _isPicsart
-      ? PicsartService.deleteTempFile(path)
-      : PinterestService.deleteTempFile(path);
+  Future<void> _serviceDeleteTemp(String? path) => switch (widget.source) {
+        MediaSearchSource.picsart => PicsartService.deleteTempFile(path),
+        MediaSearchSource.pixabay => PixabayService.deleteTempFile(path),
+        MediaSearchSource.pinterest => PinterestService.deleteTempFile(path),
+      };
 
   void _serviceResetSession() {
-    if (_isPicsart) {
-      PicsartService.resetSession();
-    } else {
-      PinterestService.resetSession();
+    switch (widget.source) {
+      case MediaSearchSource.picsart:
+        PicsartService.resetSession();
+      case MediaSearchSource.pixabay:
+        PixabayService.resetSession();
+      case MediaSearchSource.pinterest:
+        PinterestService.resetSession();
     }
   }
 
@@ -224,10 +298,80 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     'smoke',
   ];
 
+  static const _pixabayTagsAr = [
+    'ورود',
+    'أيقونات',
+    'إطارات',
+    'زخارف',
+    'قلوب',
+    'نجوم',
+    'فراشات',
+    'شعارات',
+    'عروض',
+    'طبيعة',
+  ];
+
+  static const _pixabayTagsEn = [
+    'flower',
+    'icon',
+    'frame',
+    'ornament',
+    'heart',
+    'star',
+    'butterfly',
+    'logo',
+    'sale badge',
+    'abstract',
+  ];
+
   @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    if (_isPixabay) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadRandomElements();
+      });
+    }
+  }
+
+  Future<void> _loadRandomElements() async {
+    if (!_isPixabay) return;
+    setState(() {
+      _viewMode = _PinViewMode.search;
+      _similarStack.clear();
+      _activeQuery = '';
+      _translatedQuery = null;
+      _loading = true;
+      _errorMsg = null;
+      _pins = const [];
+      _nextBookmark = null;
+    });
+    final res = await PixabayService.discoverRandom(imageType: _pixabayType);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _pins = res.pins;
+      _nextBookmark = res.nextBookmark;
+      _errorMsg = res.error;
+    });
+  }
+
+  Future<void> _selectPixabayType(String type) async {
+    if (_pixabayType == type && _viewMode == _PinViewMode.search && _similarStack.isEmpty) {
+      return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _pixabayType = type;
+      _viewMode = _PinViewMode.search;
+      _similarStack.clear();
+    });
+    if (_activeQuery.isNotEmpty) {
+      await _runSearch(_activeQuery);
+    } else {
+      await _loadRandomElements();
+    }
   }
 
   @override
@@ -249,7 +393,10 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
   Future<void> _runSearch(String query) async {
     final q = query.trim();
-    if (q.isEmpty) return;
+    if (q.isEmpty) {
+      if (_isPixabay) await _loadRandomElements();
+      return;
+    }
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
     ref.read(_historyProvider.notifier).addQuery(q);
@@ -257,6 +404,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       _viewMode = _PinViewMode.search;
       _similarStack.clear();
       _activeQuery = q;
+      _translatedQuery = null;
       _searchCtrl.text = q;
       _loading = true;
       _errorMsg = null;
@@ -271,11 +419,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       _pins = res.pins;
       _nextBookmark = res.nextBookmark;
       _errorMsg = res.error;
+      _translatedQuery = res.translatedQuery;
     });
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || _nextBookmark == null || _activeQuery.isEmpty) return;
+    if (_loadingMore || _nextBookmark == null) return;
+    if (_activeQuery.isEmpty && !_isPixabay) return;
     setState(() => _loadingMore = true);
     final res = await _serviceSearch(
       _activeQuery,
@@ -329,7 +479,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               fullResPath: localPath,
               name: pin.title.isNotEmpty
                   ? pin.title
-                  : (_isPicsart ? 'Picsart Sticker' : 'Pinterest Photo'),
+                  : (_isPicsart
+                      ? 'Picsart Sticker'
+                      : _isPixabay
+                          ? 'Pixabay Element'
+                          : 'Pinterest Photo'),
               width: dim.width,
               height: dim.height,
             );
@@ -424,6 +578,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }) {
     final primaryUrl = preferOriginal ? pin.origUrl : pin.thumbUrl;
     final fallbackUrl = preferOriginal ? pin.thumbUrl : pin.origUrl;
+    final transparentBg = _needsCheckerboard(pin);
     return Image.network(
       primaryUrl,
       fit: fit,
@@ -431,7 +586,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       loadingBuilder: (_, child, progress) {
         if (progress == null) return child;
         return Container(
-          color: _isPicsart ? Colors.transparent : AppColors.chipFill(isDark),
+          color: transparentBg ? Colors.transparent : AppColors.chipFill(isDark),
           child: const Center(
             child: SizedBox(
               width: 18,
@@ -448,8 +603,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
             fit: fit,
             headers: {'User-Agent': _userAgent},
             errorBuilder: (_, __, ___) => Container(
-              color:
-                  _isPicsart ? Colors.transparent : AppColors.chipFill(isDark),
+              color: transparentBg
+                  ? Colors.transparent
+                  : AppColors.chipFill(isDark),
               child: const Center(
                 child: Icon(Icons.broken_image_outlined, size: 28),
               ),
@@ -457,7 +613,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
           );
         }
         return Container(
-          color: _isPicsart ? Colors.transparent : AppColors.chipFill(isDark),
+          color: transparentBg ? Colors.transparent : AppColors.chipFill(isDark),
           child: const Center(
             child: Icon(Icons.broken_image_outlined, size: 28),
           ),
@@ -543,7 +699,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(18),
-                    child: _isPicsart
+                    child: _needsCheckerboard(pin)
                         ? CustomPaint(
                             painter: _StickerCheckerboardPainter(isDark: isDark),
                             child: Padding(
@@ -673,7 +829,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         label: Text(
                           _isPicsart
                               ? (s.isAr ? 'ستيكرات مشابهة' : 'Similar')
-                              : (s.isAr ? 'صور مشابهة' : 'Similar'),
+                              : _isPixabay
+                                  ? (s.isAr ? 'عناصر مشابهة' : 'Similar')
+                                  : (s.isAr ? 'صور مشابهة' : 'Similar'),
                           style: const TextStyle(
                               fontSize: 12, fontWeight: FontWeight.w700),
                         ),
@@ -740,7 +898,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     final searchHistory = ref.watch(_historyProvider);
     final quickTags = _isPicsart
         ? (s.isAr ? _picsartTagsAr : _picsartTagsEn)
-        : (s.isAr ? _quickTagsAr : _quickTagsEn);
+        : _isPixabay
+            ? (s.isAr ? _pixabayTagsAr : _pixabayTagsEn)
+            : (s.isAr ? _quickTagsAr : _quickTagsEn);
 
     final bool inSimilarMode = _similarStack.isNotEmpty;
     final List<PinterestPin> displayPins = _viewMode == _PinViewMode.favorites
@@ -795,7 +955,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                       child: Icon(
                         _isPicsart
                             ? Icons.auto_awesome_rounded
-                            : Icons.image_search_rounded,
+                            : _isPixabay
+                                ? Icons.category_rounded
+                                : Icons.image_search_rounded,
                         size: 17,
                         color: Colors.white,
                       ),
@@ -806,7 +968,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                         inSimilarMode
                             ? (_isPicsart
                                 ? (s.isAr ? 'ستيكرات مشابهة' : 'Similar Stickers')
-                                : (s.isAr ? 'صور مشابهة' : 'Similar Photos'))
+                                : _isPixabay
+                                    ? (s.isAr ? 'عناصر مشابهة' : 'Similar Elements')
+                                    : (s.isAr ? 'صور مشابهة' : 'Similar Photos'))
                             : _viewMode == _PinViewMode.favorites
                                 ? (s.isAr
                                     ? 'المفضلة (${favorites.length})'
@@ -819,9 +983,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                         ? (s.isAr
                                             ? 'بحث ستيكرات Picsart'
                                             : 'Picsart Stickers')
-                                        : (s.isAr
-                                            ? 'بحث صور Pinterest'
-                                            : 'Pinterest Search'),
+                                        : _isPixabay
+                                            ? (s.isAr
+                                                ? 'العناصر'
+                                                : 'Elements')
+                                            : (s.isAr
+                                                ? 'بحث صور Pinterest'
+                                                : 'Pinterest Search'),
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 15.5,
@@ -968,9 +1136,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                 ? (s.isAr
                                     ? 'ابحث عن ستيكرات، ملصقات، زخارف...'
                                     : 'Search transparent stickers, icons...')
-                                : (s.isAr
-                                    ? 'ابحث عن صور، خلفيات، عناصر...'
-                                    : 'Search photos, backgrounds, ideas...'),
+                                : _isPixabay
+                                    ? (s.isAr
+                                        ? 'ابحث بالعربي أو الإنجليزي عن عناصر، رسومات، أيقونات...'
+                                        : 'Search elements, illustrations, icons, photos...')
+                                    : (s.isAr
+                                        ? 'ابحث عن صور، خلفيات، عناصر...'
+                                        : 'Search photos, backgrounds, ideas...'),
                             hintStyle: TextStyle(
                               fontSize: 13,
                               color: AppColors.textMuted(isDark),
@@ -986,7 +1158,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                         size: 18),
                                     onPressed: () {
                                       _searchCtrl.clear();
-                                      setState(() {});
+                                      if (_isPixabay) {
+                                        _loadRandomElements();
+                                      } else {
+                                        setState(() {});
+                                      }
                                     },
                                   )
                                 : null,
@@ -1023,6 +1199,164 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                 ),
 
                 const SizedBox(height: 10),
+
+                // ---- PIXABAY CATEGORY TABS (All / Illustrations / Icons / Photos + Local Shapes/Library) ----
+                if (_isPixabay &&
+                    _viewMode == _PinViewMode.search &&
+                    !inSimilarMode) ...[
+                  SizedBox(
+                    height: 34,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final entry in [
+                          ('all', s.isAr ? 'الكل' : 'All', Icons.apps_rounded),
+                          (
+                            'illustration',
+                            s.isAr ? 'رسومات' : 'Illustrations',
+                            Icons.brush_rounded
+                          ),
+                          (
+                            'vector',
+                            s.isAr ? 'أيقونات' : 'Icons',
+                            Icons.interests_rounded
+                          ),
+                          (
+                            'photo',
+                            s.isAr ? 'صور' : 'Photos',
+                            Icons.photo_outlined
+                          ),
+                        ])
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 7),
+                            child: GestureDetector(
+                              onTap: () => _selectPixabayType(entry.$1),
+                              child: Container(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  gradient: _pixabayType == entry.$1
+                                      ? AppColors.primaryGradient
+                                      : null,
+                                  color: _pixabayType == entry.$1
+                                      ? null
+                                      : AppColors.chipFill(isDark),
+                                  borderRadius: BorderRadius.circular(99),
+                                  border: Border.all(
+                                    color: _pixabayType == entry.$1
+                                        ? AppColors.primaryViolet
+                                        : AppColors.borderSubtle(isDark),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      entry.$3,
+                                      size: 14,
+                                      color: _pixabayType == entry.$1
+                                          ? Colors.white
+                                          : AppColors.primaryViolet,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      entry.$2,
+                                      style: TextStyle(
+                                        fontSize: 11.8,
+                                        fontWeight: _pixabayType == entry.$1
+                                            ? FontWeight.w800
+                                            : FontWeight.w700,
+                                        color: _pixabayType == entry.$1
+                                            ? Colors.white
+                                            : AppColors.textPrimary(isDark),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (widget.onOpenLocalShapes != null)
+                          GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              widget.onOpenLocalShapes!();
+                            },
+                            child: Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryViolet
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: AppColors.primaryViolet
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    size: 14,
+                                    color: AppColors.primaryViolet,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    s.isAr ? 'أشكال ومكتبتي' : 'Shapes & Mine',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.primaryViolet,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (_translatedQuery != null && _activeQuery.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryViolet.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.translate_rounded,
+                            size: 13,
+                            color: AppColors.primaryViolet,
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              s.isAr
+                                  ? 'مترجمة من «$_activeQuery» إلى «$_translatedQuery»'
+                                  : 'Translated "$_activeQuery" → "$_translatedQuery"',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primaryViolet,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                ],
 
                 // ---- RECENT SEARCH HISTORY CHIPS (with 1-tap search + delete + clear all) ----
                 if (searchHistory.isNotEmpty &&
@@ -1192,16 +1526,28 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                   ? (s.isAr
                                       ? 'جاري جلب ستيكرات مشابهة...'
                                       : 'Finding similar stickers...')
-                                  : (s.isAr
-                                      ? 'جاري جلب صور مشابهة...'
-                                      : 'Finding similar photos...'))
+                                  : _isPixabay
+                                      ? (s.isAr
+                                          ? 'جاري جلب عناصر مشابهة...'
+                                          : 'Finding similar elements...')
+                                      : (s.isAr
+                                          ? 'جاري جلب صور مشابهة...'
+                                          : 'Finding similar photos...'))
                               : (_isPicsart
                                   ? (s.isAr
                                       ? 'جاري البحث في Picsart...'
                                       : 'Searching Picsart...')
-                                  : (s.isAr
-                                      ? 'جاري البحث في Pinterest...'
-                                      : 'Searching Pinterest...')),
+                                  : _isPixabay
+                                      ? (_activeQuery.isEmpty
+                                          ? (s.isAr
+                                              ? 'جاري تجهيز عناصر متنوعة...'
+                                              : 'Loading curated elements...')
+                                          : (s.isAr
+                                              ? 'جاري البحث في العناصر...'
+                                              : 'Searching elements...'))
+                                      : (s.isAr
+                                          ? 'جاري البحث في Pinterest...'
+                                          : 'Searching Pinterest...')),
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -1216,6 +1562,58 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     : CustomScrollView(
                         controller: _scrollCtrl,
                         slivers: [
+                          if (_isPixabay &&
+                              _activeQuery.isEmpty &&
+                              _viewMode == _PinViewMode.search &&
+                              !inSimilarMode)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        s.isAr
+                                            ? 'عناصر مقترحة عشوائياً • اضغط على أي عنصر لإضافته للتصميم'
+                                            : 'Curated random elements • Tap any element to add',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textMuted(isDark),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    GestureDetector(
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        _loadRandomElements();
+                                      },
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.shuffle_rounded,
+                                            size: 14,
+                                            color: AppColors.primaryViolet,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            s.isAr ? 'تبديل' : 'Shuffle',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppColors.primaryViolet,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           if (_activeQuery.isNotEmpty &&
                               _viewMode == _PinViewMode.search &&
                               !inSimilarMode)
@@ -1228,9 +1626,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                       ? (s.isAr
                                           ? '${displayPins.length} ستيكر لـ «$_activeQuery» • اضغط على أي ستيكر لإضافته للتصميم'
                                           : '${displayPins.length} stickers for "$_activeQuery" • Tap any sticker to use')
-                                      : (s.isAr
-                                          ? '${displayPins.length} نتيجة لـ «$_activeQuery» • اضغط على أي صورة لإضافتها للتصميم'
-                                          : '${displayPins.length} results for "$_activeQuery" • Tap any photo to use'),
+                                      : _isPixabay
+                                          ? (s.isAr
+                                              ? '${displayPins.length} عنصر لـ «$_activeQuery» • اضغط على أي عنصر لإضافته للتصميم'
+                                              : '${displayPins.length} elements for "$_activeQuery" • Tap any element to use')
+                                          : (s.isAr
+                                              ? '${displayPins.length} نتيجة لـ «$_activeQuery» • اضغط على أي صورة لإضافتها للتصميم'
+                                              : '${displayPins.length} results for "$_activeQuery" • Tap any photo to use'),
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
@@ -1310,9 +1712,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                             ? (s.isAr
                                                 ? 'كل الستيكرات التي استخدمتها في تصاميمك (${usedPins.length})'
                                                 : 'All stickers you used in designs (${usedPins.length})')
-                                            : (s.isAr
-                                                ? 'كل الصور التي استخدمتها في تصاميمك (${usedPins.length})'
-                                                : 'All photos you used in designs (${usedPins.length})'),
+                                            : _isPixabay
+                                                ? (s.isAr
+                                                    ? 'كل العناصر التي استخدمتها في تصاميمك (${usedPins.length})'
+                                                    : 'All elements you used in designs (${usedPins.length})')
+                                                : (s.isAr
+                                                    ? 'كل الصور التي استخدمتها في تصاميمك (${usedPins.length})'
+                                                    : 'All photos you used in designs (${usedPins.length})'),
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
@@ -1439,7 +1845,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               children: [
                 AspectRatio(
                   aspectRatio: _isPicsart ? 1.0 : pin.aspectRatio,
-                  child: _isPicsart
+                  child: _needsCheckerboard(pin)
                       ? CustomPaint(
                           painter: _StickerCheckerboardPainter(isDark: isDark),
                           child: Padding(
@@ -1577,9 +1983,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     ? (s.isAr
                         ? 'مفيش ستيكرات في المفضلة لسه — أي ستيكر تضيفه للمفضلة هيتحفظ على الهاتف ويشتغل بدون إنترنت'
                         : 'No favorite stickers yet — any sticker you favorite is saved locally on your phone for offline use')
-                    : (s.isAr
-                        ? 'مفيش صور في المفضلة لسه — أي صورة تضيفها للمفضلة هتتحفظ على الهاتف وتشتغل بدون إنترنت'
-                        : 'No favorites yet — any photo you favorite is saved locally on your phone for offline use'),
+                    : _isPixabay
+                        ? (s.isAr
+                            ? 'مفيش عناصر في المفضلة لسه — أي عنصر تضيفه للمفضلة هيتحفظ على الهاتف ويشتغل بدون إنترنت'
+                            : 'No favorite elements yet — any element you favorite is saved locally on your phone for offline use')
+                        : (s.isAr
+                            ? 'مفيش صور في المفضلة لسه — أي صورة تضيفها للمفضلة هتتحفظ على الهاتف وتشتغل بدون إنترنت'
+                            : 'No favorites yet — any photo you favorite is saved locally on your phone for offline use'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1607,9 +2017,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     ? (s.isAr
                         ? 'مفيش ستيكرات مستخدمة لسه — أي ستيكر تضيفه لتصميمك أو تحفظه هيظهر هنا كسجل سريع'
                         : 'No used stickers yet — any sticker you add to a design or save appears here as quick history')
-                    : (s.isAr
-                        ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا كسجل سريع'
-                        : 'No used photos yet — any photo you add to a design or save appears here as quick history'),
+                    : _isPixabay
+                        ? (s.isAr
+                            ? 'مفيش عناصر مستخدمة لسه — أي عنصر تضيفه لتصميمك أو تحفظه هيظهر هنا كسجل سريع'
+                            : 'No used elements yet — any element you add to a design or save appears here as quick history')
+                        : (s.isAr
+                            ? 'مفيش صور مستخدمة لسه — أي صورة تضيفها لتصميمك أو تحفظها هتظهر هنا كسجل سريع'
+                            : 'No used photos yet — any photo you add to a design or save appears here as quick history'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1637,9 +2051,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     ? (s.isAr
                         ? 'تعذر الاتصال بـ Picsart، تأكد من الإنترنت وحاول مرة أخرى'
                         : 'Could not reach Picsart — check your connection and retry')
-                    : (s.isAr
-                        ? 'تعذر الاتصال بـ Pinterest، تأكد من الإنترنت وحاول مرة أخرى'
-                        : 'Could not reach Pinterest — check your connection and retry'),
+                    : _isPixabay
+                        ? (s.isAr
+                            ? 'تعذر تحميل العناصر حالياً، تأكد من الإنترنت وحاول مرة أخرى'
+                            : 'Could not load elements right now — check your connection and retry')
+                        : (s.isAr
+                            ? 'تعذر الاتصال بـ Pinterest، تأكد من الإنترنت وحاول مرة أخرى'
+                            : 'Could not reach Pinterest — check your connection and retry'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1651,7 +2069,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               FilledButton(
                 onPressed: () {
                   _serviceResetSession();
-                  if (_activeQuery.isNotEmpty) _runSearch(_activeQuery);
+                  if (_activeQuery.isNotEmpty) {
+                    _runSearch(_activeQuery);
+                  } else if (_isPixabay) {
+                    _loadRandomElements();
+                  }
                 },
                 child: Text(s.isAr ? 'إعادة المحاولة' : 'Retry'),
               ),
@@ -1665,7 +2087,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
         child: Text(
           _isPicsart
               ? (s.isAr ? 'مفيش ستيكرات مشابهة متاحة' : 'No similar stickers found')
-              : (s.isAr ? 'مفيش صور مشابهة متاحة' : 'No similar photos found'),
+              : _isPixabay
+                  ? (s.isAr ? 'مفيش عناصر مشابهة متاحة' : 'No similar elements found')
+                  : (s.isAr ? 'مفيش صور مشابهة متاحة' : 'No similar photos found'),
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
@@ -1690,7 +2114,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
               child: Icon(
                 _isPicsart
                     ? Icons.auto_awesome_rounded
-                    : Icons.image_search_rounded,
+                    : _isPixabay
+                        ? Icons.category_rounded
+                        : Icons.image_search_rounded,
                 size: 34,
                 color: Colors.white,
               ),
@@ -1701,9 +2127,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   ? (s.isAr
                       ? 'ابحث عن ملايين ستيكرات Picsart الشفافة مباشرة'
                       : 'Search millions of transparent Picsart stickers right here')
-                  : (s.isAr
-                      ? 'ابحث عن ملايين الصور من Pinterest مباشرة'
-                      : 'Search millions of Pinterest photos right here'),
+                  : _isPixabay
+                      ? (s.isAr
+                          ? 'مفيش عناصر مطابقة للبحث في القسم ده'
+                          : 'No matching elements in this tab')
+                      : (s.isAr
+                          ? 'ابحث عن ملايين الصور من Pinterest مباشرة'
+                          : 'Search millions of Pinterest photos right here'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 15,
@@ -1717,9 +2147,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   ? (s.isAr
                       ? 'اكتب أي كلمة فوق أو اضغط على أي تصنيف لإضافة ملصقات PNG شفافة لتصميمك فورًا'
                       : 'Type any keyword above or tap a quick tag to drop transparent PNG stickers onto your canvas')
-                  : (s.isAr
-                      ? 'اكتب أي كلمة فوق أو اضغط على أي تصنيف لإضافة صور عالية الجودة لتصميمك فورًا'
-                      : 'Type any keyword above or tap a quick tag to drop high-res photos straight onto your canvas'),
+                  : _isPixabay
+                      ? (s.isAr
+                          ? 'جرب كلمة تانية أو بدّل بين الكل / رسومات / أيقونات / صور'
+                          : 'Try another keyword or switch between All / Illustrations / Icons / Photos')
+                      : (s.isAr
+                          ? 'اكتب أي كلمة فوق أو اضغط على أي تصنيف لإضافة صور عالية الجودة لتصميمك فورًا'
+                          : 'Type any keyword above or tap a quick tag to drop high-res photos straight onto your canvas'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.2,

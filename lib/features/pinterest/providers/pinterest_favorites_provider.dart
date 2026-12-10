@@ -5,9 +5,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/pinterest_pin.dart';
 import '../services/picsart_service.dart';
 import '../services/pinterest_service.dart';
+import '../services/pixabay_service.dart';
 
 /// Supported built-in online asset search sources.
-enum MediaSearchSource { pinterest, picsart }
+enum MediaSearchSource { pinterest, picsart, pixabay }
 
 /// Result returned when toggling a Favorite item.
 class FavoriteToggleResult {
@@ -28,19 +29,29 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
     _load();
   }
 
-  String get _boxName => source == MediaSearchSource.picsart
-      ? 'warda_picsart_favorites'
-      : 'warda_pin_favorites';
+  String get _boxName => switch (source) {
+        MediaSearchSource.picsart => 'warda_picsart_favorites',
+        MediaSearchSource.pixabay => 'warda_pixabay_favorites',
+        MediaSearchSource.pinterest => 'warda_pin_favorites',
+      };
 
-  Future<String> _downloadOffline(PinterestPin pin) =>
-      source == MediaSearchSource.picsart
-          ? PicsartService.downloadFavoriteOffline(pin)
-          : PinterestService.downloadFavoriteOffline(pin);
+  Future<String> _downloadOffline(PinterestPin pin) => switch (source) {
+        MediaSearchSource.picsart =>
+          PicsartService.downloadFavoriteOffline(pin),
+        MediaSearchSource.pixabay =>
+          PixabayService.downloadFavoriteOffline(pin),
+        MediaSearchSource.pinterest =>
+          PinterestService.downloadFavoriteOffline(pin),
+      };
 
-  Future<void> _deleteOffline(String? localPath) =>
-      source == MediaSearchSource.picsart
-          ? PicsartService.deleteFavoriteOfflineFile(localPath)
-          : PinterestService.deleteFavoriteOfflineFile(localPath);
+  Future<void> _deleteOffline(String? localPath) => switch (source) {
+        MediaSearchSource.picsart =>
+          PicsartService.deleteFavoriteOfflineFile(localPath),
+        MediaSearchSource.pixabay =>
+          PixabayService.deleteFavoriteOfflineFile(localPath),
+        MediaSearchSource.pinterest =>
+          PinterestService.deleteFavoriteOfflineFile(localPath),
+      };
 
   Future<Box<String>> _openBox() async {
     if (Hive.isBoxOpen(_boxName)) return Hive.box<String>(_boxName);
@@ -151,6 +162,11 @@ final picsartFavoritesProvider =
   (ref) => PinterestFavoritesNotifier(source: MediaSearchSource.picsart),
 );
 
+final pixabayFavoritesProvider =
+    StateNotifierProvider<PinterestFavoritesNotifier, List<PinterestPin>>(
+  (ref) => PinterestFavoritesNotifier(source: MediaSearchSource.pixabay),
+);
+
 /// Hive-backed history (links only, no offline files) of items the user
 /// inserted into a design or saved to gallery (most recent first, up to 80 items).
 class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
@@ -163,9 +179,11 @@ class PinterestUsedHistoryNotifier extends StateNotifier<List<PinterestPin>> {
     _load();
   }
 
-  String get _boxName => source == MediaSearchSource.picsart
-      ? 'warda_picsart_used_history'
-      : 'warda_pin_used_history';
+  String get _boxName => switch (source) {
+        MediaSearchSource.picsart => 'warda_picsart_used_history',
+        MediaSearchSource.pixabay => 'warda_pixabay_used_history',
+        MediaSearchSource.pinterest => 'warda_pin_used_history',
+      };
 
   Future<Box<String>> _openBox() async {
     if (Hive.isBoxOpen(_boxName)) return Hive.box<String>(_boxName);
@@ -230,6 +248,11 @@ final picsartUsedHistoryProvider =
   (ref) => PinterestUsedHistoryNotifier(source: MediaSearchSource.picsart),
 );
 
+final pixabayUsedHistoryProvider =
+    StateNotifierProvider<PinterestUsedHistoryNotifier, List<PinterestPin>>(
+  (ref) => PinterestUsedHistoryNotifier(source: MediaSearchSource.pixabay),
+);
+
 /// Permanent Hive-backed Search Query History (most recent first, up to 25).
 class PinterestSearchHistoryNotifier extends StateNotifier<List<String>> {
   final MediaSearchSource source;
@@ -241,9 +264,11 @@ class PinterestSearchHistoryNotifier extends StateNotifier<List<String>> {
     _load();
   }
 
-  String get _boxName => source == MediaSearchSource.picsart
-      ? 'warda_picsart_search_history'
-      : 'warda_pin_search_history';
+  String get _boxName => switch (source) {
+        MediaSearchSource.picsart => 'warda_picsart_search_history',
+        MediaSearchSource.pixabay => 'warda_pixabay_search_history',
+        MediaSearchSource.pinterest => 'warda_pin_search_history',
+      };
 
   Future<Box<String>> _openBox() async {
     if (Hive.isBoxOpen(_boxName)) return Hive.box<String>(_boxName);
@@ -298,4 +323,9 @@ final pinterestSearchHistoryProvider =
 final picsartSearchHistoryProvider =
     StateNotifierProvider<PinterestSearchHistoryNotifier, List<String>>(
   (ref) => PinterestSearchHistoryNotifier(source: MediaSearchSource.picsart),
+);
+
+final pixabaySearchHistoryProvider =
+    StateNotifierProvider<PinterestSearchHistoryNotifier, List<String>>(
+  (ref) => PinterestSearchHistoryNotifier(source: MediaSearchSource.pixabay),
 );

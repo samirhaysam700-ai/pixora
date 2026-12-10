@@ -7,6 +7,7 @@ import 'app.dart';
 import 'features/editor/providers/custom_fonts_provider.dart';
 import 'features/pinterest/services/picsart_service.dart';
 import 'features/pinterest/services/pinterest_service.dart';
+import 'features/pinterest/services/pixabay_service.dart';
 import 'features/projects/data/atomic_project_storage.dart';
 
 Future<void> main() async {
@@ -52,5 +53,6 @@ Future<void> _cleanupUnusedPinterestFiles() async {
     final referenced = buf.toString();
     await PinterestService.cleanupUnusedDesignFiles(referenced);
     await PicsartService.cleanupUnusedDesignFiles(referenced);
+    await PixabayService.cleanupUnusedDesignFiles(referenced);
   } catch (_) {}
 }
