@@ -856,18 +856,20 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
-    return Container(
-      width: box.width * canvasScale,
-      height: box.height * canvasScale,
-      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
-      alignment: Alignment.center,
-      decoration: layer.backgroundColor != null
-          ? BoxDecoration(
-              color: Color(layer.backgroundColor!),
-              borderRadius: BorderRadius.circular(12 * canvasScale),
-            )
-          : null,
-      child: textCore,
+    return MediaQuery.withNoTextScaling(
+      child: Container(
+        width: box.width * canvasScale,
+        constraints: BoxConstraints(minHeight: box.height * canvasScale),
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+        alignment: Alignment.center,
+        decoration: layer.backgroundColor != null
+            ? BoxDecoration(
+                color: Color(layer.backgroundColor!),
+                borderRadius: BorderRadius.circular(12 * canvasScale),
+              )
+            : null,
+        child: textCore,
+      ),
     );
   }
 }
@@ -887,7 +889,10 @@ Size measureTextLayerBox(
       (layer.text == null || layer.text!.isEmpty) ? 'اكتب نصك هنا' : layer.text!;
   final content = raw.endsWith('\n') ? '$raw\u200B' : raw;
   final double hPad = layer.backgroundColor != null ? 28.0 : 16.0;
-  final double vPad = layer.backgroundColor != null ? 16.0 : 12.0;
+  final double vPad = math.max(
+    layer.backgroundColor != null ? 18.0 : 14.0,
+    layer.fontSize * 0.26,
+  );
 
   final double targetW =
       (overrideWidth ?? layer.width).clamp(36.0, 1400.0).toDouble();

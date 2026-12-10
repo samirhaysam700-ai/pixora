@@ -2641,11 +2641,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               left: boxLeftInTotal,
               top: handlePadTop,
               width: box.width,
-              height: box.height,
+              height: isEditingThisText ? null : box.height,
               child: isEditingThisText
                   ? _buildInlineCanvasTextEditor(
                       layer: layer,
-                      scaleFactor: scaleFactor,
+                      boxWidth: box.width,
+                      boxMinHeight: box.height,
                       invZoom: invZoom,
                     )
                   : GestureDetector(
@@ -3143,24 +3144,28 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     );
   }
 
-  /// Direct on-canvas inline text editor (zero popup dialogs!):
-  /// Renders right inside the selected text layer at its exact font, size, color,
-  /// alignment, background pill, rotation, and scale — growing live as the user types!
+  /// Direct on-canvas inline text editor (zero popup dialogs, zero clipping!):
+  /// Computes exact on-screen font size directly (no nested Transform.scale crushing),
+  /// disables system text-scaling inflation and internal TextField scrolling, and lets
+  /// height expand freely so Arabic & Latin glyphs are NEVER clipped while typing!
   Widget _buildInlineCanvasTextEditor({
     required EditorLayer layer,
-    required double scaleFactor,
+    required double boxWidth,
+    required double boxMinHeight,
     required double invZoom,
   }) {
     final s = AppStrings.of(context);
     final notifier = ref.read(editorProvider.notifier);
     final rawBox = measureTextLayerBox(layer);
-    final double unscaledW = rawBox.width * scaleFactor;
-    final double unscaledH = rawBox.height * scaleFactor;
+    final double effectiveScale = boxWidth / math.max(1.0, rawBox.width);
+    final double scaledFontSize =
+        (layer.fontSize * effectiveScale).clamp(8.0, 260.0).toDouble();
     final double hPad =
-        (layer.backgroundColor != null ? 13.0 : 7.0) * scaleFactor;
-    final double vPad =
-        (layer.backgroundColor != null ? 7.0 : 5.0) * scaleFactor;
-    final double scaledFontSize = layer.fontSize * scaleFactor;
+        (layer.backgroundColor != null ? 13.0 : 7.0) * effectiveScale;
+    final double vPad = math.max(
+      (layer.backgroundColor != null ? 7.0 : 5.0) * effectiveScale,
+      scaledFontSize * 0.14,
+    );
 
     final currentText = layer.text ?? '';
     final TextDirection textDir = layer.isRtl == null
@@ -3181,20 +3186,20 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         Shadow(
           color: (fx == 'shadow' ? fxColor : Colors.black)
               .withValues(alpha: (0.35 + intensity * 0.55).clamp(0.0, 1.0)),
-          blurRadius: (4.0 + intensity * 16.0) * scaleFactor,
+          blurRadius: (4.0 + intensity * 16.0) * effectiveScale,
           offset: Offset(
-            (1.5 + intensity * 3.0) * scaleFactor,
-            (2.5 + intensity * 4.5) * scaleFactor,
+            (1.5 + intensity * 3.0) * effectiveScale,
+            (2.5 + intensity * 4.5) * effectiveScale,
           ),
         ),
       if (isNeon) ...[
         Shadow(
           color: fxColor.withValues(alpha: 0.95),
-          blurRadius: (4.0 + intensity * 6.0) * scaleFactor,
+          blurRadius: (4.0 + intensity * 6.0) * effectiveScale,
         ),
         Shadow(
           color: fxColor.withValues(alpha: 0.65),
-          blurRadius: (12.0 + intensity * 16.0) * scaleFactor,
+          blurRadius: (12.0 + intensity * 16.0) * effectiveScale,
         ),
       ],
     ];
@@ -3206,65 +3211,66 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       color: Color(layer.color),
       italic: layer.italic,
       underline: layer.underline,
-      letterSpacing: layer.letterSpacing * scaleFactor,
+      letterSpacing: layer.letterSpacing * effectiveScale,
       height: layer.lineHeight,
       shadows: shadows.isEmpty ? null : shadows,
     );
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: AppColors.primaryViolet,
-          width: 2.0 * invZoom,
+    return MediaQuery.withNoTextScaling(
+      child: Container(
+        width: boxWidth,
+        constraints: BoxConstraints(minHeight: boxMinHeight),
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: layer.backgroundColor != null
+              ? Color(layer.backgroundColor!)
+              : null,
+          border: Border.all(
+            color: AppColors.primaryViolet,
+            width: 2.0 * invZoom,
+          ),
+          borderRadius: BorderRadius.circular(
+            layer.backgroundColor != null ? 12 * effectiveScale : 6,
+          ),
         ),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Center(
-        child: Transform.scale(
-          scale: layer.scale,
-          alignment: Alignment.center,
-          child: Container(
-            width: unscaledW,
-            height: unscaledH,
-            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
-            alignment: Alignment.center,
-            decoration: layer.backgroundColor != null
-                ? BoxDecoration(
-                    color: Color(layer.backgroundColor!),
-                    borderRadius: BorderRadius.circular(12 * scaleFactor),
-                  )
-                : null,
-            child: TextField(
-              controller: _inlineTextController,
-              focusNode: _inlineTextFocusNode,
-              autofocus: true,
-              maxLines: null,
-              keyboardType: TextInputType.multiline,
-              textInputAction: TextInputAction.newline,
-              textAlign: layer.flutterTextAlign,
-              textDirection: textDir,
-              cursorColor: AppColors.primaryViolet,
-              cursorWidth: 2.2,
-              style: textStyle,
-              decoration: InputDecoration(
-                isCollapsed: true,
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
-                hintText: s.isAr ? 'اكتب نصك هنا...' : 'Type here...',
-                hintTextDirection: textDir,
-                hintStyle: textStyle.copyWith(
-                  color: Color(layer.color).withValues(alpha: 0.36),
-                ),
-              ),
-              onChanged: (val) {
-                notifier.updateLayer(
-                  layer.id,
-                  (l) => l.copyWith(text: val),
-                  commit: false,
-                );
-              },
+        child: TextField(
+          controller: _inlineTextController,
+          focusNode: _inlineTextFocusNode,
+          autofocus: true,
+          minLines: 1,
+          maxLines: null,
+          expands: false,
+          scrollPhysics: const NeverScrollableScrollPhysics(),
+          scrollPadding: EdgeInsets.zero,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          textAlign: layer.flutterTextAlign,
+          textAlignVertical: TextAlignVertical.center,
+          textDirection: textDir,
+          cursorColor: AppColors.primaryViolet,
+          cursorWidth: 2.2,
+          style: textStyle,
+          decoration: InputDecoration(
+            isDense: true,
+            isCollapsed: true,
+            border: InputBorder.none,
+            contentPadding: EdgeInsets.symmetric(
+              vertical: math.max(2.0, scaledFontSize * 0.08),
+            ),
+            hintText: s.isAr ? 'اكتب نصك هنا...' : 'Type here...',
+            hintTextDirection: textDir,
+            hintStyle: textStyle.copyWith(
+              color: Color(layer.color).withValues(alpha: 0.36),
             ),
           ),
+          onChanged: (val) {
+            notifier.updateLayer(
+              layer.id,
+              (l) => l.copyWith(text: val),
+              commit: false,
+            );
+          },
         ),
       ),
     );
