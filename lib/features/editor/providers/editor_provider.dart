@@ -1271,7 +1271,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   void setZoom(double zoom) {
-    state = state.copyWith(canvasZoom: zoom.clamp(0.4, 5.0));
+    state = state.copyWith(canvasZoom: zoom.clamp(1.0, 5.5));
   }
 
   void renameProject(String name) {

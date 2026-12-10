@@ -1116,28 +1116,35 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   final scenePt =
                       MatrixUtils.transformPoint(inv, _pinchStartCentroid);
                   final s0 = _pinchBaseMatrix.getMaxScaleOnAxis();
-                  final nextScale =
-                      (s0 * scaleDelta).clamp(0.38, 5.5).toDouble();
+                  final rawScale = s0 * scaleDelta;
+                  // Hard floor at 100% (1.0): artboard NEVER shrinks below default 100%!
+                  final nextScale = rawScale.clamp(1.0, 5.5).toDouble();
 
-                  final double minTx =
-                      math.min(0.0, viewW * 0.15 - nextScale * viewW);
-                  final double maxTx = math.max(viewW * 0.85, viewW - nextScale * viewW * 0.15);
-                  final double minTy =
-                      math.min(0.0, viewH * 0.15 - nextScale * viewH);
-                  final double maxTy = math.max(viewH * 0.85, viewH - nextScale * viewH * 0.15);
+                  if (nextScale <= 1.001) {
+                    _viewerController.value = Matrix4.identity();
+                  } else {
+                    final double minTx =
+                        math.min(0.0, viewW * 0.15 - nextScale * viewW);
+                    final double maxTx = math.max(
+                        viewW * 0.85, viewW - nextScale * viewW * 0.15);
+                    final double minTy =
+                        math.min(0.0, viewH * 0.15 - nextScale * viewH);
+                    final double maxTy = math.max(
+                        viewH * 0.85, viewH - nextScale * viewH * 0.15);
 
-                  final double tx = (centroid.dx - nextScale * scenePt.dx)
-                      .clamp(minTx, maxTx)
-                      .toDouble();
-                  final double ty = (centroid.dy - nextScale * scenePt.dy)
-                      .clamp(minTy, maxTy)
-                      .toDouble();
+                    final double tx = (centroid.dx - nextScale * scenePt.dx)
+                        .clamp(minTx, maxTx)
+                        .toDouble();
+                    final double ty = (centroid.dy - nextScale * scenePt.dy)
+                        .clamp(minTy, maxTy)
+                        .toDouble();
 
-                  _viewerController.value = Matrix4.identity()
-                    ..setEntry(0, 0, nextScale)
-                    ..setEntry(1, 1, nextScale)
-                    ..setEntry(0, 3, tx)
-                    ..setEntry(1, 3, ty);
+                    _viewerController.value = Matrix4.identity()
+                      ..setEntry(0, 0, nextScale)
+                      ..setEntry(1, 1, nextScale)
+                      ..setEntry(0, 3, tx)
+                      ..setEntry(1, 3, ty);
+                  }
 
                   // Throttle Riverpod zoom state sync so pinching never rebuilds all layers 60x/sec
                   if ((nextScale - ref.read(editorProvider).canvasZoom).abs() >=
@@ -1145,15 +1152,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     notifier.setZoom(nextScale);
                   }
 
-                  // Canva Pinch-In-and-Release to Pages Overview (smooth hysteresis so finger lift never cancels it!)
+                  // Pinching inward at 100% keeps the artboard locked at 100% and opens Pages Overview on release!
                   if (widget.onOpenPagesOverview != null &&
                       _interactionStartZoom <= 1.15) {
-                    final showHint = nextScale < 0.88;
+                    final showHint = rawScale < 0.88;
                     final ready = _pinchPagesReady
-                        ? nextScale <= 0.80
-                        : nextScale <= 0.68;
-                    if (ready && !_pinchPagesReady) {
-                    }
+                        ? rawScale <= 0.80
+                        : rawScale <= 0.68;
                     if (showHint != _showingPinchPagesHint ||
                         ready != _pinchPagesReady) {
                       setState(() {
@@ -1234,7 +1239,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     });
                   }
 
-                  if (zoom < 0.98) {
+                  if (zoom <= 1.02) {
                     _viewerController.value = Matrix4.identity();
                     notifier.setZoom(1.0);
                   } else {
