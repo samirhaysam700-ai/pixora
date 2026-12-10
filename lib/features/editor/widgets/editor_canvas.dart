@@ -79,8 +79,21 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   bool _pinchPagesReady = false;
   double _interactionStartZoom = 1.0;
 
-  // Canva-style horizontal page swipe state (1-finger swipe between pages at 100% zoom)
+  // Canva-style horizontal page swipe & zero-conflict raw multi-touch workspace zoom/pan state
+  final Map<int, Offset> _activeTouchMap = <int, Offset>{};
   int _activePointers = 0;
+  bool _multiTouchWorkspaceLatch = false;
+  bool _pinchZoomActive = false;
+  Matrix4 _pinchBaseMatrix = Matrix4.identity();
+  Offset _pinchStartCentroid = Offset.zero;
+  double _pinchStartSpan = 1.0;
+  Matrix4 _bgPanBaseMatrix = Matrix4.identity();
+  Offset _bgPanStartGlobal = Offset.zero;
+  Offset _swipeStartPos = Offset.zero;
+  Offset _swipePrevPos = Offset.zero;
+  int _swipeLastMs = 0;
+  double _swipeVelX = 0.0;
+  bool _swipeAxisDecided = false;
   double _pageSwipeOffsetX = 0.0;
   bool _isSwipingPage = false;
   int _pageEnterSlideDir = 0; // -1 or +1 for smooth glide-in after switching page
@@ -654,206 +667,367 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             final bool hasNextPage = curIdx < state.pageCount - 1;
 
             return Listener(
-              onPointerDown: (_) {
-                _activePointers++;
-                if (_activePointers >= 2 && (_isSwipingPage || _pageSwipeOffsetX != 0)) {
-                  setState(() {
-                    _isSwipingPage = false;
-                    _pageSwipeOffsetX = 0.0;
-                  });
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (e) {
+                _activeTouchMap[e.pointer] = e.localPosition;
+                _activePointers = _activeTouchMap.length;
+
+                if (_activeTouchMap.length == 1) {
+                  _swipeStartPos = e.localPosition;
+                  _swipePrevPos = e.localPosition;
+                  _swipeLastMs = e.timeStamp.inMilliseconds;
+                  _swipeVelX = 0.0;
+                  _swipeAxisDecided = false;
+                }
+
+                // 2+ fingers ANYWHERE -> immediately own pinch-zoom + 2-finger pan with ZERO Gesture Arena conflict!
+                if (_activeTouchMap.length >= 2 &&
+                    !isDrawMode &&
+                    !isInnerCropActive) {
+                  _multiTouchWorkspaceLatch = true;
+
+                  // Cancel any accidental 1-finger layer move / resize / rotate / page swipe cleanly
+                  if (_isMovingLayer && _multiBasePositions.isNotEmpty) {
+                    notifier.moveSelectedLayersBy(
+                      0.0,
+                      0.0,
+                      basePositions: _multiBasePositions,
+                      commit: false,
+                    );
+                  }
+                  if (_isMovingLayer ||
+                      _isResizingHandle ||
+                      _isRotatingHandle ||
+                      _isSwipingPage ||
+                      _pageSwipeOffsetX != 0.0 ||
+                      _showingPinchPagesHint ||
+                      _pinchPagesReady) {
+                    setState(() {
+                      _isMovingLayer = false;
+                      _isResizingHandle = false;
+                      _isRotatingHandle = false;
+                      _isSwipingPage = false;
+                      _pageSwipeOffsetX = 0.0;
+                      _showingPinchPagesHint = false;
+                      _pinchPagesReady = false;
+                    });
+                  }
+                  _clearSnapGuides();
+
+                  final pts = _activeTouchMap.values.take(2).toList();
+                  _pinchZoomActive = true;
+                  _pinchBaseMatrix = Matrix4.copy(_viewerController.value);
+                  _pinchStartCentroid = (pts[0] + pts[1]) * 0.5;
+                  _pinchStartSpan =
+                      math.max(12.0, (pts[0] - pts[1]).distance);
+                  _interactionStartZoom =
+                      _pinchBaseMatrix.getMaxScaleOnAxis();
                 }
               },
-              onPointerUp: (_) {
-                _activePointers = math.max(0, _activePointers - 1);
-              },
-              onPointerCancel: (_) {
-                _activePointers = math.max(0, _activePointers - 1);
-              },
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: canSwipePages
-                    ? (_) {
-                        if (_activePointers >= 2) return;
+              onPointerMove: (e) {
+                if (!_activeTouchMap.containsKey(e.pointer)) return;
+                _activeTouchMap[e.pointer] = e.localPosition;
+                _activePointers = _activeTouchMap.length;
+
+                // A. Silky 60-120fps 2-Finger Workspace Pinch-Zoom & Pan
+                if (_pinchZoomActive &&
+                    _activeTouchMap.length >= 2 &&
+                    !isDrawMode &&
+                    !isInnerCropActive) {
+                  final pts = _activeTouchMap.values.take(2).toList();
+                  final centroid = (pts[0] + pts[1]) * 0.5;
+                  final span = math.max(12.0, (pts[0] - pts[1]).distance);
+                  final scaleDelta = span / _pinchStartSpan;
+
+                  final inv = Matrix4.tryInvert(_pinchBaseMatrix);
+                  if (inv == null) return;
+                  final scenePt =
+                      MatrixUtils.transformPoint(inv, _pinchStartCentroid);
+                  final s0 = _pinchBaseMatrix.getMaxScaleOnAxis();
+                  final nextScale =
+                      (s0 * scaleDelta).clamp(0.38, 5.5).toDouble();
+
+                  final double minTx =
+                      math.min(0.0, viewW * 0.15 - nextScale * viewW);
+                  final double maxTx = math.max(viewW * 0.85, viewW - nextScale * viewW * 0.15);
+                  final double minTy =
+                      math.min(0.0, viewH * 0.15 - nextScale * viewH);
+                  final double maxTy = math.max(viewH * 0.85, viewH - nextScale * viewH * 0.15);
+
+                  final double tx = (centroid.dx - nextScale * scenePt.dx)
+                      .clamp(minTx, maxTx)
+                      .toDouble();
+                  final double ty = (centroid.dy - nextScale * scenePt.dy)
+                      .clamp(minTy, maxTy)
+                      .toDouble();
+
+                  _viewerController.value = Matrix4.identity()
+                    ..setEntry(0, 0, nextScale)
+                    ..setEntry(1, 1, nextScale)
+                    ..setEntry(0, 3, tx)
+                    ..setEntry(1, 3, ty);
+
+                  // Throttle Riverpod zoom state sync so pinching never rebuilds all layers 60x/sec
+                  if ((nextScale - ref.read(editorProvider).canvasZoom).abs() >=
+                      0.05) {
+                    notifier.setZoom(nextScale);
+                  }
+
+                  // Canva Pinch-In-and-Release to Pages Overview
+                  if (widget.onOpenPagesOverview != null &&
+                      _interactionStartZoom <= 1.08) {
+                    final showHint = nextScale < 0.86;
+                    final ready = nextScale <= 0.60;
+                    if (ready && !_pinchPagesReady) {
+                      HapticFeedback.mediumImpact();
+                    }
+                    if (showHint != _showingPinchPagesHint ||
+                        ready != _pinchPagesReady) {
+                      setState(() {
+                        _showingPinchPagesHint = showHint;
+                        _pinchPagesReady = ready;
+                      });
+                    }
+                  }
+                  return;
+                }
+
+                // B. Conflict-free 1-Finger Horizontal Page Swipe at 100% Zoom
+                if (_activeTouchMap.length == 1 &&
+                    !_multiTouchWorkspaceLatch &&
+                    canSwipePages) {
+                  final nowMs = e.timeStamp.inMilliseconds;
+                  final dt = math.max(1, nowMs - _swipeLastMs);
+                  final dxStep = e.localPosition.dx - _swipePrevPos.dx;
+                  _swipeVelX = (dxStep / dt) * 1000.0;
+                  _swipePrevPos = e.localPosition;
+                  _swipeLastMs = nowMs;
+
+                  if (!_swipeAxisDecided) {
+                    final totalDx = (e.localPosition.dx - _swipeStartPos.dx).abs();
+                    final totalDy = (e.localPosition.dy - _swipeStartPos.dy).abs();
+                    if (totalDx > 14.0 || totalDy > 14.0) {
+                      _swipeAxisDecided = true;
+                      if (totalDx > totalDy * 1.25) {
                         setState(() {
                           _isSwipingPage = true;
                           _pageSwipeOffsetX = 0.0;
                         });
                       }
-                    : null,
-                onHorizontalDragUpdate: canSwipePages
-                    ? (details) {
-                        if (!_isSwipingPage || _activePointers >= 2) return;
-                        final rawNext = _pageSwipeOffsetX + details.delta.dx;
-                        final goingNext = isRtl ? rawNext > 0 : rawNext < 0;
-                        final hasTarget = goingNext ? hasNextPage : hasPrevPage;
-                        // Full 1:1 follow when a target page exists; smooth rubber-band when at edge
-                        final factor = hasTarget ? 0.88 : 0.30;
-                        setState(() {
-                          _pageSwipeOffsetX =
-                              (_pageSwipeOffsetX + details.delta.dx * factor)
-                                  .clamp(-180.0, 180.0);
-                        });
-                      }
-                    : null,
-                onHorizontalDragEnd: canSwipePages
-                    ? (details) {
-                        if (!_isSwipingPage) return;
-                        final dx = _pageSwipeOffsetX;
-                        final vx = details.primaryVelocity ?? 0.0;
-                        final bool triggered = dx.abs() > 54.0 || vx.abs() > 380.0;
-                        final double dirSign = dx.abs() > 8.0 ? dx : vx;
-                        final bool goingNext =
-                            isRtl ? dirSign > 0 : dirSign < 0;
-
-                        if (triggered && goingNext && hasNextPage) {
-                          HapticFeedback.selectionClick();
-                          notifier.switchToPage(curIdx + 1);
-                          setState(() {
-                            _isSwipingPage = false;
-                            _pageSwipeOffsetX = 0.0;
-                            _pageEnterSlideDir = isRtl ? -1 : 1;
-                            _pageEnterAnimSeq++;
-                          });
-                        } else if (triggered && !goingNext && hasPrevPage) {
-                          HapticFeedback.selectionClick();
-                          notifier.switchToPage(curIdx - 1);
-                          setState(() {
-                            _isSwipingPage = false;
-                            _pageSwipeOffsetX = 0.0;
-                            _pageEnterSlideDir = isRtl ? 1 : -1;
-                            _pageEnterAnimSeq++;
-                          });
-                        } else if (goingNext && !hasNextPage && dx.abs() > 110.0) {
-                          // Deep Canva pull past the last page -> smoothly create & jump to a new page!
-                          HapticFeedback.mediumImpact();
-                          notifier.addBlankPage();
-                          setState(() {
-                            _isSwipingPage = false;
-                            _pageSwipeOffsetX = 0.0;
-                            _pageEnterSlideDir = isRtl ? -1 : 1;
-                            _pageEnterAnimSeq++;
-                          });
-                        } else {
-                          setState(() {
-                            _isSwipingPage = false;
-                            _pageSwipeOffsetX = 0.0;
-                          });
-                        }
-                      }
-                    : null,
-                onHorizontalDragCancel: canSwipePages
-                    ? () {
-                        if (_isSwipingPage || _pageSwipeOffsetX != 0.0) {
-                          setState(() {
-                            _isSwipingPage = false;
-                            _pageSwipeOffsetX = 0.0;
-                          });
-                        }
-                      }
-                    : null,
-                child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                TweenAnimationBuilder<double>(
-                  key: ValueKey('page_slide_$_pageEnterAnimSeq'),
-                  tween: Tween<double>(
-                    begin: _pageEnterSlideDir * 44.0,
-                    end: 0.0,
-                  ),
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  builder: (_, animDx, child) => Transform.translate(
-                    offset: Offset(_pageSwipeOffsetX + animDx, 0),
-                    child: child,
-                  ),
-                  child: InteractiveViewer(
-                  transformationController: _viewerController,
-                  panEnabled:
-                      !isDrawMode && !isInnerCropActive && state.canvasZoom > 1.05,
-                  scaleEnabled: !isDrawMode && !isInnerCropActive,
-                  minScale: 0.38,
-                  maxScale: 4.5,
-                  // Generous boundaryMargin so deep pinch-in works smoothly on every screen
-                  boundaryMargin: const EdgeInsets.all(520),
-                  onInteractionStart: (_) {
-                    _interactionStartZoom =
-                        _viewerController.value.getMaxScaleOnAxis();
-                    if (_showingPinchPagesHint || _pinchPagesReady) {
-                      setState(() {
-                        _showingPinchPagesHint = false;
-                        _pinchPagesReady = false;
-                      });
                     }
-                  },
-                  onInteractionUpdate: (_) {
-                    final zoom = _viewerController.value.getMaxScaleOnAxis();
+                  } else if (_isSwipingPage) {
+                    final rawNext = _pageSwipeOffsetX + dxStep;
+                    final goingNext = isRtl ? rawNext > 0 : rawNext < 0;
+                    final hasTarget = goingNext ? hasNextPage : hasPrevPage;
+                    final factor = hasTarget ? 0.88 : 0.30;
+                    setState(() {
+                      _pageSwipeOffsetX =
+                          (_pageSwipeOffsetX + dxStep * factor)
+                              .clamp(-180.0, 180.0);
+                    });
+                  }
+                }
+              },
+              onPointerUp: (e) {
+                _activeTouchMap.remove(e.pointer);
+                _activePointers = _activeTouchMap.length;
+
+                // Finish 2-finger pinch-zoom cleanly
+                if (_pinchZoomActive && _activeTouchMap.length < 2) {
+                  _pinchZoomActive = false;
+                  final zoom = _viewerController.value.getMaxScaleOnAxis();
+                  final shouldOpenPages = _pinchPagesReady &&
+                      zoom <= 0.60 &&
+                      _interactionStartZoom <= 1.08 &&
+                      widget.onOpenPagesOverview != null &&
+                      !isDrawMode &&
+                      !isInnerCropActive;
+
+                  if (_showingPinchPagesHint || _pinchPagesReady) {
+                    setState(() {
+                      _showingPinchPagesHint = false;
+                      _pinchPagesReady = false;
+                    });
+                  }
+
+                  if (zoom < 0.98) {
+                    _viewerController.value = Matrix4.identity();
+                    notifier.setZoom(1.0);
+                  } else {
                     notifier.setZoom(zoom);
-                    // Flexible Canva Pinch-In-and-Release gesture:
-                    // Only arms if user started near normal zoom (<= 1.08) so zooming out
-                    // from a zoomed-in canvas NEVER accidentally opens Pages Overview!
-                    if (widget.onOpenPagesOverview != null &&
-                        !isDrawMode &&
-                        !isInnerCropActive &&
-                        _interactionStartZoom <= 1.08) {
-                      final showHint = zoom < 0.86;
-                      final ready = zoom <= 0.60;
-                      if (ready && !_pinchPagesReady) {
-                        HapticFeedback.mediumImpact();
-                      }
-                      if (showHint != _showingPinchPagesHint ||
-                          ready != _pinchPagesReady) {
-                        setState(() {
-                          _showingPinchPagesHint = showHint;
-                          _pinchPagesReady = ready;
-                        });
-                      }
-                    }
-                  },
-                  onInteractionEnd: (_) {
-                    final zoom = _viewerController.value.getMaxScaleOnAxis();
-                    final shouldOpenPages = _pinchPagesReady &&
-                        zoom <= 0.60 &&
-                        _interactionStartZoom <= 1.08 &&
-                        widget.onOpenPagesOverview != null &&
-                        !isDrawMode &&
-                        !isInnerCropActive;
+                  }
 
-                    if (_showingPinchPagesHint || _pinchPagesReady) {
-                      setState(() {
-                        _showingPinchPagesHint = false;
-                        _pinchPagesReady = false;
-                      });
-                    }
+                  if (shouldOpenPages) {
+                    HapticFeedback.lightImpact();
+                    widget.onOpenPagesOverview!.call();
+                  }
+                }
 
-                    // Snap cleanly back to 100% whenever below normal zoom
-                    if (zoom < 0.98) {
-                      _viewerController.value = Matrix4.identity();
-                      notifier.setZoom(1.0);
-                    }
+                // Finish 1-finger page swipe cleanly
+                if (_isSwipingPage && _activeTouchMap.isEmpty) {
+                  final dx = _pageSwipeOffsetX;
+                  final vx = _swipeVelX;
+                  final bool triggered = dx.abs() > 54.0 || vx.abs() > 380.0;
+                  final double dirSign = dx.abs() > 8.0 ? dx : vx;
+                  final bool goingNext = isRtl ? dirSign > 0 : dirSign < 0;
 
-                    // Open Pages Overview ONLY when user releases fingers after pulling deeply!
-                    if (shouldOpenPages) {
-                      HapticFeedback.lightImpact();
-                      widget.onOpenPagesOverview!.call();
-                    }
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () {
-                      if (isInnerCropActive) {
-                        notifier.exitInnerCrop();
-                      } else if (!isDrawMode && state.selectedLayerId != null) {
-                        notifier.selectLayer(null);
-                      }
-                    },
-                    child: SizedBox(
-                      width: viewW,
-                      height: viewH,
-                      child: Center(child: stage),
+                  if (triggered && goingNext && hasNextPage) {
+                    HapticFeedback.selectionClick();
+                    notifier.switchToPage(curIdx + 1);
+                    setState(() {
+                      _isSwipingPage = false;
+                      _pageSwipeOffsetX = 0.0;
+                      _pageEnterSlideDir = isRtl ? -1 : 1;
+                      _pageEnterAnimSeq++;
+                    });
+                  } else if (triggered && !goingNext && hasPrevPage) {
+                    HapticFeedback.selectionClick();
+                    notifier.switchToPage(curIdx - 1);
+                    setState(() {
+                      _isSwipingPage = false;
+                      _pageSwipeOffsetX = 0.0;
+                      _pageEnterSlideDir = isRtl ? 1 : -1;
+                      _pageEnterAnimSeq++;
+                    });
+                  } else if (goingNext && !hasNextPage && dx.abs() > 110.0) {
+                    HapticFeedback.mediumImpact();
+                    notifier.addBlankPage();
+                    setState(() {
+                      _isSwipingPage = false;
+                      _pageSwipeOffsetX = 0.0;
+                      _pageEnterSlideDir = isRtl ? -1 : 1;
+                      _pageEnterAnimSeq++;
+                    });
+                  } else {
+                    setState(() {
+                      _isSwipingPage = false;
+                      _pageSwipeOffsetX = 0.0;
+                    });
+                  }
+                }
+
+                if (_activeTouchMap.isEmpty) {
+                  _multiTouchWorkspaceLatch = false;
+                }
+              },
+              onPointerCancel: (e) {
+                _activeTouchMap.remove(e.pointer);
+                _activePointers = _activeTouchMap.length;
+                if (_activeTouchMap.length < 2) {
+                  _pinchZoomActive = false;
+                  final zoom = _viewerController.value.getMaxScaleOnAxis();
+                  if (zoom < 0.98) {
+                    _viewerController.value = Matrix4.identity();
+                    notifier.setZoom(1.0);
+                  } else {
+                    notifier.setZoom(zoom);
+                  }
+                }
+                if (_activeTouchMap.isEmpty) {
+                  _multiTouchWorkspaceLatch = false;
+                  if (_isSwipingPage ||
+                      _pageSwipeOffsetX != 0.0 ||
+                      _showingPinchPagesHint ||
+                      _pinchPagesReady) {
+                    setState(() {
+                      _isSwipingPage = false;
+                      _pageSwipeOffsetX = 0.0;
+                      _showingPinchPagesHint = false;
+                      _pinchPagesReady = false;
+                    });
+                  }
+                }
+              },
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  TweenAnimationBuilder<double>(
+                    key: ValueKey('page_slide_$_pageEnterAnimSeq'),
+                    tween: Tween<double>(
+                      begin: _pageEnterSlideDir * 44.0,
+                      end: 0.0,
+                    ),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, animDx, child) => Transform.translate(
+                      offset: Offset(_pageSwipeOffsetX + animDx, 0),
+                      child: child,
+                    ),
+                    child: ClipRect(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () {
+                          if (isInnerCropActive) {
+                            notifier.exitInnerCrop();
+                          } else if (!isDrawMode &&
+                              state.selectedLayerId != null) {
+                            notifier.selectLayer(null);
+                          }
+                        },
+                        // 1-finger pan on empty workspace whenever zoomed in (> 102%)
+                        onPanStart: (!isDrawMode && !isInnerCropActive)
+                            ? (d) {
+                                if (_multiTouchWorkspaceLatch ||
+                                    _activePointers >= 2) {
+                                  return;
+                                }
+                                _bgPanBaseMatrix =
+                                    Matrix4.copy(_viewerController.value);
+                                _bgPanStartGlobal = d.globalPosition;
+                              }
+                            : null,
+                        onPanUpdate: (!isDrawMode && !isInnerCropActive)
+                            ? (d) {
+                                if (_multiTouchWorkspaceLatch ||
+                                    _activePointers >= 2) {
+                                  return;
+                                }
+                                final sc =
+                                    _bgPanBaseMatrix.getMaxScaleOnAxis();
+                                if (sc <= 1.02) return;
+                                final delta =
+                                    d.globalPosition - _bgPanStartGlobal;
+                                final minTx =
+                                    math.min(0.0, viewW * 0.15 - sc * viewW);
+                                final maxTx = math.max(
+                                    viewW * 0.85, viewW - sc * viewW * 0.15);
+                                final minTy =
+                                    math.min(0.0, viewH * 0.15 - sc * viewH);
+                                final maxTy = math.max(
+                                    viewH * 0.85, viewH - sc * viewH * 0.15);
+
+                                final tx = (_bgPanBaseMatrix.entry(0, 3) +
+                                        delta.dx)
+                                    .clamp(minTx, maxTx)
+                                    .toDouble();
+                                final ty = (_bgPanBaseMatrix.entry(1, 3) +
+                                        delta.dy)
+                                    .clamp(minTy, maxTy)
+                                    .toDouble();
+
+                                _viewerController.value = Matrix4.identity()
+                                  ..setEntry(0, 0, sc)
+                                  ..setEntry(1, 1, sc)
+                                  ..setEntry(0, 3, tx)
+                                  ..setEntry(1, 3, ty);
+                              }
+                            : null,
+                        child: ValueListenableBuilder<Matrix4>(
+                          valueListenable: _viewerController,
+                          child: SizedBox(
+                            width: viewW,
+                            height: viewH,
+                            child: Center(child: stage),
+                          ),
+                          builder: (_, matrix, child) => Transform(
+                            transform: matrix,
+                            alignment: Alignment.topLeft,
+                            child: child,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                ),
 
                 // Full-viewport Inner Photo Crop gesture layer:
                 // Lets the user pinch-to-zoom and drag the photo inside its frame
@@ -1241,7 +1415,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
               ],
             ),
-              ),
             );
           },
         ),
@@ -1759,7 +1932,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         (1.0 / math.max(1.0, state.canvasZoom)).clamp(0.28, 1.0).toDouble();
 
     void startGroupMove(Offset globalPos) {
-      if (allLocked) return;
+      if (allLocked || _multiTouchWorkspaceLatch || _activePointers >= 2) return;
       HapticFeedback.lightImpact();
       setState(() => _isMovingLayer = true);
       notifier.beginTransientEdit();
@@ -1774,7 +1947,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     }
 
     void updateGroupMove(Offset globalPos) {
-      if (allLocked) return;
+      if (allLocked ||
+          !_isMovingLayer ||
+          _multiTouchWorkspaceLatch ||
+          _activePointers >= 2) {
+        return;
+      }
       final zoom =
           _viewerController.value.getMaxScaleOnAxis().clamp(0.4, 5.0);
       final delta = (globalPos - _startFocal) / zoom;
@@ -1900,7 +2078,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               ),
             ),
 
-            // Bottom Group Rotate (↻) + Remote Move (✥) Handles
+            // Bottom Group Remote Move (✥) + Rotate (↻) Handles (SWAPPED: Move first, Rotate second!)
             Positioned(
               left: totalW / 2 - 54,
               top: handlePadTop + boxH + 14 * invZoom,
@@ -1910,11 +2088,56 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Group Rotate Handle
+                    // Group Remote Move Handle (Swapped into Rotate's old spot!)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanStart: (d) => startGroupMove(d.globalPosition),
+                      onPanUpdate: (d) => updateGroupMove(d.globalPosition),
+                      onPanEnd: (_) => endGroupMove(),
+                      onPanCancel: () {
+                        if (_isMovingLayer) {
+                          setState(() => _isMovingLayer = false);
+                        }
+                        _clearSnapGuides();
+                      },
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.lightBorder,
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.open_with_rounded,
+                            size: 18,
+                            color: AppColors.lightText,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Group Rotate Handle (Swapped into Move's old spot!)
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
+                        if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
                         HapticFeedback.selectionClick();
                         notifier.beginTransientEdit();
                         setState(() => _isRotatingHandle = true);
@@ -1937,6 +2160,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         };
                       },
                       onPanUpdate: (details) {
+                        if (!_isRotatingHandle ||
+                            _multiTouchWorkspaceLatch ||
+                            _activePointers >= 2) {
+                          return;
+                        }
                         final v = details.globalPosition - _layerGlobalCenter;
                         final curAngle = math.atan2(v.dy, v.dx);
                         double deltaAngle = curAngle - _handleStartAngle;
@@ -2005,50 +2233,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    // Group Remote Move Handle
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      dragStartBehavior: DragStartBehavior.down,
-                      onPanStart: (d) => startGroupMove(d.globalPosition),
-                      onPanUpdate: (d) => updateGroupMove(d.globalPosition),
-                      onPanEnd: (_) => endGroupMove(),
-                      onPanCancel: () {
-                        if (_isMovingLayer) {
-                          setState(() => _isMovingLayer = false);
-                        }
-                        _clearSnapGuides();
-                      },
-                      child: Container(
-                        width: 50,
-                        height: 50,
-                        alignment: Alignment.center,
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: AppColors.lightBorder,
-                              width: 1.2,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.16),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.open_with_rounded,
-                            size: 18,
-                            color: AppColors.lightText,
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -2071,6 +2255,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
       onPanStart: (details) {
+        if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
@@ -2095,6 +2280,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         };
       },
       onPanUpdate: (details) {
+        if (!_isResizingHandle ||
+            _multiTouchWorkspaceLatch ||
+            _activePointers >= 2) {
+          return;
+        }
         final dist = math.max(
           18.0,
           (details.globalPosition - _cornerAnchorGlobalPx).distance,
@@ -2235,7 +2425,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 onPanStart: isInnerCrop
                     ? null
                     : (details) {
-                        if (layer.locked) return;
+                        if (layer.locked ||
+                            _multiTouchWorkspaceLatch ||
+                            _activePointers >= 2) {
+                          return;
+                        }
                         setState(() => _isMovingLayer = true);
                         notifier.beginTransientEdit();
                         _startFocal = details.globalPosition;
@@ -2249,10 +2443,15 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 onPanUpdate: isInnerCrop
                     ? null
                     : (details) {
-                        if (layer.locked) return;
+                        if (layer.locked ||
+                            !_isMovingLayer ||
+                            _multiTouchWorkspaceLatch ||
+                            _activePointers >= 2) {
+                          return;
+                        }
                         final zoom = _viewerController.value
                             .getMaxScaleOnAxis()
-                            .clamp(0.4, 5.0);
+                            .clamp(0.4, 5.5);
                         final delta = (details.globalPosition - _startFocal) / zoom;
                         final snapped = _applyMagneticSnap(
                           state: ref.read(editorProvider),
@@ -2491,80 +2690,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Rotate Handle
+                    // CANVA-STYLE REMOTE MOVE HANDLE (✥ — Swapped into Rotate's old spot!)
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
-                        HapticFeedback.selectionClick();
-                        notifier.beginTransientEdit();
-                        setState(() => _isRotatingHandle = true);
-                        _layerGlobalCenter =
-                            _computeLayerGlobalCenter(layer, canvasSize);
-                        final v = details.globalPosition - _layerGlobalCenter;
-                        _handleStartAngle = math.atan2(v.dy, v.dx);
-                        _handleStartRotation = layer.rotation;
-                      },
-                      onPanUpdate: (details) {
-                        final v = details.globalPosition - _layerGlobalCenter;
-                        final currentAngle = math.atan2(v.dy, v.dx);
-                        double nextRot =
-                            _handleStartRotation + (currentAngle - _handleStartAngle);
-
-                        const snapStep = math.pi / 2;
-                        final nearest = (nextRot / snapStep).round() * snapStep;
-                        if ((nextRot - nearest).abs() < 0.06) {
-                          nextRot = nearest;
-                        }
-
-                        notifier.updateLayer(
-                          layer.id,
-                          (l) => l.copyWith(rotation: nextRot),
-                          commit: false,
-                        );
-                      },
-                      onPanEnd: (_) {
-                        setState(() => _isRotatingHandle = false);
-                        notifier.commitTransientEdit('Rotate Layer');
-                      },
-                      onPanCancel: () => setState(() => _isRotatingHandle = false),
-                      child: Container(
-                        width: 50,
-                        height: 50,
-                        alignment: Alignment.center,
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: AppColors.lightBorder,
-                              width: 1.2,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.16),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.sync_rounded,
-                            size: 18,
-                            color: AppColors.lightText,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // CANVA-STYLE REMOTE MOVE HANDLE (✥ — move from a distance!)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      dragStartBehavior: DragStartBehavior.down,
-                      onPanStart: (details) {
+                        if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
                         HapticFeedback.lightImpact();
                         setState(() => _isMovingLayer = true);
                         notifier.beginTransientEdit();
@@ -2577,9 +2708,14 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         };
                       },
                       onPanUpdate: (details) {
+                        if (!_isMovingLayer ||
+                            _multiTouchWorkspaceLatch ||
+                            _activePointers >= 2) {
+                          return;
+                        }
                         final zoom = _viewerController.value
                             .getMaxScaleOnAxis()
-                            .clamp(0.4, 5.0);
+                            .clamp(0.4, 5.5);
                         final delta = (details.globalPosition - _startFocal) / zoom;
                         final snapped = _applyMagneticSnap(
                           state: ref.read(editorProvider),
@@ -2648,6 +2784,81 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 8),
+
+                    // Rotate Handle (↻ — Swapped into Move's old spot!)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanStart: (details) {
+                        if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
+                        HapticFeedback.selectionClick();
+                        notifier.beginTransientEdit();
+                        setState(() => _isRotatingHandle = true);
+                        _layerGlobalCenter =
+                            _computeLayerGlobalCenter(layer, canvasSize);
+                        final v = details.globalPosition - _layerGlobalCenter;
+                        _handleStartAngle = math.atan2(v.dy, v.dx);
+                        _handleStartRotation = layer.rotation;
+                      },
+                      onPanUpdate: (details) {
+                        if (!_isRotatingHandle ||
+                            _multiTouchWorkspaceLatch ||
+                            _activePointers >= 2) {
+                          return;
+                        }
+                        final v = details.globalPosition - _layerGlobalCenter;
+                        final currentAngle = math.atan2(v.dy, v.dx);
+                        double nextRot =
+                            _handleStartRotation + (currentAngle - _handleStartAngle);
+
+                        const snapStep = math.pi / 2;
+                        final nearest = (nextRot / snapStep).round() * snapStep;
+                        if ((nextRot - nearest).abs() < 0.06) {
+                          nextRot = nearest;
+                        }
+
+                        notifier.updateLayer(
+                          layer.id,
+                          (l) => l.copyWith(rotation: nextRot),
+                          commit: false,
+                        );
+                      },
+                      onPanEnd: (_) {
+                        setState(() => _isRotatingHandle = false);
+                        notifier.commitTransientEdit('Rotate Layer');
+                      },
+                      onPanCancel: () => setState(() => _isRotatingHandle = false),
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.lightBorder,
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.sync_rounded,
+                            size: 18,
+                            color: AppColors.lightText,
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
                 ),
@@ -2671,6 +2882,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
       onPanStart: (d) {
+        if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
@@ -2712,8 +2924,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         }
       },
       onPanUpdate: (d) {
+        if (!_isResizingHandle ||
+            _multiTouchWorkspaceLatch ||
+            _activePointers >= 2) {
+          return;
+        }
         final zoom =
-            _viewerController.value.getMaxScaleOnAxis().clamp(0.4, 5.0).toDouble();
+            _viewerController.value.getMaxScaleOnAxis().clamp(0.4, 5.5).toDouble();
         final denom = math.max(0.25, scaleFactor * layer.scale);
         final rawDelta = (d.globalPosition - _edgeStartGlobalPos) / zoom;
         final cosInv = math.cos(-layer.rotation);
@@ -2987,6 +3204,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
       onPanStart: (details) {
+        if (_multiTouchWorkspaceLatch || _activePointers >= 2) return;
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
         setState(() => _isResizingHandle = true);
@@ -3021,6 +3239,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         _handleStartScale = layer.scale;
       },
       onPanUpdate: (details) {
+        if (!_isResizingHandle ||
+            _multiTouchWorkspaceLatch ||
+            _activePointers >= 2) {
+          return;
+        }
         final dist = math.max(
           16.0,
           (details.globalPosition - _cornerAnchorGlobalPx).distance,

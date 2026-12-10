@@ -1,11 +1,9 @@
 ### بالعربية
-- إضافة نظام **«ترميم الصور المطبوعة والوجوه AI ✨»** الكامل داخل استوديو تحسين الجودة HD:
-  - **تسطيح وتصحيح زاوية الصور المطبوعة (`4 زوايا`)**: يكتشف تلقائياً حدود أي صورة ورقية مصوّرة بالموبايل ويتيح سحب الزوايا الأربعة لتسطيحها تماماً مثل المسح الضوئي (Scanner) بدون أي ميل أو خلفية طاولة
-  - **ترميم الوجوه والملامح بالذكاء الاصطناعي (`GPEN-BFR AI` + `ML Kit Face`)**: يكتشف كل الوجوه في الصورة ويرمّم تفاصيل العيون والرموش والحواجب والابتسامة ونعومة البشرة بدقة استوديو (يُحمّل مرة واحدة ويعمل بعدها بدون نت!)
-  - **ترميم ألوان وإضاءة الصور المطبوعة**: يزيل وهج الورق والاصفرار والبهتان ويعيد البياض النقي والألوان الاستوديوية الزاهية مع الحفاظ على طبيعة البشرة، ومتوافق بالكامل مع شريط **«مدى التحسين 0%–100%»** ومقارنة قبل/بعد
+- إصلاح وتنعيم **تكبير وتصغير وتحريك صفحة العمل بالإصبعين** بالكامل:
+  - معالجة مشكلة التعليق أثناء التكبير بإزالة أي تعارض بين سحب الصفحات أو العناصر المحددة وتكبير اللوحة، ليعمل الزوم بالإصبعين بسلاسة فورية في أي مكان وعلى أي عنصر حتى `550%`
+- تبديل مكان **علامة التحريك (`✥`)** و**علامة التدوير (`↻`)** أسفل جميع العناصر والمجموعات لراحة أسرع أثناء التصميم
 
 ### English
-- Added full **Printed Photo & AI Face Restoration ✨** inside the AI HD Enhancer Studio:
-  - **4-Corner Perspective Straightener**: Auto-detects the edges of any photographed paper print with draggable corner handles to flatten tilted prints cleanly into a straight digital photo
-  - **AI Face Restoration (`GPEN-BFR-256` + ML Kit Face Detection)**: Restores razor-sharp eyes, eyelashes, eyebrows, smiles, and studio skin texture on every face in the photo (one-time download, 100% offline afterward)
-  - **Studio Print Color & Glare Revive**: Removes paper sheen, yellow cast, and dullness to restore bright pure whites and vibrant studio colors — fully compatible with the live **0%–100% Intensity Slider** and Before/After split view
+- Fixed & smoothed **Workspace Pinch-Zoom & Pan**:
+  - Eliminated gesture conflicts between horizontal page swiping / selected elements and 2-finger pinch-zoom so zooming & panning works smoothly anywhere up to `550%` with zero sticking
+- Swapped the **Move (`✥`)** and **Rotate (`↻`)** handle positions on all elements and groups
