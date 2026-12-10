@@ -4355,6 +4355,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             child: Container(color: Colors.black.withValues(alpha: 0.12)),
           ),
         );
+      case BackgroundType.starryNight:
+        return CustomPaint(
+          painter: StarryNightPainter(
+            baseColor: Color(bg.solidColor == 0xFFFFFFFF ? 0xFF06060A : bg.solidColor),
+          ),
+        );
     }
   }
 

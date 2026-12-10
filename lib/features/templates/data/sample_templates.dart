@@ -1,12 +1,15 @@
 import '../models/template_model.dart';
+import 'photo_frame_templates.dart';
 
-/// 20 JSON-defined starter templates across all categories.
+/// Starter templates + 11 Canva-inspired Empty Photo-Frame Poster Templates.
 /// Parsed directly from JSON maps so remote template feeds work identically.
 class SampleTemplates {
   SampleTemplates._();
 
-  static final List<TemplateModel> all =
-      _rawJsonTemplates.map(TemplateModel.fromJson).toList();
+  static final List<TemplateModel> all = [
+    ...PhotoFrameTemplates.all,
+    ..._rawJsonTemplates.map(TemplateModel.fromJson),
+  ];
 
   static final List<Map<String, dynamic>> _rawJsonTemplates = [
     // 1. Neon Sale IG Post

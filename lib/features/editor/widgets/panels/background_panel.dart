@@ -69,6 +69,18 @@ class BackgroundPanel extends ConsumerWidget {
               _chip(s.transparent, bg.type == BackgroundType.transparent, isDark, () {
                 notifier.setBackground(bg.copyWith(type: BackgroundType.transparent));
               }),
+              const SizedBox(width: 6),
+              _chip(
+                s.isAr ? 'سماء النجوم ✨' : 'Starry Night ✨',
+                bg.type == BackgroundType.starryNight,
+                isDark,
+                () {
+                  notifier.setBackground(bg.copyWith(
+                    type: BackgroundType.starryNight,
+                    solidColor: 0xFF06060A,
+                  ));
+                },
+              ),
             ],
           ),
         ),

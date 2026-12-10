@@ -262,27 +262,43 @@ class LayerContentWidget extends StatelessWidget {
       inner = Container(
         width: w,
         height: h,
-        color: hidePlaceholders ? Colors.transparent : const Color(0xFFEAEAF5),
+        decoration: hidePlaceholders
+            ? null
+            : const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFFECEAF8), Color(0xFFDDD8F3)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
         child: hidePlaceholders
             ? null
             : Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.add_photo_alternate_rounded,
-                      color: const Color(0xFF7C5CFF),
-                      size: (math.min(w, h) * 0.28).clamp(20.0, 40.0),
+                    Container(
+                      padding: EdgeInsets.all(
+                          (math.min(w, h) * 0.08).clamp(5.0, 12.0)),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.add_photo_alternate_rounded,
+                        color: const Color(0xFF7C3AED),
+                        size: (math.min(w, h) * 0.24).clamp(16.0, 34.0),
+                      ),
                     ),
-                    if (w > 78 && h > 64) ...[
-                      const SizedBox(height: 4),
-                      const Text(
+                    if (w > 64 && h > 56) ...[
+                      const SizedBox(height: 5),
+                      Text(
                         'اضغط لإضافة صورة',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF565672),
+                          fontSize: (w * 0.085).clamp(7.5, 11.5),
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF4C3A7A),
                         ),
                       ),
                     ],
@@ -1809,4 +1825,78 @@ class CheckerboardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CheckerboardPainter oldDelegate) => false;
+}
+
+/// Crisp resolution-independent starry night / stardust glitter background painter
+/// matching popular A3/A4 Arabic photo-collage posters (scales sharply to 300 DPI print!).
+class StarryNightPainter extends CustomPainter {
+  final Color baseColor;
+  final int seed;
+
+  const StarryNightPainter({
+    this.baseColor = const Color(0xFF06060A),
+    this.seed = 42,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    // Deep night base with subtle cosmic depth
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0.0, -0.15),
+          radius: 1.15,
+          colors: [
+            Color.lerp(baseColor, const Color(0xFF151522), 0.35)!,
+            baseColor,
+          ],
+        ).createShader(rect),
+    );
+
+    final rng = math.Random(seed);
+    final unit = math.min(size.width, size.height) / 360.0;
+    final starPaint = Paint()..style = PaintingStyle.fill;
+
+    // 260 crisp multi-size starlight speckles & subtle dust bokeh
+    for (int i = 0; i < 260; i++) {
+      final x = rng.nextDouble() * size.width;
+      final y = rng.nextDouble() * size.height;
+      final kind = rng.nextDouble();
+      if (kind < 0.72) {
+        // Fine stardust pinpoint
+        final r = (0.45 + rng.nextDouble() * 0.9) * unit;
+        starPaint.color =
+            Colors.white.withValues(alpha: 0.28 + rng.nextDouble() * 0.55);
+        canvas.drawCircle(Offset(x, y), r.clamp(0.4, 8.0), starPaint);
+      } else if (kind < 0.94) {
+        // Medium bright star with soft halo
+        final r = (1.1 + rng.nextDouble() * 1.3) * unit;
+        starPaint.color =
+            Colors.white.withValues(alpha: 0.14 + rng.nextDouble() * 0.14);
+        canvas.drawCircle(Offset(x, y), (r * 2.1).clamp(1.0, 16.0), starPaint);
+        starPaint.color =
+            Colors.white.withValues(alpha: 0.65 + rng.nextDouble() * 0.32);
+        canvas.drawCircle(Offset(x, y), r.clamp(0.7, 10.0), starPaint);
+      } else {
+        // Delicate 4-point sparkle glint
+        final r = (2.2 + rng.nextDouble() * 2.0) * unit;
+        starPaint.color =
+            Colors.white.withValues(alpha: 0.78 + rng.nextDouble() * 0.2);
+        final path = Path()
+          ..moveTo(x, y - r)
+          ..quadraticBezierTo(x, y, x + r, y)
+          ..quadraticBezierTo(x, y, x, y + r)
+          ..quadraticBezierTo(x, y, x - r, y)
+          ..quadraticBezierTo(x, y, x, y - r)
+          ..close();
+        canvas.drawPath(path, starPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant StarryNightPainter oldDelegate) =>
+      oldDelegate.baseColor != baseColor || oldDelegate.seed != seed;
 }

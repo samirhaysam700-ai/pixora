@@ -1,4 +1,4 @@
-enum BackgroundType { transparent, solid, gradient, image, blur }
+enum BackgroundType { transparent, solid, gradient, image, blur, starryNight }
 
 class BackgroundState {
   final BackgroundType type;

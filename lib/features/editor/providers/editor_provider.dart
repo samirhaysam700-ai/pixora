@@ -513,10 +513,23 @@ class EditorNotifier extends StateNotifier<EditorState> {
       return;
     }
 
-    int pathIdx = 0;
+    // Fill empty photo frames first; if more photos were picked, fill remaining frames in order!
+    final emptyIds = state.layers
+        .where((l) => l.isCollageCell && l.imagePath == null)
+        .map((l) => l.id)
+        .toList();
+    final targetIds = emptyIds.isNotEmpty
+        ? emptyIds
+        : state.layers.where((l) => l.isCollageCell).map((l) => l.id).toList();
+
+    final assigned = <String, String>{};
+    for (int i = 0; i < targetIds.length && i < imagePaths.length; i++) {
+      assigned[targetIds[i]] = imagePaths[i];
+    }
+
     final updated = state.layers.map((l) {
-      if (l.isCollageCell && pathIdx < imagePaths.length) {
-        final p = imagePaths[pathIdx++];
+      final p = assigned[l.id];
+      if (p != null) {
         return l.copyWith(
           imagePath: p,
           fullResImagePath: p,
@@ -578,12 +591,21 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   void applyTemplateToCurrent(TemplateModel template) {
-    final tplLayers = template.layers
-        .map((l) => l.copyWith(id: const Uuid().v4()))
-        .toList();
-
     // If current page already has content, insert template as a NEW page in this project!
     if (state.layers.isNotEmpty || state.strokes.isNotEmpty) {
+      final double curRefH = 360.0 / (state.canvasWidth / math.max(1, state.canvasHeight));
+      final double tplRefH = 360.0 / (template.width / math.max(1, template.height));
+      final double vScale = curRefH < tplRefH * 0.94 ? (curRefH / tplRefH) : 1.0;
+
+      final tplLayers = template.layers.map((l) {
+        return l.copyWith(
+          id: const Uuid().v4(),
+          width: l.width * vScale,
+          height: l.height * vScale,
+          fontSize: l.fontSize * vScale,
+        );
+      }).toList();
+
       final pages = state.resolvedPages;
       final newPage = EditorPage(
         id: const Uuid().v4(),
@@ -599,6 +621,10 @@ class EditorNotifier extends StateNotifier<EditorState> {
       );
       return;
     }
+
+    final tplLayers = template.layers
+        .map((l) => l.copyWith(id: const Uuid().v4()))
+        .toList();
 
     _commit(
       'Apply Template',

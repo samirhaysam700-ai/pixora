@@ -509,6 +509,12 @@ class _MiniPagePreview extends StatelessWidget {
         return const CustomPaint(painter: CheckerboardPainter());
       case BackgroundType.blur:
         return Container(color: Color(bg.solidColor));
+      case BackgroundType.starryNight:
+        return CustomPaint(
+          painter: StarryNightPainter(
+            baseColor: Color(bg.solidColor == 0xFFFFFFFF ? 0xFF06060A : bg.solidColor),
+          ),
+        );
     }
   }
 }

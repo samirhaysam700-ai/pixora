@@ -68,16 +68,19 @@ object BackgroundRemoverHelper {
     }
 
     /**
-     * Studio-Grade 1024x1024 ONNX ISNet Background Removal — exact inference pipeline
-     * from imgly/background-removal-js running natively on ARM64 Android!
-     * - Input:  [1, 3, 1024, 1024] Float32 BCHW normalized as (channel - 128) / 256
-     * - Output: [1, 1, 1024, 1024] Float32 alpha matte in [0.0, 1.0]
-     * - Resamples smoothly back to photo dimensions preserving fine hair/fur/product edges!
+     * Studio-Grade 1024x1024 ONNX Background Removal running natively on ARM64 Android!
+     * Supports BOTH:
+     * - `rmbg14` (BRIA RMBG-1.4 quantized 44 MB — sharpest hair, products & complex scenes):
+     *     Input:  (pixel / 255.0) - 0.5, Output: min-max normalized [0, 1] alpha matte
+     * - `isnet`  (imgly ISNet-quint8 44 MB — crisp general subject cutout):
+     *     Input:  (pixel - 128.0) / 256.0, Output: [0, 1] alpha matte
+     * Resamples smoothly back to photo dimensions preserving fine hair/fur/product edges!
      */
     fun segmentWithOnnxIsnet(
         imagePath: String,
         modelPath: String,
         maxDim: Int,
+        engineTag: String = "isnet",
         onSuccess: (SegmentOutcome) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -86,10 +89,11 @@ object BackgroundRemoverHelper {
             try {
                 val modelFile = File(modelPath)
                 if (!modelFile.exists() || modelFile.length() < 10 * 1024 * 1024) {
-                    onError("ISNet model file missing or incomplete")
+                    onError("ONNX model file missing or incomplete")
                     return@Thread
                 }
 
+                val isRmbg = engineTag == "rmbg14"
                 bitmap = decodeUprightBitmap(imagePath, maxDim)
                 val srcW = bitmap.width
                 val srcH = bitmap.height
@@ -100,18 +104,33 @@ object BackgroundRemoverHelper {
                 resized.getPixels(pixels, 0, ISNET_RES, 0, 0, ISNET_RES, ISNET_RES)
                 if (resized != bitmap) resized.recycle()
 
-                // Exact imgly BCHW normalization: mean=[128,128,128], std=[256,256,256]
+                // Exact model-specific BCHW normalization:
+                // - RMBG-1.4: (pixel / 255f) - 0.5f
+                // - ISNet:    (pixel - 128f) / 256f
                 val inputData = FloatArray(3 * stride)
                 val stride2 = stride * 2
-                val invStd = 1f / 256f
-                for (i in 0 until stride) {
-                    val px = pixels[i]
-                    val r = (px shr 16) and 0xFF
-                    val g = (px shr 8) and 0xFF
-                    val b = px and 0xFF
-                    inputData[i] = (r - 128f) * invStd
-                    inputData[i + stride] = (g - 128f) * invStd
-                    inputData[i + stride2] = (b - 128f) * invStd
+                if (isRmbg) {
+                    val inv255 = 1f / 255f
+                    for (i in 0 until stride) {
+                        val px = pixels[i]
+                        val r = (px shr 16) and 0xFF
+                        val g = (px shr 8) and 0xFF
+                        val b = px and 0xFF
+                        inputData[i] = r * inv255 - 0.5f
+                        inputData[i + stride] = g * inv255 - 0.5f
+                        inputData[i + stride2] = b * inv255 - 0.5f
+                    }
+                } else {
+                    val invStd = 1f / 256f
+                    for (i in 0 until stride) {
+                        val px = pixels[i]
+                        val r = (px shr 16) and 0xFF
+                        val g = (px shr 8) and 0xFF
+                        val b = px and 0xFF
+                        inputData[i] = (r - 128f) * invStd
+                        inputData[i + stride] = (g - 128f) * invStd
+                        inputData[i + stride2] = (b - 128f) * invStd
+                    }
                 }
 
                 val session = getOrCreateIsnetSession(modelPath)
@@ -127,6 +146,24 @@ object BackgroundRemoverHelper {
                         val buf = outTensor.floatBuffer
                         buf.rewind()
                         buf.get(outFloats, 0, min(stride, buf.remaining()))
+                    }
+                }
+
+                // Official BRIA RMBG-1.4 min-max matte normalization (handles logits or narrow ranges cleanly)
+                if (isRmbg) {
+                    var minV = Float.POSITIVE_INFINITY
+                    var maxV = Float.NEGATIVE_INFINITY
+                    for (i in 0 until stride) {
+                        val v = outFloats[i]
+                        if (v < minV) minV = v
+                        if (v > maxV) maxV = v
+                    }
+                    val span = maxV - minV
+                    if (span > 1e-5f) {
+                        val invSpan = 1f / span
+                        for (i in 0 until stride) {
+                            outFloats[i] = ((outFloats[i] - minV) * invSpan).coerceIn(0f, 1f)
+                        }
                     }
                 }
 
@@ -160,7 +197,7 @@ object BackgroundRemoverHelper {
                         val v = (top + (bot - top) * dy).coerceIn(0f, 1f)
                         var a = (v * 255f + 0.5f).toInt().coerceIn(0, 255)
                         // Gentle noise-floor cleanup while preserving soft anti-aliased hair & glass edges
-                        if (a < 6) a = 0 else if (a > 249) a = 255
+                        if (a < 8) a = 0 else if (a > 248) a = 255
                         outMask[outRow + x] = a.toByte()
                     }
                 }
@@ -172,14 +209,14 @@ object BackgroundRemoverHelper {
                         width = srcW,
                         height = srcH,
                         maskBytes = outMask,
-                        engineUsed = "isnet"
+                        engineUsed = engineTag
                     )
                 )
             } catch (e: Exception) {
                 try {
                     bitmap?.recycle()
                 } catch (_: Exception) {}
-                onError(e.message ?: "ISNet segmentation failed")
+                onError(e.message ?: "ONNX segmentation failed")
             }
         }.start()
     }

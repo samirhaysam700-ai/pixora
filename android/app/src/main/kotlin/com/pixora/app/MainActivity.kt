@@ -351,11 +351,12 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
-                    if (mode == "isnet" && !modelPath.isNullOrBlank()) {
+                    if ((mode == "isnet" || mode == "rmbg14") && !modelPath.isNullOrBlank()) {
                         BackgroundRemoverHelper.segmentWithOnnxIsnet(
                             imagePath = imagePath,
                             modelPath = modelPath,
                             maxDim = maxDim,
+                            engineTag = mode,
                             onSuccess = onSuccess,
                             onError = onError
                         )

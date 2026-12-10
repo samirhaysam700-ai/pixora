@@ -447,6 +447,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openGlobalOverlay(EditorTool.collage),
         ),
         BottomBarToolItem(
+          id: 'photo_templates',
+          label: s.isAr ? 'قوالب صور' : 'Templates',
+          icon: Icons.dashboard_customize_outlined,
+          active: state.activeTool == EditorTool.templates,
+          onTap: () => _openGlobalOverlay(EditorTool.templates),
+        ),
+        BottomBarToolItem(
           id: 'page_bg',
           label: s.toolBackground,
           icon: Icons.palette_outlined,

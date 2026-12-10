@@ -57,16 +57,33 @@ class BackgroundRemovalService {
       'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/';
   static const String _isnetModelKey = '/models/isnet_quint8';
   static const String _isnetFileName = 'isnet_quint8.onnx';
+
+  // BRIA RMBG-1.4 quantized 1024x1024 ONNX model (44.4 MB — sharpest hair, products & studio edges!)
+  static const String _rmbgUrl =
+      'https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model_quantized.onnx';
+  static const String _rmbgFileName = 'rmbg_1_4_q8.onnx';
+  static const int _rmbgExpectedSize = 44403226;
+
   static HttpClient? _activeModelClient;
   static bool _modelDownloadCancelled = false;
 
-  static Future<File> _isnetModelFile() async {
+  static Future<Directory> _modelsDir() async {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/warda_ai_models');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
+    return dir;
+  }
+
+  static Future<File> _isnetModelFile() async {
+    final dir = await _modelsDir();
     return File('${dir.path}/$_isnetFileName');
+  }
+
+  static Future<File> _rmbgModelFile() async {
+    final dir = await _modelsDir();
+    return File('${dir.path}/$_rmbgFileName');
   }
 
   /// Returns true if the 1024x1024 ISNet ONNX model is already cached permanently offline.
@@ -79,13 +96,105 @@ class BackgroundRemovalService {
     }
   }
 
-  /// Immediately aborts an active ISNet model download if the user exits Cutout Studio.
+  /// Returns true if the 1024x1024 BRIA RMBG-1.4 ONNX model is already cached permanently offline.
+  static Future<bool> isRmbgModelReady() async {
+    try {
+      final f = await _rmbgModelFile();
+      return await f.exists() && await f.length() > 40 * 1024 * 1024;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Immediately aborts an active ONNX model download if the user exits Cutout Studio.
   static void cancelModelDownload() {
     _modelDownloadCancelled = true;
     try {
       _activeModelClient?.close(force: true);
     } catch (_) {}
     _activeModelClient = null;
+  }
+
+  /// Downloads BRIA RMBG-1.4 quantized 1024x1024 ONNX (44.4 MB) once and stores
+  /// it permanently on device storage so every future studio cutout works 100% OFFLINE!
+  static Future<String> ensureRmbgModelDownloaded({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) async {
+    final target = await _rmbgModelFile();
+    if (await target.exists() && await target.length() > 40 * 1024 * 1024) {
+      return target.path;
+    }
+
+    _modelDownloadCancelled = false;
+    final tmpFile = File('${target.path}.tmp');
+    IOSink? sink;
+    HttpClient? client;
+
+    try {
+      client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 20)
+        ..idleTimeout = const Duration(seconds: 45);
+      _activeModelClient = client;
+
+      final req = await client.getUrl(Uri.parse(_rmbgUrl));
+      req.followRedirects = true;
+      req.maxRedirects = 8;
+      req.headers.set(HttpHeaders.userAgentHeader, 'WardaEditor-AI/2.23');
+      final resp = await req.close().timeout(const Duration(seconds: 45));
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        throw Exception('RMBG HTTP ${resp.statusCode}');
+      }
+
+      final expectedSize =
+          resp.contentLength > 10 * 1024 * 1024 ? resp.contentLength : _rmbgExpectedSize;
+      if (await tmpFile.exists()) await tmpFile.delete();
+      sink = tmpFile.openWrite();
+
+      int received = 0;
+      DateTime lastEmit = DateTime.now();
+
+      await for (final data in resp) {
+        if (_modelDownloadCancelled) throw Exception('Cancelled');
+        sink.add(data);
+        received += data.length;
+        final now = DateTime.now();
+        if (now.difference(lastEmit).inMilliseconds >= 100 ||
+            received >= expectedSize) {
+          lastEmit = now;
+          final p = expectedSize > 0
+              ? (received / expectedSize).clamp(0.0, 1.0).toDouble()
+              : 0.0;
+          onProgress?.call(p, received, expectedSize);
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      final finalLen = await tmpFile.length();
+      if (finalLen < 40 * 1024 * 1024) {
+        throw Exception('Incomplete RMBG model ($finalLen bytes)');
+      }
+      if (await target.exists()) await target.delete();
+      await tmpFile.rename(target.path);
+      onProgress?.call(1.0, finalLen, expectedSize);
+      return target.path;
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (await tmpFile.exists()) await tmpFile.delete();
+      } catch (_) {}
+      rethrow;
+    } finally {
+      try {
+        client?.close(force: true);
+      } catch (_) {}
+      _activeModelClient = null;
+    }
   }
 
   /// Downloads the official 1024x1024 ISNet ONNX model from imgly CDN once and stores
@@ -110,7 +219,7 @@ class BackgroundRemovalService {
       final metaReq = await metaClient.getUrl(
         Uri.parse('${_imglyBaseUrl}resources.json'),
       );
-      metaReq.headers.set(HttpHeaders.userAgentHeader, 'WardaEditor-AI/2.20');
+      metaReq.headers.set(HttpHeaders.userAgentHeader, 'WardaEditor-AI/2.23');
       final metaResp = await metaReq.close().timeout(const Duration(seconds: 20));
       if (metaResp.statusCode != 200) {
         await metaResp.drain<void>();
@@ -459,7 +568,7 @@ class BackgroundRemovalService {
     required bool erase,
   }) {
     if (normalizedPoints.isEmpty) return;
-    final r = radiusPx.clamp(4.0, 140.0);
+    final r = radiusPx.clamp(1.5, 140.0);
     final innerR = r * (1.0 - softness.clamp(0.0, 0.92));
     final rSq = r * r;
 
@@ -667,8 +776,131 @@ class BackgroundRemovalService {
     return out;
   }
 
+  /// Fast morphological erosion (shrinks mask by [radius] px to remove stubborn edge fringes).
+  static Uint8List _erodeMask(Uint8List mask, int width, int height, int radius) {
+    if (radius <= 0) return mask;
+    final horiz = Uint8List(width * height);
+    final out = Uint8List(width * height);
+    for (int y = 0; y < height; y++) {
+      final row = y * width;
+      for (int x = 0; x < width; x++) {
+        int m = 255;
+        final x0 = math.max(0, x - radius);
+        final x1 = math.min(width - 1, x + radius);
+        for (int k = x0; k <= x1; k++) {
+          final v = mask[row + k];
+          if (v < m) {
+            m = v;
+            if (m == 0) break;
+          }
+        }
+        horiz[row + x] = m;
+      }
+    }
+    for (int x = 0; x < width; x++) {
+      for (int y = 0; y < height; y++) {
+        int m = 255;
+        final y0 = math.max(0, y - radius);
+        final y1 = math.min(height - 1, y + radius);
+        for (int k = y0; k <= y1; k++) {
+          final v = horiz[k * width + x];
+          if (v < m) {
+            m = v;
+            if (m == 0) break;
+          }
+        }
+        out[y * width + x] = m;
+      }
+    }
+    return out;
+  }
+
+  /// Shifts mask boundary inward ([edgeShift] < 0) or outward ([edgeShift] > 0) cleanly.
+  static Uint8List shiftMaskEdges(
+    Uint8List mask,
+    int width,
+    int height,
+    int edgeShift,
+  ) {
+    if (edgeShift == 0) return mask;
+    if (edgeShift < 0) {
+      return _erodeMask(mask, width, height, (-edgeShift).clamp(1, 4));
+    }
+    return _dilateMask(mask, width, height, edgeShift.clamp(1, 4));
+  }
+
+  /// Photoshop-style Foreground Color Decontamination (De-fringe / Halo Removal):
+  /// Semi-transparent edge pixels (`2 <= alpha < 245`) naturally contain blended
+  /// RGB from the removed background (causing white/green fringes on dark posters).
+  /// This fast edge-only pass replaces leaked background RGB with the nearest true
+  /// opaque foreground color, yielding razor-clean studio hair & product cutouts!
+  static Uint8List _decontaminateForeground(
+    Uint8List sourceRgba,
+    Uint8List mask,
+    int width,
+    int height,
+  ) {
+    final out = Uint8List.fromList(sourceRgba);
+    const List<int> dxList = [
+      -2, 0, 2, -2, 2, -2, 0, 2,
+      -4, 0, 4, -4, 4, -4, 0, 4,
+    ];
+    const List<int> dyList = [
+      -2, -2, -2, 0, 0, 2, 2, 2,
+      -4, -4, -4, 0, 0, 4, 4, 4,
+    ];
+
+    for (int y = 0; y < height; y++) {
+      final row = y * width;
+      for (int x = 0; x < width; x++) {
+        final idx = row + x;
+        final a = mask[idx];
+        // Only touch semi-transparent boundary pixels (hair strands, anti-aliased silhouettes)
+        if (a < 2 || a >= 246) continue;
+
+        double sumR = 0, sumG = 0, sumB = 0, sumW = 0;
+        for (int k = 0; k < dxList.length; k++) {
+          final nx = x + dxList[k];
+          final ny = y + dyList[k];
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          final nIdx = ny * width + nx;
+          final na = mask[nIdx];
+          if (na < 225) continue;
+          // Prefer closer opaque foreground samples over farther ones
+          final distW = k < 8 ? 2.0 : 1.0;
+          final w = distW * (na / 255.0);
+          final no = nIdx * 4;
+          sumR += sourceRgba[no] * w;
+          sumG += sourceRgba[no + 1] * w;
+          sumB += sourceRgba[no + 2] * w;
+          sumW += w;
+        }
+
+        if (sumW > 0.01) {
+          final fgR = sumR / sumW;
+          final fgG = sumG / sumW;
+          final fgB = sumB / sumW;
+          // Stronger decontamination the more transparent the edge pixel is
+          final blend = (1.0 - (a / 255.0)).clamp(0.25, 0.92);
+          final o = idx * 4;
+          out[o] = (sourceRgba[o] * (1.0 - blend) + fgR * blend)
+              .round()
+              .clamp(0, 255);
+          out[o + 1] = (sourceRgba[o + 1] * (1.0 - blend) + fgG * blend)
+              .round()
+              .clamp(0, 255);
+          out[o + 2] = (sourceRgba[o + 2] * (1.0 - blend) + fgB * blend)
+              .round()
+              .clamp(0, 255);
+        }
+      }
+    }
+    return out;
+  }
+
   /// Composes the live preview / export RGBA image combining:
-  /// - Source RGB + Alpha Mask (+ optional Edge Feather)
+  /// - Source RGB (+ optional Foreground Color Decontamination / De-fringe!)
+  /// - Alpha Mask (+ optional Edge Shift Contract/Expand & Feather)
   /// - Optional Die-Cut Sticker Outline (thickness + color)
   /// - Output Background: Transparent PNG, DSLR Blurred Original, or Solid Color!
   static Future<ui.Image> composePreviewImage({
@@ -676,15 +908,23 @@ class BackgroundRemovalService {
     required Uint8List mask,
     required int width,
     required int height,
+    int edgeShift = 0,
     int edgeFeather = 0,
+    bool defringe = true,
     int outlineRadius = 0,
     int outlineColor = 0xFFFFFFFF,
     CutoutBgMode bgMode = CutoutBgMode.transparent,
     int bgSolidColor = 0xFFFFFFFF,
     int bgBlurRadius = 12,
   }) async {
-    final effectiveMask =
-        edgeFeather > 0 ? featherMask(mask, width, height, edgeFeather) : mask;
+    Uint8List effectiveMask =
+        edgeShift != 0 ? shiftMaskEdges(mask, width, height, edgeShift) : mask;
+    if (edgeFeather > 0) {
+      effectiveMask = featherMask(effectiveMask, width, height, edgeFeather);
+    }
+    final cleanRgb = defringe
+        ? _decontaminateForeground(sourceRgba, effectiveMask, width, height)
+        : sourceRgba;
     final dilated = outlineRadius > 0
         ? _dilateMask(effectiveMask, width, height, outlineRadius)
         : null;
@@ -706,9 +946,9 @@ class BackgroundRemovalService {
     for (int i = 0; i < total; i++) {
       final o = i * 4;
       final fgA = effectiveMask[i] / 255.0;
-      final sr = sourceRgba[o];
-      final sg = sourceRgba[o + 1];
-      final sb = sourceRgba[o + 2];
+      final sr = cleanRgb[o];
+      final sg = cleanRgb[o + 1];
+      final sb = cleanRgb[o + 2];
 
       // 1. Compose Subject over optional Sticker Outline (alpha-over)
       double compR = sr.toDouble();

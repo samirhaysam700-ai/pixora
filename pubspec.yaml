@@ -1,7 +1,7 @@
 name: pixora
 description: warda editor — Premium photo editing & graphic design studio built with Flutter & Riverpod.
 publish_to: 'none'
-version: 2.22.0+35
+version: 2.23.0+36
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

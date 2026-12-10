@@ -49,6 +49,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   double? _busyProgress;
   String? _busySubtext;
   bool _isnetReady = false;
+  bool _rmbgReady = false;
   String? _statusBadge;
   bool _comparingOriginal = false;
 
@@ -69,15 +70,27 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
   // Manual Brush settings + Floating Precision Magnifying Loupe (2.6x zoom away from finger!)
   bool _brushEraseMode = true; // true = Erase, false = Restore
-  bool _panZoomMode = false; // toggle to zoom/pan freely while inspecting
-  double _brushSizePx = 34.0;
+  bool _panZoomMode = false; // optional 1-finger hand tool (pinch-zoom always works anywhere!)
+
+  // Free pinch-zoom / pan stage (2 fingers ALWAYS zoom & pan, even while a brush tool is active)
+  final GlobalKey _stageKey = GlobalKey();
+  int _ptrCount = 0;
+  bool _multiTouchLatch = false;
+  bool _directActive = false;
+  Matrix4 _zoomBase = Matrix4.identity();
+  Offset _zoomFocalStart = Offset.zero;
+  double _zoomScaleStart = 1.0;
+  bool _zoomActive = false;
+  double _brushSizePx = 30.0;
   double _brushSoftness = 0.35;
   List<Offset> _liveStrokeNorm = const [];
   Offset? _loupeNormPoint; // non-null while finger is tracing in Brush or Magic Wand mode
   Offset? _wandAimGlobalPos;
 
-  // Edge Feather + Die-Cut Sticker Outline
+  // Edge Shift + Feather + Color Decontamination (De-fringe) + Die-Cut Sticker Outline
+  int _edgeShift = 0; // -3 (tighten/contract) .. +3 (expand)
   int _edgeFeather = 0;
+  bool _defringe = true;
   int _outlineRadius = 0;
   int _outlineColor = 0xFFFFFFFF;
 
@@ -90,6 +103,9 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   void initState() {
     super.initState();
     _initStudio();
+    BackgroundRemovalService.isRmbgModelReady().then((ready) {
+      if (mounted) setState(() => _rmbgReady = ready);
+    });
     BackgroundRemovalService.isIsnetModelReady().then((ready) {
       if (mounted) setState(() => _isnetReady = ready);
     });
@@ -176,7 +192,9 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     _mask = Uint8List(photo.width * photo.height)
       ..fillRange(0, photo.width * photo.height, 255);
     _outlineRadius = 0;
+    _edgeShift = 0;
     _edgeFeather = 0;
+    _defringe = true;
     _bgMode = CutoutBgMode.transparent;
     _statusBadge = null;
     _clearSmartSelection();
@@ -233,7 +251,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     final edgeMap = _ensureEdgeMap(photo);
     final boxRO = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
     final displayW = boxRO?.size.width ?? photo.width.toDouble();
-    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
+    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.3, 10.0);
     final radiusImgPx =
         (_smartPointerSize * 0.5 / zoom) * (photo.width / math.max(1.0, displayW));
 
@@ -324,7 +342,9 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       mask: mask,
       width: photo.width,
       height: photo.height,
+      edgeShift: _edgeShift,
       edgeFeather: _edgeFeather,
+      defringe: _defringe,
       outlineRadius: _outlineRadius,
       outlineColor: _outlineColor,
       bgMode: _bgMode,
@@ -348,34 +368,96 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       _busy = true;
       _busyProgress = null;
       _busySubtext = null;
-      _busyMessage = mode == 'isnet'
+      _busyMessage = mode == 'rmbg14'
           ? (s.isAr
-              ? 'جاري العزل الاحترافي فائق الدقة (HD)...'
-              : 'Running Studio HD AI Cutout...')
-          : mode == 'person'
+              ? 'جاري العزل الاحترافي فائق الدقة (RMBG Pro)...'
+              : 'Running BRIA RMBG Pro Cutout...')
+          : mode == 'isnet'
               ? (s.isAr
-                  ? 'جاري عزل الشخص بالذكاء الاصطناعي...'
-                  : 'Isolating person...')
-              : (s.isAr
-                  ? 'جاري إزالة الخلفية بالذكاء الاصطناعي...'
-                  : 'AI removing background...');
+                  ? 'جاري العزل الاحترافي (ISNet HD)...'
+                  : 'Running Studio HD AI Cutout...')
+              : mode == 'person'
+                  ? (s.isAr
+                      ? 'جاري عزل الشخص بالذكاء الاصطناعي...'
+                      : 'Isolating person...')
+                  : (s.isAr
+                      ? 'جاري إزالة الخلفية بالذكاء الاصطناعي...'
+                      : 'AI removing background...');
     });
     try {
       String effectiveMode = mode;
       String? modelPath;
 
-      if (mode == 'isnet') {
+      if (mode == 'rmbg14') {
+        final alreadyReady = await BackgroundRemovalService.isRmbgModelReady();
+        if (!alreadyReady) {
+          if (mounted) {
+            setState(() {
+              _busyMessage = s.isAr
+                  ? 'جاري تحميل محرك العزل الاحترافي RMBG Pro (مرة واحدة)...'
+                  : 'Downloading RMBG Pro AI model (one-time)...';
+              _busyProgress = 0.0;
+              _busySubtext = s.isAr
+                  ? '44 ميجا • يُحفظ على هاتفك ويعمل بعدها بدون نت'
+                  : '44 MB • Saved permanently for 100% offline use';
+            });
+          }
+          try {
+            modelPath = await BackgroundRemovalService.ensureRmbgModelDownloaded(
+              onProgress: (p, rec, tot) {
+                if (!mounted) return;
+                final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
+                final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
+                setState(() {
+                  _busyProgress = p;
+                  _busySubtext = '${(p * 100).round()}% • $rMb / $tMb MB';
+                });
+              },
+            );
+            if (mounted) {
+              setState(() {
+                _rmbgReady = true;
+                _busyProgress = null;
+                _busySubtext = null;
+                _busyMessage = s.isAr
+                    ? 'جاري العزل الاحترافي فائق الدقة (RMBG Pro)...'
+                    : 'Running BRIA RMBG Pro Cutout...';
+              });
+            }
+          } catch (_) {
+            // Offline -> try cached ISNet first, otherwise ML Kit!
+            if (await BackgroundRemovalService.isIsnetModelReady()) {
+              effectiveMode = 'isnet';
+              modelPath =
+                  await BackgroundRemovalService.ensureIsnetModelDownloaded();
+            } else {
+              effectiveMode = 'subject';
+            }
+            if (mounted) {
+              setState(() {
+                _busyProgress = null;
+                _busySubtext = null;
+                _busyMessage = s.isAr
+                    ? 'لا يوجد إنترنت — جاري العزل المحلي...'
+                    : 'Offline — running local AI cutout...';
+              });
+            }
+          }
+        } else {
+          modelPath = await BackgroundRemovalService.ensureRmbgModelDownloaded();
+        }
+      } else if (mode == 'isnet') {
         final alreadyReady = await BackgroundRemovalService.isIsnetModelReady();
         if (!alreadyReady) {
           if (mounted) {
             setState(() {
               _busyMessage = s.isAr
-                  ? 'جاري تحميل نموذج العزل الاحترافي (مرة واحدة فقط)...'
+                  ? 'جاري تحميل نموذج العزل ISNet HD (مرة واحدة فقط)...'
                   : 'Downloading Studio HD AI model (one-time)...';
               _busyProgress = 0.0;
               _busySubtext = s.isAr
-                  ? 'سيُحفظ على هاتفك ويعمل بعدها بدون إنترنت'
-                  : 'Saved permanently on device for 100% offline use';
+                  ? '44 ميجا • يُحفظ على هاتفك ويعمل بعدها بدون إنترنت'
+                  : '44 MB • Saved permanently for 100% offline use';
             });
           }
           try {
@@ -396,7 +478,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 _busyProgress = null;
                 _busySubtext = null;
                 _busyMessage = s.isAr
-                    ? 'جاري العزل الاحترافي فائق الدقة (HD)...'
+                    ? 'جاري العزل الاحترافي (ISNet HD)...'
                     : 'Running Studio HD AI Cutout...';
               });
             }
@@ -433,11 +515,13 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       );
       _pushUndo();
       _mask = alignedMask;
-      _statusBadge = res.engine == 'isnet'
-          ? (s.isAr ? 'عزل احترافي HD (بدون نت) ✓' : 'Studio HD Cutout ✓')
-          : res.engine == 'subject'
-              ? (s.isAr ? 'تم العزل السريع ✓' : 'Fast AI Cutout ✓')
-              : (s.isAr ? 'تم عزل البورتريه ✓' : 'AI Portrait Cutout ✓');
+      _statusBadge = res.engine == 'rmbg14'
+          ? (s.isAr ? 'عزل احترافي RMBG Pro + إزالة الهالة ✓' : 'RMBG Pro Cutout ✓')
+          : res.engine == 'isnet'
+              ? (s.isAr ? 'عزل احترافي ISNet HD (بدون نت) ✓' : 'Studio HD Cutout ✓')
+              : res.engine == 'subject'
+                  ? (s.isAr ? 'تم العزل السريع ✓' : 'Fast AI Cutout ✓')
+                  : (s.isAr ? 'تم عزل البورتريه ✓' : 'AI Portrait Cutout ✓');
       await _rebuildPreview();
       if (mounted) {
         HapticFeedback.lightImpact();
@@ -560,7 +644,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     // Scale brush size relative to photo resolution so stroke matches visual screen size!
     final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
     final displayW = box?.size.width ?? 320.0;
-    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
+    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.3, 10.0);
     final radiusInPhotoPx =
         (_brushSizePx * 0.5 / zoom) * (photo.width / math.max(1.0, displayW));
 
@@ -602,18 +686,171 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     }
   }
 
+  bool get _isPaintTool => !_panZoomMode && _activeTool == _CutoutTool.brush;
+  bool get _isWandTool =>
+      !_panZoomMode && _activeTool == _CutoutTool.magicWand;
+  bool get _isSmartTool =>
+      !_panZoomMode && _activeTool == _CutoutTool.smartSelect;
+  bool get _isDirectTool => _isPaintTool || _isWandTool || _isSmartTool;
+
+  // ---- Raw pointer handling: 1 finger = brush / wand / smart select, 2 fingers = pinch-zoom & pan ----
+  void _onStagePointerDown(PointerDownEvent e) {
+    _ptrCount++;
+    if (_ptrCount >= 2) {
+      _multiTouchLatch = true;
+      _cancelDirectStroke();
+      return;
+    }
+    if (_multiTouchLatch || !_isDirectTool || _busy) return;
+    _directActive = true;
+    final pt = _globalToNormalizedImagePoint(e.position);
+    setState(() {
+      if (pt != null) {
+        _loupeNormPoint = pt;
+        if (_isPaintTool || _isSmartTool) {
+          _liveStrokeNorm = [pt];
+        } else {
+          _wandAimGlobalPos = e.position;
+        }
+      } else {
+        _liveStrokeNorm = const [];
+      }
+    });
+  }
+
+  void _onStagePointerMove(PointerMoveEvent e) {
+    if (!_directActive || _ptrCount != 1 || _multiTouchLatch) return;
+    final pt = _globalToNormalizedImagePoint(e.position);
+    if (pt == null) return;
+    setState(() {
+      _loupeNormPoint = pt;
+      if (_isPaintTool || _isSmartTool) {
+        _liveStrokeNorm = [..._liveStrokeNorm, pt];
+      } else {
+        _wandAimGlobalPos = e.position;
+      }
+    });
+  }
+
+  void _onStagePointerUp(PointerUpEvent e) {
+    _ptrCount = math.max(0, _ptrCount - 1);
+    if (_ptrCount > 0) return;
+    final latched = _multiTouchLatch;
+    _multiTouchLatch = false;
+    if (_directActive && !latched) {
+      _finishDirectStroke();
+    } else {
+      _cancelDirectStroke();
+    }
+  }
+
+  void _onStagePointerCancel(PointerCancelEvent e) {
+    _ptrCount = math.max(0, _ptrCount - 1);
+    if (_ptrCount == 0) _multiTouchLatch = false;
+    _cancelDirectStroke();
+  }
+
+  void _cancelDirectStroke() {
+    if (!_directActive && _liveStrokeNorm.isEmpty && _loupeNormPoint == null) {
+      return;
+    }
+    _directActive = false;
+    if (!mounted) return;
+    setState(() {
+      _loupeNormPoint = null;
+      _wandAimGlobalPos = null;
+      _liveStrokeNorm = const [];
+    });
+  }
+
+  void _finishDirectStroke() {
+    final s = AppStrings.of(context);
+    final wandPos = _wandAimGlobalPos;
+    final stroke = List<Offset>.from(_liveStrokeNorm);
+    final paint = _isPaintTool;
+    final smart = _isSmartTool;
+    final wand = _isWandTool;
+    _directActive = false;
+    setState(() {
+      _loupeNormPoint = null;
+      _wandAimGlobalPos = null;
+      if (!paint) _liveStrokeNorm = const [];
+    });
+    if (paint) {
+      _finishBrushStroke();
+    } else if (smart) {
+      if (stroke.isNotEmpty) _handleSmartSelectPoints(stroke, s);
+    } else if (wand && wandPos != null) {
+      _handleMagicWandTap(wandPos, s);
+    }
+  }
+
+  // ---- Free pinch-zoom + pan (works in EVERY tool without pressing any zoom button!) ----
+  void _onZoomScaleStart(ScaleStartDetails d) {
+    _zoomActive = false;
+    if (!_isDirectTool || d.pointerCount >= 2) {
+      _zoomActive = true;
+      _zoomBase = Matrix4.copy(_viewerCtrl.value);
+      _zoomFocalStart = d.localFocalPoint;
+      _zoomScaleStart = 1.0;
+    }
+  }
+
+  void _onZoomScaleUpdate(ScaleUpdateDetails d) {
+    // A single finger belongs to the brush / wand / smart tool until a 2nd finger touches the screen.
+    final allowPanZoom = !_isDirectTool || d.pointerCount >= 2;
+    if (!allowPanZoom) {
+      // If user lifted from 2 fingers back to 1 while multi-touch latched, pause pan instead of jumping!
+      _zoomActive = false;
+      return;
+    }
+    // Latch focal point at the exact moment 2nd finger lands -> ZERO viewport jump!
+    if (!_zoomActive) {
+      _zoomActive = true;
+      _zoomBase = Matrix4.copy(_viewerCtrl.value);
+      _zoomFocalStart = d.localFocalPoint;
+      _zoomScaleStart = d.scale <= 0.01 ? 1.0 : d.scale;
+      return;
+    }
+    final inv = Matrix4.tryInvert(_zoomBase);
+    if (inv == null) return;
+    final p = MatrixUtils.transformPoint(inv, _zoomFocalStart);
+    final s0 = _zoomBase.getMaxScaleOnAxis();
+    final relScale = d.scale / math.max(0.01, _zoomScaleStart);
+    final sc = (s0 * relScale).clamp(0.8, 10.0).toDouble();
+    final box = _stageKey.currentContext?.findRenderObject() as RenderBox?;
+    final w = box?.size.width ?? 360.0;
+    final h = box?.size.height ?? 520.0;
+    final tx = (d.localFocalPoint.dx - sc * p.dx)
+        .clamp(w * 0.20 - sc * w, w * 0.80)
+        .toDouble();
+    final ty = (d.localFocalPoint.dy - sc * p.dy)
+        .clamp(h * 0.20 - sc * h, h * 0.80)
+        .toDouble();
+    final m = Matrix4.identity()
+      ..setEntry(0, 0, sc)
+      ..setEntry(1, 1, sc)
+      ..setEntry(0, 3, tx)
+      ..setEntry(1, 3, ty);
+    setState(() => _viewerCtrl.value = m);
+  }
+
+  void _onZoomScaleEnd(ScaleEndDetails d) {
+    _zoomActive = false;
+  }
+
+  void _resetZoomView() {
+    HapticFeedback.selectionClick();
+    setState(() => _viewerCtrl.value = Matrix4.identity());
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bool interactivePaint =
-        !_panZoomMode && _activeTool == _CutoutTool.brush;
-    final bool interactiveWand =
-        !_panZoomMode && _activeTool == _CutoutTool.magicWand;
-    final bool interactiveSmart =
-        !_panZoomMode && _activeTool == _CutoutTool.smartSelect;
-    final bool interactiveDirect =
-        interactivePaint || interactiveWand || interactiveSmart;
+    final bool interactivePaint = _isPaintTool;
+    final bool interactiveWand = _isWandTool;
+    final bool interactiveSmart = _isSmartTool;
 
     return Scaffold(
       backgroundColor: AppColors.workspaceBg(isDark),
@@ -670,28 +907,41 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                       ),
                     ),
                     const Spacer(),
-                    // Toggle Pan/Zoom inspect mode
+                    // Reset view to fit (pinch to zoom & drag with 2 fingers anywhere, any tool!)
                     GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _panZoomMode = !_panZoomMode);
-                      },
+                      onTap: _resetZoomView,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 6),
                         margin: const EdgeInsetsDirectional.only(end: 6),
                         decoration: BoxDecoration(
-                          color: _panZoomMode
+                          color: _viewerCtrl.value.getMaxScaleOnAxis() > 1.02
                               ? Colors.white
                               : Colors.white.withValues(alpha: 0.18),
                           borderRadius: BorderRadius.circular(99),
                         ),
-                        child: Icon(
-                          Icons.zoom_in_rounded,
-                          size: 18,
-                          color: _panZoomMode
-                              ? AppColors.primaryViolet
-                              : Colors.white,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.fit_screen_rounded,
+                              size: 18,
+                              color: _viewerCtrl.value.getMaxScaleOnAxis() > 1.02
+                                  ? AppColors.primaryViolet
+                                  : Colors.white,
+                            ),
+                            if (_viewerCtrl.value.getMaxScaleOnAxis() > 1.02) ...[
+                              const SizedBox(width: 4),
+                              Text(
+                                '${(_viewerCtrl.value.getMaxScaleOnAxis() * 100).round()}%',
+                                style: const TextStyle(
+                                  color: AppColors.primaryViolet,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
@@ -736,95 +986,28 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 if (_loadingPhoto)
                   const Center(child: CircularProgressIndicator())
                 else if (_photo != null && _previewUiImage != null)
-                  InteractiveViewer(
-                    transformationController: _viewerCtrl,
-                    panEnabled: !interactiveDirect,
-                    scaleEnabled: !interactiveDirect,
-                    minScale: 0.7,
-                    maxScale: 5.0,
-                    boundaryMargin: const EdgeInsets.all(120),
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: AspectRatio(
-                          aspectRatio: _photo!.width / math.max(1, _photo!.height),
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTapUp: (interactiveWand || interactiveSmart)
-                                ? (d) {
-                                    if (interactiveWand) {
-                                      _handleMagicWandTap(d.globalPosition, s);
-                                    } else {
-                                      final pt = _globalToNormalizedImagePoint(
-                                          d.globalPosition);
-                                      if (pt != null) {
-                                        _handleSmartSelectPoints([pt], s);
-                                      }
-                                    }
-                                  }
-                                : null,
-                            onPanStart: interactiveDirect
-                                ? (d) {
-                                    final pt = _globalToNormalizedImagePoint(
-                                        d.globalPosition);
-                                    if (pt != null) {
-                                      setState(() {
-                                        _loupeNormPoint = pt;
-                                        if (interactivePaint || interactiveSmart) {
-                                          _liveStrokeNorm = [pt];
-                                        } else {
-                                          _wandAimGlobalPos = d.globalPosition;
-                                        }
-                                      });
-                                    }
-                                  }
-                                : null,
-                            onPanUpdate: interactiveDirect
-                                ? (d) {
-                                    final pt = _globalToNormalizedImagePoint(
-                                        d.globalPosition);
-                                    if (pt != null) {
-                                      setState(() {
-                                        _loupeNormPoint = pt;
-                                        if (interactivePaint || interactiveSmart) {
-                                          _liveStrokeNorm = [..._liveStrokeNorm, pt];
-                                        } else {
-                                          _wandAimGlobalPos = d.globalPosition;
-                                        }
-                                      });
-                                    }
-                                  }
-                                : null,
-                            onPanEnd: interactiveDirect
-                                ? (_) {
-                                    final wandPos = _wandAimGlobalPos;
-                                    final capturedStroke =
-                                        List<Offset>.from(_liveStrokeNorm);
-                                    setState(() {
-                                      _loupeNormPoint = null;
-                                      _wandAimGlobalPos = null;
-                                      if (interactiveSmart) {
-                                        _liveStrokeNorm = const [];
-                                      }
-                                    });
-                                    if (interactivePaint) {
-                                      _finishBrushStroke();
-                                    } else if (interactiveSmart) {
-                                      _handleSmartSelectPoints(capturedStroke, s);
-                                    } else if (interactiveWand && wandPos != null) {
-                                      _handleMagicWandTap(wandPos, s);
-                                    }
-                                  }
-                                : null,
-                            onPanCancel: interactiveDirect
-                                ? () {
-                                    setState(() {
-                                      _loupeNormPoint = null;
-                                      _wandAimGlobalPos = null;
-                                      _liveStrokeNorm = const [];
-                                    });
-                                  }
-                                : null,
+                  Positioned.fill(
+                    child: ClipRect(
+                      key: _stageKey,
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: _onStagePointerDown,
+                        onPointerMove: _onStagePointerMove,
+                        onPointerUp: _onStagePointerUp,
+                        onPointerCancel: _onStagePointerCancel,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onScaleStart: _onZoomScaleStart,
+                          onScaleUpdate: _onZoomScaleUpdate,
+                          onScaleEnd: _onZoomScaleEnd,
+                          child: Transform(
+                            transform: _viewerCtrl.value,
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: AspectRatio(
+                                  aspectRatio:
+                                      _photo!.width / math.max(1, _photo!.height),
                             child: Container(
                               key: _imageBoxKey,
                               clipBehavior: Clip.antiAlias,
@@ -874,13 +1057,16 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                                                 : _brushSizePx) /
                                             _viewerCtrl.value
                                                 .getMaxScaleOnAxis()
-                                                .clamp(0.5, 5.0),
+                                                .clamp(0.3, 10.0),
                                         erase: interactiveSmart
                                             ? _smartInstantErase
                                             : _brushEraseMode,
                                       ),
                                     ),
                                 ],
+                              ),
+                            ),
+                                ),
                               ),
                             ),
                           ),
@@ -1138,9 +1324,19 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 children: [
                   _primaryChip(
                     Icons.auto_awesome_rounded,
+                    _rmbgReady
+                        ? (s.isAr ? 'عزل احترافي Pro ✓' : 'RMBG Pro ✓')
+                        : (s.isAr ? 'عزل احترافي Pro' : 'RMBG Pro AI'),
+                    () => _runAiRemoval('rmbg14', s),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.hd_rounded,
                     _isnetReady
-                        ? (s.isAr ? 'عزل احترافي HD ✓' : 'Studio HD ✓')
-                        : (s.isAr ? 'عزل احترافي HD' : 'Studio HD AI'),
+                        ? (s.isAr ? 'محرك HD ✓' : 'ISNet HD ✓')
+                        : (s.isAr ? 'محرك HD' : 'ISNet HD'),
+                    false,
+                    isDark,
                     () => _runAiRemoval('isnet', s),
                   ),
                   const SizedBox(width: 8),
@@ -1169,6 +1365,20 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                   ),
                   const SizedBox(width: 8),
                   _actionChip(
+                    Icons.auto_fix_high_rounded,
+                    s.isAr
+                        ? (_defringe ? 'إزالة الهالة ✓' : 'إزالة الهالة')
+                        : (_defringe ? 'De-fringe ✓' : 'De-fringe'),
+                    _defringe,
+                    isDark,
+                    () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _defringe = !_defringe);
+                      _rebuildPreview();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
                     Icons.invert_colors_rounded,
                     s.isAr ? 'عكس التحديد' : 'Invert',
                     false,
@@ -1190,14 +1400,35 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
             Row(
               children: [
                 Text(
-                  s.isAr ? 'نعومة الحواف ($_edgeFeather)' : 'Edge Softness ($_edgeFeather)',
+                  s.isAr
+                      ? 'الحواف (${_edgeShift > 0 ? '+$_edgeShift' : '$_edgeShift'})'
+                      : 'Edge (${_edgeShift > 0 ? '+$_edgeShift' : '$_edgeShift'})',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: AppColors.textMuted(isDark),
                   ),
                 ),
                 Expanded(
+                  child: Slider(
+                    value: _edgeShift.toDouble(),
+                    min: -3,
+                    max: 3,
+                    divisions: 6,
+                    onChanged: (v) => setState(() => _edgeShift = v.round()),
+                    onChangeEnd: (_) => _rebuildPreview(),
+                  ),
+                ),
+                Text(
+                  s.isAr ? 'النعومة ($_edgeFeather)' : 'Soft ($_edgeFeather)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                SizedBox(
+                  width: 96,
                   child: Slider(
                     value: _edgeFeather.toDouble(),
                     min: 0,
@@ -1445,13 +1676,34 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     _panZoomMode = false;
                   }),
                 ),
-                const SizedBox(width: 8),
-                _actionChip(
-                  Icons.open_with_rounded,
-                  s.isAr ? 'زوم/تحريك' : 'Zoom/Pan',
-                  _panZoomMode,
-                  isDark,
-                  () => setState(() => _panZoomMode = !_panZoomMode),
+                const Spacer(),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryViolet
+                        .withValues(alpha: isDark ? 0.2 : 0.09),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.pinch_rounded,
+                        size: 13,
+                        color: AppColors.primaryViolet,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        s.isAr ? 'قرّب بإصبعين بحرية' : 'Pinch 2 fingers to zoom',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryViolet,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -1469,8 +1721,8 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 ),
                 Expanded(
                   child: Slider(
-                    value: _brushSizePx,
-                    min: 10,
+                    value: _brushSizePx.clamp(4.0, 90.0),
+                    min: 4,
                     max: 90,
                     onChanged: (v) => setState(() => _brushSizePx = v),
                   ),
@@ -1880,7 +2132,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
     final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
     final displayW = box?.size.width ?? 320.0;
-    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
+    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.3, 10.0);
     final double activeSizePx = isSmart ? _smartPointerSize : _brushSizePx;
     // Compute exact pointer diameter in photo pixels so the loupe ring matches 1:1!
     final double brushDiameterInPhotoPx =
