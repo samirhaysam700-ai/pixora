@@ -849,7 +849,6 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bool interactivePaint = _isPaintTool;
-    final bool interactiveWand = _isWandTool;
     final bool interactiveSmart = _isSmartTool;
 
     return Scaffold(
