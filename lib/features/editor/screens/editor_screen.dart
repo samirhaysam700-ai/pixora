@@ -822,6 +822,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         !isInlineEditingText && (showGlobalTool || _sheetOpen);
     final selected = state.selectedLayer;
     final contextKey = selected == null ? 'page' : selected.type.name;
+    final double kbBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final double dockHeight = 71.0 + MediaQuery.paddingOf(context).bottom;
+    final double sheetLiftAboveDock =
+        (!isInlineEditingText && kbBottom > dockHeight)
+            ? (kbBottom - dockHeight)
+            : 0.0;
 
     final bottomItems = _buildContextualBottomItems(
       s: s,
@@ -853,9 +859,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         }
       },
       child: Scaffold(
+        resizeToAvoidBottomInset: false,
         backgroundColor: AppColors.workspaceBg(isDark),
-        body: Column(
+        body: Stack(
           children: [
+            Column(
+              children: [
             // ---- CANVA-INSPIRED CALM GRADIENT TOP HEADER ----
             Container(
               decoration: BoxDecoration(
@@ -1024,132 +1033,158 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               ),
             ),
 
-            // ---- SPACIOUS CALM CENTER CANVAS ----
+            // ---- SPACIOUS CALM CENTER CANVAS (NEVER SHRINKS WHEN TOOLS OR KEYBOARD OPEN!) ----
             Expanded(
-              child: EditorCanvas(
-                exportBoundaryKey: _exportKey,
-                onEditSelectedText: _openEditTextDialog,
-                onOpenPagesOverview: _openPagesOverview,
-              ),
-            ),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  EditorCanvas(
+                    exportBoundaryKey: _exportKey,
+                    onEditSelectedText: _openEditTextDialog,
+                    onOpenPagesOverview: _openPagesOverview,
+                  ),
 
-            // ---- CRISP ELEVATED SLIDING BOTTOM SHEET FOR ACTIVE TOOL / PROPERTIES ----
-            AnimatedSize(
-              duration: AppSpacing.normalAnim,
-              curve: Curves.easeOutCubic,
-              child: AnimatedSwitcher(
-                duration: AppSpacing.normalAnim,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) {
-                  return SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 0.2),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: FadeTransition(opacity: animation, child: child),
-                  );
-                },
-                child: !isBottomSheetVisible
-                    ? const SizedBox.shrink(key: ValueKey('sheet_closed'))
-                    : Container(
-                        key: ValueKey(showGlobalTool
-                            ? 'tool_${state.activeTool}'
-                            : 'ctx_$contextKey'),
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                        decoration: BoxDecoration(
-                          color: AppColors.cardSurface(isDark),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(24),
-                          ),
-                          border: Border(
-                            top: BorderSide(color: AppColors.borderSubtle(isDark)),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black
-                                  .withValues(alpha: isDark ? 0.35 : 0.09),
-                              blurRadius: 20,
-                              offset: const Offset(0, -6),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              children: [
-                                const Spacer(),
-                                Container(
-                                  width: 38,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.borderSubtle(isDark),
-                                    borderRadius: BorderRadius.circular(99),
+                  // ---- FLOATING SLIDING BOTTOM SHEET OVER CANVAS (CANVA-STYLE) ----
+                  // Artboard stays at 100% exact dimensions even when text/tool controls open!
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: sheetLiftAboveDock,
+                    child: AnimatedSize(
+                      duration: AppSpacing.normalAnim,
+                      curve: Curves.easeOutCubic,
+                      child: AnimatedSwitcher(
+                        duration: AppSpacing.normalAnim,
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          return SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.2),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child:
+                                FadeTransition(opacity: animation, child: child),
+                          );
+                        },
+                        child: !isBottomSheetVisible
+                            ? const SizedBox.shrink(
+                                key: ValueKey('sheet_closed'))
+                            : Container(
+                                key: ValueKey(showGlobalTool
+                                    ? 'tool_${state.activeTool}'
+                                    : 'ctx_$contextKey'),
+                                width: double.infinity,
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cardSurface(isDark),
+                                  borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(24),
                                   ),
-                                ),
-                                const Spacer(),
-                                GestureDetector(
-                                  onTap: () {
-                                    if (showGlobalTool) {
-                                      notifier.closeTool();
-                                    }
-                                    setState(() => _sheetOpen = false);
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.chipFill(isDark),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      Icons.keyboard_arrow_down_rounded,
-                                      size: 20,
-                                      color: AppColors.textMuted(isDark),
-                                    ),
+                                  border: Border(
+                                    top: BorderSide(
+                                        color: AppColors.borderSubtle(isDark)),
                                   ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                          alpha: isDark ? 0.35 : 0.09),
+                                      blurRadius: 20,
+                                      offset: const Offset(0, -6),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            if (showGlobalTool)
-                              _buildToolPanel(state.activeTool)
-                            else
-                              ContextualPropertiesPanel(
-                                onEditSelectedText: _openEditTextDialog,
-                                controlledSubTab: _contextualSubTab,
-                                onSubTabChanged: (t) =>
-                                    setState(() => _contextualSubTab = t),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Spacer(),
+                                        Container(
+                                          width: 38,
+                                          height: 4,
+                                          decoration: BoxDecoration(
+                                            color:
+                                                AppColors.borderSubtle(isDark),
+                                            borderRadius:
+                                                BorderRadius.circular(99),
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        GestureDetector(
+                                          onTap: () {
+                                            if (showGlobalTool) {
+                                              notifier.closeTool();
+                                            }
+                                            setState(() => _sheetOpen = false);
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.all(4),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.chipFill(isDark),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              Icons.keyboard_arrow_down_rounded,
+                                              size: 20,
+                                              color:
+                                                  AppColors.textMuted(isDark),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    if (showGlobalTool)
+                                      _buildToolPanel(state.activeTool)
+                                    else
+                                      ContextualPropertiesPanel(
+                                        onEditSelectedText: _openEditTextDialog,
+                                        controlledSubTab: _contextualSubTab,
+                                        onSubTabChanged: (t) => setState(
+                                            () => _contextualSubTab = t),
+                                      ),
+                                  ],
+                                ),
                               ),
-                          ],
-                        ),
                       ),
+                    ),
+                  ),
+                ],
               ),
             ),
 
-            // ---- CANVA-CLEAN CONTEXTUAL BOTTOM DOCK (OR COMPACT KEYBOARD BAR WHILE TYPING INLINE TEXT) ----
-            if (isInlineEditingText &&
-                selected != null &&
-                selected.type == LayerType.text)
-              _buildInlineTextKeyboardBar(
-                context: context,
-                s: s,
-                isDark: isDark,
-                layer: selected,
-                notifier: notifier,
-              )
-            else
-              ProContextualBottomBar(
-                contextKey: contextKey,
-                items: bottomItems,
-                canUndo: notifier.canUndo,
-                canRedo: notifier.canRedo,
-                onUndo: notifier.undo,
-                onRedo: notifier.redo,
-              ),
+            // ---- CANVA-CLEAN CONTEXTUAL BOTTOM DOCK ----
+            ProContextualBottomBar(
+              contextKey: contextKey,
+              items: bottomItems,
+              canUndo: notifier.canUndo,
+              canRedo: notifier.canRedo,
+              onUndo: notifier.undo,
+              onRedo: notifier.redo,
+            ),
           ],
         ),
+
+        // ---- FLOATING COMPACT INLINE TEXT KEYBOARD BAR (NEVER SHRINKS ARTBOARD!) ----
+        if (isInlineEditingText &&
+            selected != null &&
+            selected.type == LayerType.text)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: kbBottom,
+            child: _buildInlineTextKeyboardBar(
+              context: context,
+              s: s,
+              isDark: isDark,
+              layer: selected,
+              notifier: notifier,
+            ),
+          ),
+      ],
+    ),
       ),
     );
   }

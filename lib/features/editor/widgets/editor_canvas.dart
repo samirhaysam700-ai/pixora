@@ -311,6 +311,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     if (state.multiSelectMode) {
       notifier.toggleLayerInSelection(hit.layer.id);
     } else {
+      _lastBodyTapLayerId = hit.layer.id;
+      _lastBodyTapMs = DateTime.now().millisecondsSinceEpoch;
       notifier.selectLayer(hit.layer.id);
       if (hit.layer.type == LayerType.image && hit.layer.imagePath == null) {
         _pickPhotoIntoLayer(hit.layer);
@@ -1338,90 +1340,138 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  TweenAnimationBuilder<double>(
-                    key: ValueKey('page_slide_$_pageEnterAnimSeq'),
-                    tween: Tween<double>(
-                      begin: _pageEnterSlideDir * 44.0,
-                      end: 0.0,
-                    ),
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, animDx, child) => Transform.translate(
-                      offset: Offset(_pageSwipeOffsetX + animDx, 0),
-                      child: child,
-                    ),
-                    child: ClipRect(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: () {
-                          if (!isDrawMode) {
-                            dismissCanvasFocusAndSelection();
-                          }
-                        },
-                        // 1-finger pan on empty workspace whenever zoomed in (> 102%)
-                        onPanStart: (!isDrawMode && !isInnerCropActive)
-                            ? (d) {
-                                if (_multiTouchWorkspaceLatch ||
-                                    _activePointers >= 2) {
-                                  return;
-                                }
-                                _bgPanBaseMatrix =
-                                    Matrix4.copy(_viewerController.value);
-                                _bgPanStartGlobal = d.globalPosition;
-                              }
-                            : null,
-                        onPanUpdate: (!isDrawMode && !isInnerCropActive)
-                            ? (d) {
-                                if (_multiTouchWorkspaceLatch ||
-                                    _activePointers >= 2) {
-                                  return;
-                                }
-                                final sc =
-                                    _bgPanBaseMatrix.getMaxScaleOnAxis();
-                                if (sc <= 1.02) return;
-                                final delta =
-                                    d.globalPosition - _bgPanStartGlobal;
-                                final minTx =
-                                    math.min(0.0, viewW * 0.15 - sc * viewW);
-                                final maxTx = math.max(
-                                    viewW * 0.85, viewW - sc * viewW * 0.15);
-                                final minTy =
-                                    math.min(0.0, viewH * 0.15 - sc * viewH);
-                                final maxTy = math.max(
-                                    viewH * 0.85, viewH - sc * viewH * 0.15);
-
-                                final tx = (_bgPanBaseMatrix.entry(0, 3) +
-                                        delta.dx)
-                                    .clamp(minTx, maxTx)
-                                    .toDouble();
-                                final ty = (_bgPanBaseMatrix.entry(1, 3) +
-                                        delta.dy)
-                                    .clamp(minTy, maxTy)
-                                    .toDouble();
-
-                                _viewerController.value = Matrix4.identity()
-                                  ..setEntry(0, 0, sc)
-                                  ..setEntry(1, 1, sc)
-                                  ..setEntry(0, 3, tx)
-                                  ..setEntry(1, 3, ty);
-                              }
-                            : null,
-                        child: ValueListenableBuilder<Matrix4>(
-                          valueListenable: _viewerController,
-                          child: SizedBox(
-                            width: viewW,
-                            height: viewH,
-                            child: Center(child: stage),
+                // Keep the artboard at 100% EXACT full size when keyboard opens!
+                // Only gently pan upward if the text being edited would sit behind the keyboard.
+                Builder(
+                  builder: (ctx) {
+                    double kbShiftY = 0.0;
+                    if (isInlineEditingText &&
+                        selectedLayer != null &&
+                        selectedLayer.type == LayerType.text) {
+                      final double kbBottom = MediaQuery.viewInsetsOf(ctx).bottom;
+                      if (kbBottom > 20.0) {
+                        final txtBox =
+                            _layerBoxSize(selectedLayer, scaleFactor, canvasSize);
+                        final vBottom = MatrixUtils.transformPoint(
+                          _viewerController.value,
+                          Offset(
+                            stageOriginX + workspacePad + selectedLayer.x * canvasW,
+                            stageOriginY +
+                                workspacePadY +
+                                selectedLayer.y * canvasH +
+                                txtBox.height * 0.5,
                           ),
-                          builder: (_, matrix, child) => Transform(
-                            transform: matrix,
-                            alignment: Alignment.topLeft,
-                            child: child,
+                        ).dy;
+                        final double dockHeight =
+                            71.0 + MediaQuery.paddingOf(ctx).bottom;
+                        final double coveredByKb =
+                            math.max(0.0, (kbBottom + 58.0) - dockHeight) +
+                                18.0;
+                        final double safeLimitY =
+                            (viewH - coveredByKb).clamp(72.0, viewH);
+                        if (vBottom > safeLimitY) {
+                          kbShiftY = (vBottom - safeLimitY)
+                              .clamp(0.0, viewH * 0.65)
+                              .toDouble();
+                        }
+                      }
+                    }
+
+                    return TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: kbShiftY),
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, shiftY, child) => Transform.translate(
+                        offset: Offset(0, -shiftY),
+                        child: child,
+                      ),
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey('page_slide_$_pageEnterAnimSeq'),
+                        tween: Tween<double>(
+                          begin: _pageEnterSlideDir * 44.0,
+                          end: 0.0,
+                        ),
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        builder: (_, animDx, child) => Transform.translate(
+                          offset: Offset(_pageSwipeOffsetX + animDx, 0),
+                          child: child,
+                        ),
+                        child: ClipRect(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTap: () {
+                              if (!isDrawMode) {
+                                dismissCanvasFocusAndSelection();
+                              }
+                            },
+                            // 1-finger pan on empty workspace whenever zoomed in (> 102%)
+                            onPanStart: (!isDrawMode && !isInnerCropActive)
+                                ? (d) {
+                                    if (_multiTouchWorkspaceLatch ||
+                                        _activePointers >= 2) {
+                                      return;
+                                    }
+                                    _bgPanBaseMatrix =
+                                        Matrix4.copy(_viewerController.value);
+                                    _bgPanStartGlobal = d.globalPosition;
+                                  }
+                                : null,
+                            onPanUpdate: (!isDrawMode && !isInnerCropActive)
+                                ? (d) {
+                                    if (_multiTouchWorkspaceLatch ||
+                                        _activePointers >= 2) {
+                                      return;
+                                    }
+                                    final sc =
+                                        _bgPanBaseMatrix.getMaxScaleOnAxis();
+                                    if (sc <= 1.02) return;
+                                    final delta =
+                                        d.globalPosition - _bgPanStartGlobal;
+                                    final minTx =
+                                        math.min(0.0, viewW * 0.15 - sc * viewW);
+                                    final maxTx = math.max(
+                                        viewW * 0.85, viewW - sc * viewW * 0.15);
+                                    final minTy =
+                                        math.min(0.0, viewH * 0.15 - sc * viewH);
+                                    final maxTy = math.max(
+                                        viewH * 0.85, viewH - sc * viewH * 0.15);
+
+                                    final tx = (_bgPanBaseMatrix.entry(0, 3) +
+                                            delta.dx)
+                                        .clamp(minTx, maxTx)
+                                        .toDouble();
+                                    final ty = (_bgPanBaseMatrix.entry(1, 3) +
+                                            delta.dy)
+                                        .clamp(minTy, maxTy)
+                                        .toDouble();
+
+                                    _viewerController.value = Matrix4.identity()
+                                      ..setEntry(0, 0, sc)
+                                      ..setEntry(1, 1, sc)
+                                      ..setEntry(0, 3, tx)
+                                      ..setEntry(1, 3, ty);
+                                  }
+                                : null,
+                            child: ValueListenableBuilder<Matrix4>(
+                              valueListenable: _viewerController,
+                              child: SizedBox(
+                                width: viewW,
+                                height: viewH,
+                                child: Center(child: stage),
+                              ),
+                              builder: (_, matrix, child) => Transform(
+                                transform: matrix,
+                                alignment: Alignment.topLeft,
+                                child: child,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
+                ),
 
                 // Full-viewport Inner Photo Crop gesture layer:
                 // Lets the user pinch-to-zoom and drag the photo inside its frame
@@ -2297,6 +2347,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               notifier.toggleLayerInSelection(layer.id);
               return;
             }
+            _lastBodyTapLayerId = layer.id;
+            _lastBodyTapMs = DateTime.now().millisecondsSinceEpoch;
             notifier.selectLayer(layer.id);
             if (layer.type == LayerType.image && layer.imagePath == null) {
               _pickPhotoIntoLayer(layer);
@@ -2305,18 +2357,6 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           onLongPress: () {
             // Long-press any other element to multi-select it immediately!
             notifier.toggleLayerInSelection(layer.id);
-          },
-          onDoubleTap: () {
-            notifier.selectLayer(layer.id);
-            if (layer.type == LayerType.text) {
-              widget.onEditSelectedText?.call();
-            } else if (layer.type == LayerType.image) {
-              if (layer.imagePath == null) {
-                _pickPhotoIntoLayer(layer);
-              } else {
-                notifier.enterInnerCrop(layer.id);
-              }
-            }
           },
           child: isMultiSelected
               ? Container(
@@ -2929,11 +2969,20 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           return;
                         }
 
-                        // 2) Tapping an already-selected text element opens direct inline on-canvas typing!
+                        // 2) Double-tapping a text element (whether newly or already selected) opens direct inline on-canvas typing!
                         if (!isInnerCrop &&
                             layer.type == LayerType.text &&
                             !layer.locked) {
-                          widget.onEditSelectedText?.call();
+                          final nowMs = DateTime.now().millisecondsSinceEpoch;
+                          if (_lastBodyTapLayerId == layer.id &&
+                              (nowMs - _lastBodyTapMs) <= 380) {
+                            _lastBodyTapMs = 0;
+                            _lastBodyTapLayerId = null;
+                            widget.onEditSelectedText?.call();
+                          } else {
+                            _lastBodyTapMs = nowMs;
+                            _lastBodyTapLayerId = layer.id;
+                          }
                           return;
                         }
 
@@ -2945,7 +2994,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           }
                           final nowMs = DateTime.now().millisecondsSinceEpoch;
                           if (_lastBodyTapLayerId == layer.id &&
-                              (nowMs - _lastBodyTapMs) <= 310) {
+                              (nowMs - _lastBodyTapMs) <= 380) {
                             _lastBodyTapMs = 0;
                             _lastBodyTapLayerId = null;
                             if (isInnerCrop) {

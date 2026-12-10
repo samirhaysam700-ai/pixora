@@ -1,7 +1,9 @@
 ### بالعربية
-- **تثبيت الحد الأدنى لمقاس سبورة التصميم عند `100%`**:
-  - لا يمكن تصغير سبورة التصميم أقل من المقاس الافتراضي `100%` أبداً؛ يمكنك التكبير بسلاسة حتى `550%`، وعند ضم الإصبعين للتصغير عند `100%` تبقى السبورة ثابتة في مكانها وتفتح لك قائمة صفحات المشروع مباشرة عند إفلات يدك
+- **تعديل النص بضغطتين متتاليتين وثبات أبعاد سبورة التصميم تماماً**:
+  - فتح الكتابة وتعديل النص مباشرة داخل التصميم يتم الآن بالضغط **ضغطتين متتاليتين** على أي نص (سواء كان محدداً أم لا)، بينما الضغطة الواحدة تحدد النص فقط بدون إزعاج لوحة المفاتيح
+  - الحفاظ الكامل على مقاس وأبعاد سبورة التصميم ثابتة `100%` عند فتح لوحة المفاتيح للكتابة **وعند فتح قوائم وأدوات الكتابة والتعديل السفلية** (بدون تصغير أو إبعاد اللوحة للخلف أبداً)، مع تمرير لطيف للأعلى فقط إذا كان النص أسفل الصفحة لتظل الكتابة واضحة تماماً فوق لوحة المفاتيح
 
 ### English
-- **Locked Minimum Artboard Zoom at `100%`**:
-  - The design artboard never shrinks below its default `100%` size while still zooming smoothly up to `550%`; pinching inward at `100%` keeps the artboard firmly centered and opens the Project Pages Overview upon release
+- **Double-Tap Text to Edit & Keep Full Artboard Size at All Times**:
+  - Double-tapping any text element (selected or unselected) opens direct inline on-canvas typing; single tap cleanly selects without accidentally popping up the keyboard
+  - Floated the bottom tool/properties sheets and inline keyboard bar over the canvas with `resizeToAvoidBottomInset: false` so the design artboard keeps its exact `100%` full dimensions whenever text controls or the keyboard open (only gliding smoothly upward if the edited text would sit behind the keyboard)
