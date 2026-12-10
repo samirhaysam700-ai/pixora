@@ -18,6 +18,7 @@ import '../models/background_state.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../models/effect_state.dart';
+import '../providers/custom_assets_provider.dart';
 import '../providers/editor_provider.dart';
 import 'layer_renderer.dart';
 
@@ -3522,6 +3523,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     }
                   },
                 ),
+                // 2b. Save Element / Group to Permanent Favorites ⭐
+                _miniBarButton(
+                  icon: Icons.star_border_rounded,
+                  tooltip: s.isAr ? 'حفظ في المفضلة' : 'Save to Favorites',
+                  color: AppColors.proGold,
+                  onTap: () => _saveSelectedToFavorites(state, layer, s),
+                ),
                 // 3. Delete
                 _miniBarButton(
                   icon: Icons.delete_outline_rounded,
@@ -3896,6 +3904,22 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             },
                           ),
                         ],
+                        _moreListTile(
+                          icon: Icons.star_rounded,
+                          label: isMulti
+                              ? (s.isAr
+                                  ? 'حفظ المجموعة في المفضلة ⭐'
+                                  : 'Save Group to Favorites ⭐')
+                              : (s.isAr
+                                  ? 'حفظ العنصر في المفضلة ⭐'
+                                  : 'Save to Favorites ⭐'),
+                          color: AppColors.proGold,
+                          isDark: isDark,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            _saveSelectedToFavorites(state, layer, s);
+                          },
+                        ),
                         _moreListTile(
                           icon: Icons.checklist_rounded,
                           label: state.multiSelectMode
@@ -4311,6 +4335,39 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     }
 
     return content;
+  }
+
+  Future<void> _saveSelectedToFavorites(
+    EditorState state,
+    EditorLayer fallbackLayer,
+    AppStrings s,
+  ) async {
+    HapticFeedback.mediumImpact();
+    final ids = state.effectiveSelectedIds;
+    final selected = ids.isNotEmpty
+        ? state.layers.where((l) => ids.contains(l.id)).toList()
+        : <EditorLayer>[fallbackLayer];
+    if (selected.isEmpty) return;
+
+    final saved = await ref
+        .read(customAssetsProvider.notifier)
+        .saveFavoriteLayers(selected);
+    if (!mounted || saved == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        content: Text(
+          selected.length > 1
+              ? (s.isAr
+                  ? 'تم حفظ المجموعة (${selected.length} عناصر) في المفضلة ⭐'
+                  : 'Group (${selected.length} items) saved to Favorites ⭐')
+              : (s.isAr
+                  ? 'تم حفظ العنصر في المفضلة ⭐ — يمكنك استدعاؤه في أي وقت'
+                  : 'Element saved to Favorites ⭐'),
+        ),
+      ),
+    );
   }
 
   Widget _buildBackground(BackgroundState bg) {

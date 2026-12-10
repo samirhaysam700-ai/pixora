@@ -398,6 +398,32 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
 
+                "analyzeTableauLayout" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val sensitivity = call.argument<Double>("sensitivity") ?: 0.5
+                    if (imagePath.isNullOrBlank()) {
+                        result.error("INVALID_PATH", "Image path is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val analysis = TableauAnalyzerHelper.analyzeImage(
+                                imagePath = imagePath,
+                                sensitivity = sensitivity
+                            )
+                            runOnUiThread { result.success(analysis) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error(
+                                    "ANALYZE_FAILED",
+                                    e.message ?: "Layout analysis failed",
+                                    null
+                                )
+                            }
+                        }
+                    }.start()
+                }
+
                 else -> result.notImplemented()
             }
         }

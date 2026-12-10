@@ -27,6 +27,7 @@ import '../widgets/panels/contextual_properties_panel.dart';
 import '../widgets/panels/crop_panel.dart';
 import '../widgets/panels/draw_panel.dart';
 import '../widgets/panels/effects_panel.dart';
+import '../widgets/panels/favorites_sheet.dart';
 import '../widgets/panels/filters_panel.dart';
 import '../widgets/panels/font_library_sheet.dart';
 import '../widgets/panels/inner_crop_panel.dart';
@@ -452,6 +453,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           icon: Icons.dashboard_customize_outlined,
           active: state.activeTool == EditorTool.templates,
           onTap: () => _openGlobalOverlay(EditorTool.templates),
+        ),
+        BottomBarToolItem(
+          id: 'favorites_lib',
+          label: s.isAr ? 'المفضلة' : 'Favorites',
+          icon: Icons.star_rounded,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            notifier.closeTool();
+            showFavoritesLibrarySheet(context);
+          },
         ),
         BottomBarToolItem(
           id: 'page_bg',

@@ -11,7 +11,9 @@ import '../../../templates/data/sample_templates.dart';
 import '../../../templates/models/template_model.dart';
 import '../../models/background_state.dart';
 import '../../models/editor_layer.dart';
+import '../../providers/custom_assets_provider.dart';
 import '../../providers/editor_provider.dart';
+import '../../screens/tableau_clone_screen.dart';
 import '../layer_renderer.dart';
 
 /// Rich In-Editor Photo-Frame & Poster Templates Picker:
@@ -29,6 +31,36 @@ class TemplatesPickerPanel extends ConsumerStatefulWidget {
 class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
   String _category = 'photo_frames';
   bool _picking = false;
+
+  Future<void> _pickAndCloneFromImage() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 2048,
+        maxHeight: 2048,
+      );
+      if (picked == null || !mounted) return;
+      final cloned = await Navigator.of(context).push<TemplateModel>(
+        MaterialPageRoute(
+          builder: (_) => TableauCloneScreen(imagePath: picked.path),
+        ),
+      );
+      if (cloned != null && mounted) {
+        ref.read(editorProvider.notifier).applyTemplateToCurrent(cloned);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not analyze image: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
 
   Future<void> _batchFillEmptyFrames() async {
     if (_picking) return;
@@ -62,39 +94,39 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
+    final customAssets = ref.watch(customAssetsProvider);
+    final customNotifier = ref.read(customAssetsProvider.notifier);
 
     final hasPhotoFramesOnCanvas =
         state.layers.any((l) => l.isCollageCell && l.type == LayerType.image);
 
-    final filtered = _category == 'all'
-        ? SampleTemplates.all
-        : SampleTemplates.all
-            .where((t) => t.categoryId == _category)
-            .toList();
+    final customTemplates = customAssets.customTemplates;
+    final List<TemplateModel> filtered;
+    if (_category == 'my_templates') {
+      filtered = customTemplates.map((e) => e.template).toList();
+    } else if (_category == 'all') {
+      filtered = [
+        ...customTemplates.map((e) => e.template),
+        ...SampleTemplates.all,
+      ];
+    } else {
+      filtered = SampleTemplates.all
+          .where((t) => t.categoryId == _category)
+          .toList();
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Top row: Category filter + Batch Fill Photos button
-        Row(
-          children: [
-            _catChip(
-              label: s.isAr ? 'تابلوهات الصور ★' : 'Photo Frames ★',
-              selected: _category == 'photo_frames',
-              isDark: isDark,
-              onTap: () => setState(() => _category = 'photo_frames'),
-            ),
-            const SizedBox(width: 6),
-            _catChip(
-              label: s.isAr ? 'الكل' : 'All',
-              selected: _category == 'all',
-              isDark: isDark,
-              onTap: () => setState(() => _category = 'all'),
-            ),
-            const Spacer(),
-            if (hasPhotoFramesOnCanvas)
+        // Top row: Clone-from-Photo ✨ + Categories + Batch Fill Photos
+        SizedBox(
+          height: 34,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              // 1-Tap Clone Any Tableau Image Into an Empty Frame Template!
               GestureDetector(
-                onTap: _picking ? null : _batchFillEmptyFrames,
+                onTap: _picking ? null : _pickAndCloneFromImage,
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -105,47 +137,143 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_picking)
-                        const SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      else
-                        const Icon(
-                          Icons.add_photo_alternate_rounded,
-                          size: 14,
-                          color: Colors.white,
-                        ),
+                      const Icon(
+                        Icons.auto_fix_high_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      ),
                       const SizedBox(width: 5),
                       Text(
-                        s.isAr ? 'تعبئة الصور' : 'Fill Photos',
+                        s.isAr ? 'محاكاة من صورة ✨' : 'Clone Photo ✨',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 11,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-          ],
+              const SizedBox(width: 6),
+              _catChip(
+                label: s.isAr ? 'تابلوهات الصور ★' : 'Photo Frames ★',
+                selected: _category == 'photo_frames',
+                isDark: isDark,
+                onTap: () => setState(() => _category = 'photo_frames'),
+              ),
+              const SizedBox(width: 6),
+              _catChip(
+                label: s.isAr
+                    ? 'قوالبي (${customTemplates.length})'
+                    : 'Mine (${customTemplates.length})',
+                selected: _category == 'my_templates',
+                isDark: isDark,
+                onTap: () => setState(() => _category = 'my_templates'),
+              ),
+              const SizedBox(width: 6),
+              _catChip(
+                label: s.isAr ? 'الكل' : 'All',
+                selected: _category == 'all',
+                isDark: isDark,
+                onTap: () => setState(() => _category = 'all'),
+              ),
+              if (hasPhotoFramesOnCanvas) ...[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: _picking ? null : _batchFillEmptyFrames,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondaryTeal,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_picking)
+                          const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.black,
+                            ),
+                          )
+                        else
+                          const Icon(
+                            Icons.add_photo_alternate_rounded,
+                            size: 14,
+                            color: Colors.black,
+                          ),
+                        const SizedBox(width: 5),
+                        Text(
+                          s.isAr ? 'تعبئة الصور' : 'Fill Photos',
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
         const SizedBox(height: 8),
 
         // Horizontal template cards with real layout previews!
         SizedBox(
           height: 132,
-          child: ListView.separated(
+          child: filtered.isEmpty
+              ? Center(
+                  child: GestureDetector(
+                    onTap: _picking ? null : _pickAndCloneFromImage,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppColors.chipFill(isDark),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppColors.primaryViolet.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.auto_fix_high_rounded,
+                            size: 18,
+                            color: AppColors.primaryViolet,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            s.isAr
+                                ? 'اضغط «محاكاة من صورة ✨» لتحويل أي تابلوه إلى قالب فارغ هنا'
+                                : 'Tap Clone Photo ✨ to turn any collage into a template',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary(isDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              : ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: filtered.length,
             separatorBuilder: (_, __) => const SizedBox(width: 10),
             itemBuilder: (_, idx) {
               final tpl = filtered[idx];
+              final isCustom = tpl.categoryId == 'custom_cloned';
               final frameCount = tpl.layers
                   .where((l) => l.isCollageCell && l.type == LayerType.image)
                   .length;
@@ -182,6 +310,31 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
                             fit: StackFit.expand,
                             children: [
                               _TemplateMiniPreview(template: tpl),
+                              if (isCustom)
+                                Positioned(
+                                  top: 4,
+                                  left: 4,
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      HapticFeedback.mediumImpact();
+                                      customNotifier
+                                          .removeCustomTemplate(tpl.id);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.all(3),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.65),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 11,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               if (frameCount > 0)
                                 Positioned(
                                   top: 4,

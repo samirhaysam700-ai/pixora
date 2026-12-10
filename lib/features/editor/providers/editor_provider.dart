@@ -1041,6 +1041,38 @@ class EditorNotifier extends StateNotifier<EditorState> {
     );
   }
 
+  /// Inserts a favorited canvas element (image/cutout, styled text, shape, sticker)
+  /// OR an entire favorited Group onto the current page cleanly with fresh IDs!
+  void addLayersFromFavorite(List<EditorLayer> favLayers) {
+    if (favLayers.isEmpty) return;
+    final String? sharedGroupId = favLayers.length > 1
+        ? 'grp_${const Uuid().v4().substring(0, 6)}'
+        : null;
+    final inserted = favLayers
+        .map(
+          (l) => l.copyWith(
+            id: const Uuid().v4(),
+            groupId: sharedGroupId,
+            clearGroupId: sharedGroupId == null,
+            isCollageCell: false,
+            locked: false,
+            visible: true,
+          ),
+        )
+        .toList();
+    final ids = inserted.map((e) => e.id).toSet();
+    _commit(
+      'Insert Favorite',
+      state.copyWith(
+        layers: [...state.layers, ...inserted],
+        selectedLayerId: inserted.last.id,
+        selectedLayerIds: ids,
+        multiSelectMode: false,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
   void clearClipboard() {
     if (_clipboardLayers.isEmpty) return;
     _clipboardLayers = const [];
