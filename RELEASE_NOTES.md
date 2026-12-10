@@ -1,11 +1,13 @@
 ### بالعربية
-- تحديث قسم **العناصر** بالكامل ليعمل بمكتبة Pixabay (صور، رسومات، وأيقونات شفافة) بنفس طريقة وأدوات بنترست وبيكس ارت
-- عرض عناصر عشوائية منوّعة تلقائياً بمجرد فتح قسم العناصر مثل برامج التصميم الاحترافية، مع زر تبديل عشوائي فوري وتمرير لا نهائي
-- دعم البحث بالعربي والإنجليزي مع ترجمة تلقائية فورية، وتبويبات (الكل، رسومات، أيقونات، صور) + وصول سريع لقسم «أشكال ومكتبتي»
-- يشمل عناصر مشابهة، سجل البحث، قائمة المستخدمة (روابط فقط)، وحفظ المفضلة على الهاتف بدون إنترنت
+- تحديث **مكتبة الخطوط** بالكامل بستايل كانفا الاحترافي (+1900 خط من Google Fonts): تبويبات (عربي، إنجليزي، الكل، المحفوظة) مع تصنيفات عربية دقيقة (نسخ، كوفي، رقعة، إعلان، حديث، فارسي/أوردو) وبحث وترتيب ومعاينة حية بنصك الفعلي
+- أي خط تستخدمه من المكتبة يتم تنزيله وحفظه تلقائياً على الهاتف ويعمل **بدون إنترنت** في كل تصاميمك
+- إصلاح زوايا الجزء العلوي الملون في نافذة التحديث لتظهر متناسقة وناعمة تماماً
+- دعم **تنزيل تحديثات التطبيق في الخلفية**: يمكنك الخروج من التطبيق وسيستمر التحميل من شريط الإشعارات ويثبّت فور اكتماله
+- عند تعديل الصورة داخل الإطار يمكنك الآن التكبير والتصغير والتحريك بأصابعك من أي مكان على الشاشة حتى خارج حدود التصميم بحرية وراحة أكبر
 
 ### English
-- Upgraded the **Elements** section with a native Pixabay library (photos, illustrations & transparent vector icons) with full parity to Pinterest and Picsart
-- Automatically loads varied random curated elements as soon as you open Elements, with a 1-tap Shuffle button and infinite scroll
-- Supports Arabic & English search with automatic translation, category tabs (All, Illustrations, Icons, Photos), plus quick access to Shapes & My Library
-- Includes similar elements, search history, link-only used history, and offline Favorites saved on device
+- Upgraded **Font Library** with a Canva-style browser (1,900+ Google Fonts): Arabic, English, All & Saved tabs, Arabic calligraphy styles (Naskh, Kufi, Ruqaa, Display, Modern), search, sorting & live preview using your actual text
+- Every font you use is automatically downloaded and stored permanently on device for 100% **offline** use
+- Fixed the rounded top corners of the colored Update Dialog hero header
+- Added native Android **background update downloading** via DownloadManager so you can exit the app while updates finish in the notification bar
+- Inner photo frame editing now supports full-screen pinch-zoom and panning even when your fingers are outside the frame or design boundaries

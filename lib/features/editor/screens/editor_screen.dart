@@ -28,6 +28,7 @@ import '../widgets/panels/crop_panel.dart';
 import '../widgets/panels/draw_panel.dart';
 import '../widgets/panels/effects_panel.dart';
 import '../widgets/panels/filters_panel.dart';
+import '../widgets/panels/font_library_sheet.dart';
 import '../widgets/panels/inner_crop_panel.dart';
 import '../widgets/panels/layers_panel.dart';
 import '../widgets/panels/stickers_shapes_panel.dart';
@@ -517,8 +518,22 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           id: 'txt_font',
           label: s.isAr ? 'الخط' : 'Font',
           icon: Icons.font_download_outlined,
-          active: isTabActive(0),
-          onTap: () => _openContextualTab(0),
+          active: false,
+          onTap: () {
+            HapticFeedback.lightImpact();
+            notifier.closeTool();
+            showCanvaFontLibrarySheet(
+              context,
+              currentFontFamily: selected.fontFamily,
+              previewText: selected.text ?? '',
+              onSelectFont: (fam) {
+                notifier.updateLayer(
+                  selected.id,
+                  (l) => l.copyWith(fontFamily: fam),
+                );
+              },
+            );
+          },
         ),
         BottomBarToolItem(
           id: 'txt_style',

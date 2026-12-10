@@ -35,23 +35,36 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
 
   @override
   void initState() {
     super.initState();
-    // Automatic silent background check against GitHub Releases on app launch
-    Future.microtask(() {
+    WidgetsBinding.instance.addObserver(this);
+    // Automatic silent background check + sync any in-progress/completed background update download
+    Future.microtask(() async {
+      if (!mounted) return;
+      final upd = ref.read(appUpdateProvider.notifier);
+      await upd.checkForUpdates();
       if (mounted) {
-        ref.read(appUpdateProvider.notifier).checkForUpdates();
+        await upd.syncBackgroundDownload();
       }
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      ref.read(appUpdateProvider.notifier).syncBackgroundDownload();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchCtrl.dispose();
     super.dispose();
   }

@@ -1,10 +1,13 @@
 package com.pixora.app
 
+import android.app.DownloadManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,6 +19,10 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "com.pixora.app/updater"
         private const val BG_REMOVER_CHANNEL = "com.pixora.app/bg_remover"
+        private const val UPDATER_PREFS = "warda_updater_prefs"
+        private const val KEY_DL_ID = "bg_dl_id"
+        private const val KEY_DL_VERSION = "bg_dl_version"
+        private const val KEY_DL_PATH = "bg_dl_path"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -41,6 +48,175 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("OPEN_URL_FAILED", e.message, null)
                     }
+                }
+
+                "startBackgroundDownload" -> {
+                    val url = call.argument<String>("url")
+                    val version = call.argument<String>("version") ?: "latest"
+                    val title = call.argument<String>("title") ?: "warda editor v$version"
+                    val description = call.argument<String>("description") ?: "Downloading update..."
+                    if (url.isNullOrBlank()) {
+                        result.error("INVALID_URL", "URL is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val prefs = getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+                        val oldId = prefs.getLong(KEY_DL_ID, -1L)
+                        if (oldId > 0L) {
+                            try {
+                                dm.remove(oldId)
+                            } catch (_: Exception) {}
+                        }
+
+                        val safeVer = version.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        val fileName = "warda-editor-v$safeVer.apk"
+                        val dlDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        if (dlDir != null && !dlDir.exists()) {
+                            dlDir.mkdirs()
+                        }
+                        val targetFile = File(dlDir, fileName)
+                        if (targetFile.exists()) {
+                            targetFile.delete()
+                        }
+
+                        val request = DownloadManager.Request(Uri.parse(url)).apply {
+                            setTitle(title)
+                            setDescription(description)
+                            setNotificationVisibility(
+                                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                            )
+                            setMimeType("application/vnd.android.package-archive")
+                            setAllowedOverMetered(true)
+                            setAllowedOverRoaming(true)
+                            setDestinationInExternalFilesDir(
+                                this@MainActivity,
+                                Environment.DIRECTORY_DOWNLOADS,
+                                fileName
+                            )
+                        }
+
+                        val downloadId = dm.enqueue(request)
+                        prefs.edit()
+                            .putLong(KEY_DL_ID, downloadId)
+                            .putString(KEY_DL_VERSION, version)
+                            .putString(KEY_DL_PATH, targetFile.absolutePath)
+                            .apply()
+
+                        result.success(
+                            mapOf(
+                                "downloadId" to downloadId,
+                                "filePath" to targetFile.absolutePath
+                            )
+                        )
+                    } catch (e: Exception) {
+                        result.error("BG_DOWNLOAD_FAILED", e.message, null)
+                    }
+                }
+
+                "getBackgroundDownloadStatus" -> {
+                    try {
+                        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val prefs = getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+                        val downloadId = prefs.getLong(KEY_DL_ID, -1L)
+                        val version = prefs.getString(KEY_DL_VERSION, "") ?: ""
+                        val filePath = prefs.getString(KEY_DL_PATH, "") ?: ""
+                        if (downloadId <= 0L) {
+                            result.success(mapOf("status" to "none"))
+                            return@setMethodCallHandler
+                        }
+
+                        val query = DownloadManager.Query().setFilterById(downloadId)
+                        val cursor = dm.query(query)
+                        if (cursor == null || !cursor.moveToFirst()) {
+                            cursor?.close()
+                            val f = File(filePath)
+                            if (filePath.isNotEmpty() && f.exists() && f.length() > 1024 * 1024) {
+                                result.success(
+                                    mapOf(
+                                        "status" to "successful",
+                                        "downloadedBytes" to f.length(),
+                                        "totalBytes" to f.length(),
+                                        "filePath" to filePath,
+                                        "version" to version,
+                                        "downloadId" to downloadId
+                                    )
+                                )
+                            } else {
+                                result.success(mapOf("status" to "none"))
+                            }
+                            return@setMethodCallHandler
+                        }
+
+                        val statusInt = cursor.getInt(
+                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                        )
+                        val downloaded = cursor.getLong(
+                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                        )
+                        val total = cursor.getLong(
+                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                        )
+                        val reason = cursor.getInt(
+                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)
+                        )
+                        cursor.close()
+
+                        val statusStr = when (statusInt) {
+                            DownloadManager.STATUS_PENDING,
+                            DownloadManager.STATUS_RUNNING -> "running"
+                            DownloadManager.STATUS_PAUSED -> "paused"
+                            DownloadManager.STATUS_SUCCESSFUL -> "successful"
+                            DownloadManager.STATUS_FAILED -> "failed"
+                            else -> "none"
+                        }
+
+                        result.success(
+                            mapOf(
+                                "status" to statusStr,
+                                "downloadedBytes" to downloaded,
+                                "totalBytes" to total,
+                                "reason" to reason,
+                                "filePath" to filePath,
+                                "version" to version,
+                                "downloadId" to downloadId
+                            )
+                        )
+                    } catch (e: Exception) {
+                        result.success(mapOf("status" to "none"))
+                    }
+                }
+
+                "cancelBackgroundDownload" -> {
+                    try {
+                        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val prefs = getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+                        val downloadId = prefs.getLong(KEY_DL_ID, -1L)
+                        val filePath = prefs.getString(KEY_DL_PATH, "") ?: ""
+                        if (downloadId > 0L) {
+                            try {
+                                dm.remove(downloadId)
+                            } catch (_: Exception) {}
+                        }
+                        if (filePath.isNotEmpty()) {
+                            try {
+                                val f = File(filePath)
+                                if (f.exists()) f.delete()
+                            } catch (_: Exception) {}
+                        }
+                        prefs.edit().clear().apply()
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+
+                "clearCompletedDownloadRecord" -> {
+                    try {
+                        val prefs = getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+                        prefs.edit().clear().apply()
+                    } catch (_: Exception) {}
+                    result.success(true)
                 }
 
                 "installApk" -> {

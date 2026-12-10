@@ -13,7 +13,9 @@ import '../../models/editor_layer.dart';
 import '../../providers/custom_assets_provider.dart';
 import '../../providers/custom_fonts_provider.dart';
 import '../../providers/editor_provider.dart';
+import '../../services/google_fonts_library_service.dart';
 import '../layer_renderer.dart';
+import 'font_library_sheet.dart';
 import 'background_panel.dart';
 import 'canvas_size_panel.dart';
 import 'inner_crop_panel.dart';
@@ -340,16 +342,33 @@ class _ContextualPropertiesPanelState
   Widget _buildTextFontsTab(
       EditorNotifier notifier, EditorLayer layer, AppStrings s) {
     final customFonts = ref.watch(customFontsProvider);
+    final downloadedGFonts = ref.watch(downloadedGoogleFontsProvider);
     final q = _fontQuery.trim().toLowerCase();
 
-    final List<({String family, String label, String? customId})> entries = [];
+    final List<({String family, String label, String? customId, bool isOffline})>
+        entries = [];
+    final addedFamilies = <String>{};
     if (_fontGroup == 3 || _fontGroup == 2) {
       for (final cf in customFonts) {
         if (q.isEmpty || cf.displayName.toLowerCase().contains(q)) {
+          addedFamilies.add(cf.familyName);
           entries.add((
             family: cf.familyName,
             label: cf.displayName,
             customId: cf.id,
+            isOffline: true,
+          ));
+        }
+      }
+      for (final gf in downloadedGFonts) {
+        if (addedFamilies.contains(gf)) continue;
+        if (q.isEmpty || gf.toLowerCase().contains(q)) {
+          addedFamilies.add(gf);
+          entries.add((
+            family: gf,
+            label: gf,
+            customId: null,
+            isOffline: true,
           ));
         }
       }
@@ -361,12 +380,14 @@ class _ContextualPropertiesPanelState
               ? latinFontCatalog
               : pixoraFontCatalog;
       for (final f in source) {
+        if (addedFamilies.contains(f)) continue;
         if (q.isEmpty || f.toLowerCase().contains(q)) {
           final isArFont = arabicFontCatalog.contains(f);
           entries.add((
             family: f,
             label: isArFont && s.isAr ? 'وردة • $f' : f,
             customId: null,
+            isOffline: downloadedGFonts.contains(f),
           ));
         }
       }
@@ -375,16 +396,29 @@ class _ContextualPropertiesPanelState
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Font category pills + Import TTF/OTF Font button
+        // Font Library (1900+ Canva Browser) + Import TTF/OTF + Quick Category Pills
         SizedBox(
           height: 30,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
               GestureDetector(
-                onTap: _importingFont ? null : () => _importCustomFont(layer, s),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  showCanvaFontLibrarySheet(
+                    context,
+                    currentFontFamily: layer.fontFamily,
+                    previewText: layer.text ?? '',
+                    onSelectFont: (fam) {
+                      notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(fontFamily: fam),
+                      );
+                    },
+                  );
+                },
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                   decoration: BoxDecoration(
                     gradient: AppColors.primaryGradient,
                     borderRadius: BorderRadius.circular(99),
@@ -392,21 +426,11 @@ class _ContextualPropertiesPanelState
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_importingFont)
-                        const SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.8,
-                            color: Colors.white,
-                          ),
-                        )
-                      else
-                        const Icon(Icons.upload_file_rounded,
-                            size: 13.5, color: Colors.white),
+                      const Icon(Icons.font_download_rounded,
+                          size: 13.5, color: Colors.white),
                       const SizedBox(width: 4),
                       Text(
-                        s.isAr ? '+ استيراد خط' : '+ Import Font',
+                        s.isAr ? 'مكتبة الخطوط (+1900)' : 'Font Library (1900+)',
                         style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
@@ -418,10 +442,50 @@ class _ContextualPropertiesPanelState
                 ),
               ),
               const SizedBox(width: 6),
+              GestureDetector(
+                onTap: _importingFont ? null : () => _importCustomFont(layer, s),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: AppColors.primaryViolet.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_importingFont)
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: AppColors.primaryViolet,
+                          ),
+                        )
+                      else
+                        const Icon(Icons.upload_file_rounded,
+                            size: 13.5, color: AppColors.primaryViolet),
+                      const SizedBox(width: 4),
+                      Text(
+                        s.isAr ? '+ استيراد خط' : '+ Import Font',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primaryViolet,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
               _smallTabChip(
                 s.isAr
-                    ? 'خطوطي (${customFonts.length})'
-                    : 'My Fonts (${customFonts.length})',
+                    ? 'المحفوظة (${customFonts.length + downloadedGFonts.length})'
+                    : 'Saved (${customFonts.length + downloadedGFonts.length})',
                 _fontGroup == 3,
                 () => setState(() => _fontGroup = 3),
               ),
@@ -488,6 +552,11 @@ class _ContextualPropertiesPanelState
                         HapticFeedback.selectionClick();
                         notifier.updateLayer(
                             layer.id, (l) => l.copyWith(fontFamily: item.family));
+                        if (item.customId == null) {
+                          ref
+                              .read(downloadedGoogleFontsProvider.notifier)
+                              .ensureDownloaded(item.family);
+                        }
                       },
                       child: Container(
                         height: 52,

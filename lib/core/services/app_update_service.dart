@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
@@ -113,8 +114,16 @@ class AppUpdateState {
 class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
   static const MethodChannel _channel = MethodChannel('com.pixora.app/updater');
   HttpClient? _activeHttpClient;
+  Timer? _bgPollTimer;
+  int? _autoInstalledDownloadId;
 
   AppUpdateNotifier() : super(const AppUpdateState());
+
+  @override
+  void dispose() {
+    _bgPollTimer?.cancel();
+    super.dispose();
+  }
 
   /// Compares semantic versions like "2.8.0" vs "2.7.0".
   static bool isVersionNewer(String remoteRaw, String localRaw) {
@@ -236,6 +245,92 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
     }
   }
 
+  /// Syncs with Android's native background DownloadManager (called on launch & app resume).
+  /// If a download is still running in the background, restores live progress;
+  /// if it finished while the user was outside the app, opens the installer automatically!
+  Future<void> syncBackgroundDownload({bool autoInstallWhenReady = true}) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('getBackgroundDownloadStatus');
+      if (raw is! Map) return;
+      final status = (raw['status'] ?? 'none').toString();
+      final version = (raw['version'] ?? '').toString();
+      final filePath = (raw['filePath'] ?? '').toString();
+      final dlId = (raw['downloadId'] as num?)?.toInt();
+      final downloaded = (raw['downloadedBytes'] as num?)?.toInt() ?? 0;
+      final totalRaw = (raw['totalBytes'] as num?)?.toInt() ?? 0;
+      final total = totalRaw > 0
+          ? totalRaw
+          : (state.availableUpdate?.apkSizeBytes ?? 0);
+
+      // Ignore stale downloads from an already-installed or older version
+      if (version.isNotEmpty && !isVersionNewer(version, AppVersion.versionName)) {
+        _stopBgPolling();
+        await _channel.invokeMethod<bool>('clearCompletedDownloadRecord');
+        return;
+      }
+
+      if (status == 'running' || status == 'paused') {
+        final progress =
+            total > 0 ? (downloaded / total).clamp(0.0, 1.0).toDouble() : 0.0;
+        state = state.copyWith(
+          isDownloading: true,
+          downloadedBytes: downloaded,
+          totalBytes: total,
+          downloadProgress: progress,
+          clearError: true,
+        );
+        _startBgPolling();
+      } else if (status == 'successful' && filePath.isNotEmpty) {
+        _stopBgPolling();
+        final f = File(filePath);
+        if (await f.exists() && await f.length() > 1024 * 1024) {
+          state = state.copyWith(
+            isDownloading: false,
+            downloadProgress: 1.0,
+            downloadedBytes: await f.length(),
+            totalBytes: await f.length(),
+            downloadedApkPath: filePath,
+            clearError: true,
+          );
+          if (autoInstallWhenReady &&
+              dlId != null &&
+              _autoInstalledDownloadId != dlId) {
+            _autoInstalledDownloadId = dlId;
+            await _triggerNativeInstall(filePath);
+          }
+        } else {
+          state = state.copyWith(isDownloading: false);
+        }
+      } else if (status == 'failed') {
+        _stopBgPolling();
+        if (state.isDownloading) {
+          state = state.copyWith(
+            isDownloading: false,
+            errorMessage: 'Download failed — please retry',
+          );
+        }
+      } else {
+        _stopBgPolling();
+        if (state.isDownloading && _activeHttpClient == null) {
+          state = state.copyWith(isDownloading: false);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _startBgPolling() {
+    if (_bgPollTimer != null && _bgPollTimer!.isActive) return;
+    _bgPollTimer = Timer.periodic(
+      const Duration(milliseconds: 650),
+      (_) => syncBackgroundDownload(autoInstallWhenReady: true),
+    );
+  }
+
+  void _stopBgPolling() {
+    _bgPollTimer?.cancel();
+    _bgPollTimer = null;
+  }
+
   void markAutoDialogShown(String versionName) {
     state = state.copyWith(autoDialogShownForVersion: versionName);
   }
@@ -286,6 +381,27 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       needsInstallPermission: false,
       clearError: true,
     );
+
+    // 1. Prefer Android's native DownloadManager so the user can freely leave/close
+    //    the app while the update keeps downloading in the background with a system notification!
+    try {
+      final bgRes = await _channel.invokeMethod<dynamic>(
+        'startBackgroundDownload',
+        {
+          'url': update.downloadUrl,
+          'version': update.versionName,
+          'title': 'warda editor v${update.versionName}',
+          'description': 'جاري تنزيل التحديث في الخلفية...',
+        },
+      );
+      if (bgRes is Map && (bgRes['downloadId'] as num? ?? -1) > 0) {
+        _autoInstalledDownloadId = null;
+        _startBgPolling();
+        return;
+      }
+    } catch (_) {
+      // Fall through to in-app streaming fallback if DownloadManager is unavailable.
+    }
 
     IOSink? sink;
     File? tmpFile;
@@ -408,6 +524,8 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
   }
 
   void cancelDownload() {
+    _stopBgPolling();
+    _channel.invokeMethod<bool>('cancelBackgroundDownload').catchError((_) => false);
     _activeHttpClient?.close(force: true);
     _activeHttpClient = null;
     state = state.copyWith(

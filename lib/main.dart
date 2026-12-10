@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'app.dart';
 import 'features/editor/providers/custom_fonts_provider.dart';
+import 'features/editor/services/google_fonts_library_service.dart';
 import 'features/pinterest/services/picsart_service.dart';
 import 'features/pinterest/services/pinterest_service.dart';
 import 'features/pinterest/services/pixabay_service.dart';
@@ -29,6 +30,7 @@ Future<void> main() async {
   await Hive.openBox<String>('warda_custom_assets');
   await Hive.openBox<String>(CustomFontsNotifier.boxName);
   await CustomFontsNotifier.preloadAllOnStartup();
+  await GoogleFontsLibraryService.preloadDownloadedFontsOnStartup();
   await AtomicProjectStorage.initialize();
   await _cleanupUnusedPinterestFiles();
 

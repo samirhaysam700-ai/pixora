@@ -7,7 +7,9 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/color_picker_sheet.dart';
 import '../../models/editor_layer.dart';
 import '../../providers/editor_provider.dart';
+import '../../services/google_fonts_library_service.dart';
 import '../layer_renderer.dart';
+import 'font_library_sheet.dart';
 
 class TextPanel extends ConsumerStatefulWidget {
   final VoidCallback onOpenTextDialog;
@@ -230,12 +232,52 @@ class _TextPanelState extends ConsumerState<TextPanel> {
       children: [
         Row(
           children: [
-            _fontCatChip(s.isAr ? 'عربي (${arabicFontCatalog.length})' : 'Arabic', 0),
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                showCanvaFontLibrarySheet(
+                  context,
+                  currentFontFamily: layer.fontFamily,
+                  previewText: layer.text ?? '',
+                  onSelectFont: (fam) {
+                    notifier.updateLayer(
+                      layer.id,
+                      (l) => l.copyWith(fontFamily: fam),
+                    );
+                  },
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  gradient: AppColors.primaryGradient,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.font_download_rounded,
+                        size: 13, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Text(
+                      s.isAr ? 'المكتبة' : 'Library',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(width: 5),
-            _fontCatChip(s.isAr ? 'إنجليزي (${latinFontCatalog.length})' : 'English', 1),
-            const SizedBox(width: 5),
+            _fontCatChip(s.isAr ? 'عربي' : 'Arabic', 0),
+            const SizedBox(width: 4),
+            _fontCatChip(s.isAr ? 'إنجليزي' : 'English', 1),
+            const SizedBox(width: 4),
             _fontCatChip(s.all, 2),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(
               child: SizedBox(
                 height: 30,
@@ -273,6 +315,9 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                 onTap: () {
                   HapticFeedback.selectionClick();
                   notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
+                  ref
+                      .read(downloadedGoogleFontsProvider.notifier)
+                      .ensureDownloaded(family);
                 },
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),

@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -281,45 +279,42 @@ class _AppUpdateDialog extends ConsumerWidget {
       backgroundColor: Colors.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: AppColors.cardSurface(isDark),
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : AppColors.primaryViolet.withValues(alpha: 0.16),
-              width: 1.2,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF4C1D95).withValues(alpha: 0.34),
+              blurRadius: 34,
+              offset: const Offset(0, 14),
             ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF4C1D95).withValues(alpha: 0.34),
-                blurRadius: 36,
-                offset: const Offset(0, 16),
-              ),
-            ],
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // ---- LUXURY ROYAL-VIOLET HERO HEADER ----
-                Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Color(0xFF3B0764),
-                        Color(0xFF6D28D9),
-                        Color(0xFFEC4899),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(28),
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            color: AppColors.cardSurface(isDark),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // ---- LUXURY ROYAL-VIOLET HERO HEADER (crisp symmetrical top corners) ----
+                  Container(
+                    width: double.infinity,
+                    clipBehavior: Clip.hardEdge,
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Color(0xFF3B0764),
+                          Color(0xFF6D28D9),
+                          Color(0xFFEC4899),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
                     ),
-                  ),
                   child: Stack(
                     children: [
                       // Soft glowing decorative circles
@@ -650,6 +645,29 @@ class _AppUpdateDialog extends ConsumerWidget {
                                   ),
                                 ),
                               ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.notifications_active_outlined,
+                                    size: 13.5,
+                                    color: AppColors.primaryViolet,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      s.isAr
+                                          ? 'يمكنك الخروج من التطبيق وسيستمر التنزيل في الخلفية'
+                                          : 'You can leave the app — download continues in background',
+                                      style: TextStyle(
+                                        fontSize: 10.8,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textMuted(isDark),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                         ),
@@ -693,82 +711,134 @@ class _AppUpdateDialog extends ConsumerWidget {
 
                       const SizedBox(height: 16),
 
-                      // Flagship Glowing Primary CTA Button
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.mediumImpact();
-                          if (state.isDownloading) {
-                            notifier.cancelDownload();
-                          } else {
-                            notifier.downloadAndInstallUpdate();
-                          }
-                        },
-                        child: Container(
-                          height: 52,
-                          decoration: BoxDecoration(
-                            gradient: state.isDownloading
-                                ? null
-                                : const LinearGradient(
-                                    colors: [
-                                      Color(0xFF6D28D9),
-                                      Color(0xFF9333EA),
-                                      Color(0xFFEC4899),
-                                    ],
-                                    begin: Alignment.centerLeft,
-                                    end: Alignment.centerRight,
+                      // Primary Action(s): Background Minimize + Cancel while downloading, OR Download & Install CTA
+                      if (state.isDownloading)
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: GestureDetector(
+                                onTap: () {
+                                  HapticFeedback.lightImpact();
+                                  Navigator.of(context).pop();
+                                },
+                                child: Container(
+                                  height: 48,
+                                  decoration: BoxDecoration(
+                                    gradient: AppColors.primaryGradient,
+                                    borderRadius: BorderRadius.circular(16),
                                   ),
-                            color: state.isDownloading
-                                ? AppColors.chipFill(isDark)
-                                : null,
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: state.isDownloading
-                                ? null
-                                : [
-                                    BoxShadow(
-                                      color: AppColors.primaryViolet
-                                          .withValues(alpha: 0.38),
-                                      blurRadius: 18,
-                                      offset: const Offset(0, 7),
-                                    ),
-                                  ],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                state.isDownloading
-                                    ? Icons.close_rounded
-                                    : state.downloadedApkPath != null
-                                        ? Icons.install_mobile_rounded
-                                        : Icons.download_rounded,
-                                size: 20,
-                                color: state.isDownloading
-                                    ? AppColors.textPrimary(isDark)
-                                    : Colors.white,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                state.isDownloading
-                                    ? (s.isAr ? 'إلغاء التحميل' : 'Cancel')
-                                    : state.downloadedApkPath != null
-                                        ? (s.isAr
-                                            ? 'تثبيت التحديث الآن'
-                                            : 'Install Update Now')
-                                        : (s.isAr
-                                            ? 'تحميل وتثبيت الآن'
-                                            : 'Download & Install Now'),
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: state.isDownloading
-                                      ? AppColors.textPrimary(isDark)
-                                      : Colors.white,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(
+                                        Icons.open_in_new_off_rounded,
+                                        size: 18,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        s.isAr
+                                            ? 'إكمال في الخلفية'
+                                            : 'Run in Background',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ],
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              flex: 2,
+                              child: OutlinedButton(
+                                onPressed: () {
+                                  HapticFeedback.mediumImpact();
+                                  notifier.cancelDownload();
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  foregroundColor: AppColors.danger,
+                                  side: BorderSide(
+                                    color:
+                                        AppColors.danger.withValues(alpha: 0.4),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                ),
+                                child: Text(
+                                  s.isAr ? 'إلغاء' : 'Cancel',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.mediumImpact();
+                            notifier.downloadAndInstallUpdate();
+                          },
+                          child: Container(
+                            height: 52,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [
+                                  Color(0xFF6D28D9),
+                                  Color(0xFF9333EA),
+                                  Color(0xFFEC4899),
+                                ],
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                              ),
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppColors.primaryViolet
+                                      .withValues(alpha: 0.38),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 7),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  state.downloadedApkPath != null
+                                      ? Icons.install_mobile_rounded
+                                      : Icons.download_rounded,
+                                  size: 20,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  state.downloadedApkPath != null
+                                      ? (s.isAr
+                                          ? 'تثبيت التحديث الآن'
+                                          : 'Install Update Now')
+                                      : (s.isAr
+                                          ? 'تحميل وتثبيت الآن'
+                                          : 'Download & Install Now'),
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
 
                       const SizedBox(height: 10),
 
@@ -861,6 +931,7 @@ class _AppUpdateDialog extends ConsumerWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

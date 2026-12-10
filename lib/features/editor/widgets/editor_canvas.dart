@@ -829,6 +829,119 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
                 ),
 
+                // Full-viewport Inner Photo Crop gesture layer:
+                // Lets the user pinch-to-zoom and drag the photo inside its frame
+                // smoothly from ANYWHERE on screen — even outside the frame or design boundaries!
+                if (isInnerCropActive &&
+                    state.innerCropLayer != null &&
+                    state.innerCropLayer!.type == LayerType.image &&
+                    !state.innerCropLayer!.locked)
+                  Positioned.fill(
+                    child: Builder(
+                      builder: (_) {
+                        final cropLayer = state.innerCropLayer!;
+                        final cropBox = _layerBoxSize(
+                          cropLayer,
+                          scaleFactor,
+                          canvasSize,
+                        );
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapUp: (details) {
+                            // Only exit inner crop if tapping OUTSIDE the active photo frame
+                            final inv =
+                                Matrix4.tryInvert(_viewerController.value);
+                            if (inv == null) {
+                              notifier.exitInnerCrop();
+                              return;
+                            }
+                            final childPt = MatrixUtils.transformPoint(
+                              inv,
+                              details.localPosition,
+                            );
+                            final cx = stageOriginX +
+                                workspacePad +
+                                cropLayer.x * canvasW;
+                            final cy = stageOriginY +
+                                workspacePadY +
+                                cropLayer.y * canvasH;
+                            final dx = childPt.dx - cx;
+                            final dy = childPt.dy - cy;
+                            final cosA = math.cos(-cropLayer.rotation);
+                            final sinA = math.sin(-cropLayer.rotation);
+                            final rx = dx * cosA - dy * sinA;
+                            final ry = dx * sinA + dy * cosA;
+                            if (rx.abs() > cropBox.width * 0.5 ||
+                                ry.abs() > cropBox.height * 0.5) {
+                              notifier.exitInnerCrop();
+                            }
+                          },
+                          onDoubleTap: () => notifier.exitInnerCrop(),
+                          onScaleStart: (details) {
+                            notifier.beginTransientEdit();
+                            _startFocal = details.focalPoint;
+                            _innerBaseScale = cropLayer.imageScale;
+                            _innerBaseOffset = Offset(
+                              cropLayer.imageOffsetX,
+                              cropLayer.imageOffsetY,
+                            );
+                          },
+                          onScaleUpdate: (details) {
+                            final viewZoom = _viewerController.value
+                                .getMaxScaleOnAxis()
+                                .clamp(0.4, 5.0);
+                            final delta =
+                                (details.focalPoint - _startFocal) / viewZoom;
+                            final cosA = math.cos(-cropLayer.rotation);
+                            final sinA = math.sin(-cropLayer.rotation);
+                            final localDx = delta.dx * cosA - delta.dy * sinA;
+                            final localDy = delta.dx * sinA + delta.dy * cosA;
+
+                            final nextScale =
+                                (_innerBaseScale * details.scale)
+                                    .clamp(1.0, 5.0);
+                            final geom = computeCanvaPhotoGeometry(
+                              frameWidth: cropBox.width,
+                              frameHeight: cropBox.height,
+                              photoAspect: resolvedPhotoAspect(
+                                cropLayer.imagePath,
+                                cropLayer.imageAspectRatio,
+                              ),
+                              imageScale: nextScale,
+                              imageOffsetX: _innerBaseOffset.dx +
+                                  (cropBox.width > 0
+                                      ? localDx / cropBox.width
+                                      : 0.0),
+                              imageOffsetY: _innerBaseOffset.dy +
+                                  (cropBox.height > 0
+                                      ? localDy / cropBox.height
+                                      : 0.0),
+                            );
+                            final nextOx = cropBox.width > 0
+                                ? (geom.dx / cropBox.width)
+                                : 0.0;
+                            final nextOy = cropBox.height > 0
+                                ? (geom.dy / cropBox.height)
+                                : 0.0;
+
+                            notifier.updateLayer(
+                              cropLayer.id,
+                              (l) => l.copyWith(
+                                imageScale: nextScale,
+                                imageOffsetX: nextOx,
+                                imageOffsetY: nextOy,
+                              ),
+                              commit: false,
+                            );
+                          },
+                          onScaleEnd: (_) {
+                            notifier.commitTransientEdit('Inner Photo Crop');
+                          },
+                        );
+                      },
+                    ),
+                  ),
+
                 // Subtle pull-past-last-page "+ New Page" cue while dragging deeply past end
                 if (_isSwipingPage &&
                     !hasNextPage &&
