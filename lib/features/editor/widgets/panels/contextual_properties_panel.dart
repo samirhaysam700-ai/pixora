@@ -314,6 +314,7 @@ class _ContextualPropertiesPanelState
           ),
           tabs: [
             (s.isAr ? 'الخط' : 'Font', 0),
+            (s.isAr ? 'مقاس الخط' : 'Size', 7),
             (s.isAr ? 'التنسيق' : 'Style', 1),
             (s.isAr ? 'الألوان' : 'Color', 2),
             (s.isAr ? 'التباعد' : 'Spacing', 3),
@@ -326,6 +327,8 @@ class _ContextualPropertiesPanelState
 
         if (_subTab == 0)
           _buildTextFontsTab(notifier, layer, s)
+        else if (_subTab == 7)
+          _buildTextSizeTab(context, notifier, layer, s)
         else if (_subTab == 1)
           _buildTextStyleTab(notifier, layer, s)
         else if (_subTab == 2)
@@ -670,9 +673,232 @@ class _ContextualPropertiesPanelState
     );
   }
 
+  Future<void> _openExactFontSizeDialog(
+    BuildContext context,
+    EditorNotifier notifier,
+    EditorLayer layer,
+    AppStrings s,
+  ) async {
+    final safeScale = math.max(0.15, layer.scale);
+    final currentVisual = (layer.fontSize * safeScale).round();
+    final ctrl = TextEditingController(text: '$currentVisual');
+    final result = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.isAr ? 'مقاس الخط' : 'Font Size'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textDirection: TextDirection.ltr,
+          decoration: InputDecoration(
+            hintText: '8 - 240',
+            suffixText: 'pt',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed = double.tryParse(ctrl.text.trim());
+              Navigator.pop(ctx, parsed);
+            },
+            child: Text(s.done),
+          ),
+        ],
+      ),
+    );
+    if (result != null && result.isFinite) {
+      final clamped = result.clamp(8.0, 240.0).toDouble();
+      final nextRaw = (clamped / safeScale).clamp(6.0, 420.0).toDouble();
+      HapticFeedback.selectionClick();
+      notifier.updateLayer(layer.id, (l) => l.copyWith(fontSize: nextRaw));
+    }
+  }
+
+  Widget _buildTextSizeTab(
+    BuildContext context,
+    EditorNotifier notifier,
+    EditorLayer layer,
+    AppStrings s,
+  ) {
+    const presets = <int>[
+      10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 64, 72, 84, 96, 120, 150, 180,
+    ];
+    final safeScale = math.max(0.15, layer.scale);
+    final double visualSize =
+        (layer.fontSize * safeScale).clamp(8.0, 240.0).toDouble();
+    final int roundedVisual = visualSize.round();
+
+    void applyVisualSize(double target, {bool commit = true}) {
+      final clamped = target.clamp(8.0, 240.0).toDouble();
+      final nextRaw = (clamped / safeScale).clamp(6.0, 420.0).toDouble();
+      notifier.updateLayer(
+        layer.id,
+        (l) => l.copyWith(fontSize: nextRaw),
+        commit: commit,
+      );
+    }
+
+    final double step = roundedVisual <= 20 ? 1.0 : 2.0;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Stepper (-  [38 pt]  +) + Smooth Full-Range Slider (8..220)
+        Row(
+          children: [
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                applyVisualSize(visualSize - step);
+              },
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.chipFill(_isDark),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.borderSubtle(_isDark)),
+                ),
+                child: Icon(
+                  Icons.remove_rounded,
+                  size: 18,
+                  color: AppColors.textPrimary(_isDark),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                _openExactFontSizeDialog(context, notifier, layer, s);
+              },
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.primaryViolet.withValues(alpha: 0.45),
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '$roundedVisual',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.primaryViolet,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    const Icon(
+                      Icons.edit_outlined,
+                      size: 12,
+                      color: AppColors.primaryViolet,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                applyVisualSize(visualSize + step);
+              },
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.chipFill(_isDark),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.borderSubtle(_isDark)),
+                ),
+                child: Icon(
+                  Icons.add_rounded,
+                  size: 18,
+                  color: AppColors.textPrimary(_isDark),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Slider(
+                value: visualSize.clamp(8.0, 220.0),
+                min: 8.0,
+                max: 220.0,
+                onChangeStart: (_) => notifier.beginTransientEdit(),
+                onChanged: (v) => applyVisualSize(v, commit: false),
+                onChangeEnd: (_) => notifier.commitTransientEdit('Font Size'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        // 1-Tap Quick Font Size Presets
+        SizedBox(
+          height: 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: presets.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, idx) {
+              final p = presets[idx];
+              final active = (roundedVisual - p).abs() <= 0;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  applyVisualSize(p.toDouble());
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    gradient: active ? AppColors.primaryGradient : null,
+                    color: active ? null : AppColors.chipFill(_isDark),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: active
+                          ? AppColors.primaryViolet
+                          : AppColors.borderSubtle(_isDark),
+                    ),
+                  ),
+                  child: Text(
+                    '$p',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: active
+                          ? Colors.white
+                          : AppColors.textPrimary(_isDark),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildTextStyleTab(
       EditorNotifier notifier, EditorLayer layer, AppStrings s) {
     final isRtlEffective = layer.isRtl ?? s.isAr;
+    final safeScale = math.max(0.15, layer.scale);
+    final visualSize = (layer.fontSize * safeScale).clamp(8.0, 220.0).toDouble();
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -680,20 +906,22 @@ class _ContextualPropertiesPanelState
         // Size + Weight sliders
         Row(
           children: [
-            Text('${s.size} ${layer.fontSize.round()}',
+            Text('${s.size} ${visualSize.round()}',
                 style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: AppColors.primaryViolet)),
             Expanded(
               child: Slider(
-                value: layer.fontSize.clamp(12.0, 96.0),
-                min: 12.0,
-                max: 96.0,
+                value: visualSize,
+                min: 8.0,
+                max: 220.0,
                 onChangeStart: (_) => notifier.beginTransientEdit(),
                 onChanged: (v) => notifier.updateLayer(
                   layer.id,
-                  (l) => l.copyWith(fontSize: v),
+                  (l) => l.copyWith(
+                    fontSize: (v / safeScale).clamp(6.0, 420.0).toDouble(),
+                  ),
                   commit: false,
                 ),
                 onChangeEnd: (_) => notifier.commitTransientEdit('Text Size'),

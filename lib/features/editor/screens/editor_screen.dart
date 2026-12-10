@@ -566,6 +566,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           },
         ),
         BottomBarToolItem(
+          id: 'txt_size',
+          label: s.isAr ? 'مقاس الخط' : 'Font Size',
+          icon: Icons.format_size_rounded,
+          active: isTabActive(7),
+          onTap: () => _openContextualTab(7),
+        ),
+        BottomBarToolItem(
           id: 'txt_style',
           label: s.isAr ? 'التنسيق' : 'Style',
           icon: Icons.format_bold_rounded,
@@ -1245,6 +1252,87 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     color: AppColors.textPrimary(isDark),
                   ),
                 ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            // 2b. Compact Live Font Size Stepper (- 38 +) right above the keyboard!
+            Container(
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.chipFill(isDark),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.borderSubtle(isDark)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      final sc = layer.scale < 0.15 ? 0.15 : layer.scale;
+                      final cur = layer.fontSize * sc;
+                      final next = (cur - (cur <= 20 ? 1.0 : 2.0)).clamp(8.0, 240.0);
+                      notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(
+                          fontSize: (next / sc).clamp(6.0, 420.0).toDouble(),
+                        ),
+                        commit: false,
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Icon(
+                        Icons.remove_rounded,
+                        size: 16,
+                        color: AppColors.textPrimary(isDark),
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      FocusScope.of(context).unfocus();
+                      notifier.finishInlineTextEdit(removeIfEmpty: false);
+                      _openContextualTab(7);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Text(
+                        '${(layer.fontSize * (layer.scale < 0.15 ? 0.15 : layer.scale)).round()}',
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.primaryViolet,
+                        ),
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      final sc = layer.scale < 0.15 ? 0.15 : layer.scale;
+                      final cur = layer.fontSize * sc;
+                      final next = (cur + (cur < 20 ? 1.0 : 2.0)).clamp(8.0, 240.0);
+                      notifier.updateLayer(
+                        layer.id,
+                        (l) => l.copyWith(
+                          fontSize: (next / sc).clamp(6.0, 420.0).toDouble(),
+                        ),
+                        commit: false,
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Icon(
+                        Icons.add_rounded,
+                        size: 16,
+                        color: AppColors.textPrimary(isDark),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 6),
