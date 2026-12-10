@@ -652,29 +652,31 @@ class BackgroundRemovalService {
     return out;
   }
 
-  /// Fast separable blur on the mask for silky anti-aliased edge feathering.
-  static Uint8List featherMask(Uint8List mask, int width, int height, int radius) {
-    if (radius <= 0) return Uint8List.fromList(mask);
-    final temp = Uint8List(width * height);
-    final out = Uint8List(width * height);
+  static Uint8List _boxBlurMask(
+    Uint8List src,
+    int width,
+    int height,
+    int radius,
+  ) {
+    final total = width * height;
+    final temp = Uint8List(total);
+    final out = Uint8List(total);
     final win = radius * 2 + 1;
 
-    // Horizontal pass
     for (int y = 0; y < height; y++) {
       final row = y * width;
       int sum = 0;
       for (int k = -radius; k <= radius; k++) {
-        sum += mask[row + k.clamp(0, width - 1)];
+        sum += src[row + k.clamp(0, width - 1)];
       }
       for (int x = 0; x < width; x++) {
         temp[row + x] = (sum ~/ win).clamp(0, 255);
         final removeX = (x - radius).clamp(0, width - 1);
         final addX = (x + radius + 1).clamp(0, width - 1);
-        sum += mask[row + addX] - mask[row + removeX];
+        sum += src[row + addX] - src[row + removeX];
       }
     }
 
-    // Vertical pass
     for (int x = 0; x < width; x++) {
       int sum = 0;
       for (int k = -radius; k <= radius; k++) {
@@ -688,6 +690,38 @@ class BackgroundRemovalService {
       }
     }
     return out;
+  }
+
+  /// True inward-feathered multi-pass Gaussian edge softener:
+  /// Gently contracts the alpha edge inward and applies a 2-pass separable blur
+  /// clamped strictly inside the original non-zero mask so soft edges fade smoothly
+  /// into transparency WITHOUT ever leaking deleted background pixels back out!
+  static Uint8List featherMask(Uint8List mask, int width, int height, int radius) {
+    if (radius <= 0) return Uint8List.fromList(mask);
+    final total = width * height;
+    // Scale feather radius smoothly with photo resolution so it's clearly visible on 1080px photos!
+    final int scaledR = ((radius * math.min(width, height)) / 420.0)
+        .round()
+        .clamp(radius, 52);
+
+    // 1. Contract inward slightly so the feather fade stays cleanly inside the subject silhouette
+    final int inwardR = math.max(1, (scaledR * 0.55).round()).clamp(1, 24);
+    Uint8List work = _erodeMask(mask, width, height, inwardR);
+
+    // 2. Two separable box-blur passes -> smooth Gaussian-like feathered alpha gradient
+    final int passR = math.max(1, (scaledR * 0.72).round());
+    work = _boxBlurMask(work, width, height, passR);
+    work = _boxBlurMask(work, width, height, passR);
+
+    // 3. Never resurrect completely deleted background pixels (keeps background 100% clean!)
+    for (int i = 0; i < total; i++) {
+      if (mask[i] == 0) {
+        work[i] = 0;
+      } else if (work[i] > mask[i]) {
+        work[i] = mask[i];
+      }
+    }
+    return work;
   }
 
   /// Fast morphological dilation of the foreground alpha mask to create a crisp
@@ -730,7 +764,7 @@ class BackgroundRemovalService {
         out[y * width + x] = m;
       }
     }
-    return featherMask(out, width, height, 1);
+    return _boxBlurMask(out, width, height, 1);
   }
 
   /// Fast box blur of an RGBA image for DSLR Portrait Bokeh Background Blur!

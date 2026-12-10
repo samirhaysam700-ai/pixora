@@ -91,6 +91,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   // Edge Shift + Feather + Color Decontamination (De-fringe) + Die-Cut Sticker Outline
   int _edgeShift = 0; // -3 (tighten/contract) .. +3 (expand)
   int _edgeFeather = 0;
+  Timer? _previewDebounce;
   bool _defringe = true;
   int _outlineRadius = 0;
   int _outlineColor = 0xFFFFFFFF;
@@ -114,6 +115,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
 
   @override
   void dispose() {
+    _previewDebounce?.cancel();
     BackgroundRemovalService.cancelModelDownload();
     _viewerCtrl.dispose();
     _originalUiImage?.dispose();
@@ -356,6 +358,13 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
         targetMask[i] = ((targetMask[i] * cap) + 127) ~/ 255;
       }
     }
+  }
+
+  void _scheduleRebuildPreview() {
+    _previewDebounce?.cancel();
+    _previewDebounce = Timer(const Duration(milliseconds: 90), () {
+      if (mounted) _rebuildPreview();
+    });
   }
 
   Future<void> _rebuildPreview() async {
@@ -1454,18 +1463,28 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted(isDark),
+                    color: _edgeFeather > 0
+                        ? AppColors.primaryViolet
+                        : AppColors.textMuted(isDark),
                   ),
                 ),
-                SizedBox(
-                  width: 96,
+                Expanded(
                   child: Slider(
-                    value: _edgeFeather.toDouble(),
+                    value: _edgeFeather.toDouble().clamp(0.0, 24.0),
                     min: 0,
-                    max: 6,
-                    divisions: 6,
-                    onChanged: (v) => setState(() => _edgeFeather = v.round()),
-                    onChangeEnd: (_) => _rebuildPreview(),
+                    max: 24,
+                    divisions: 24,
+                    onChanged: (v) {
+                      final next = v.round();
+                      if (next != _edgeFeather) {
+                        setState(() => _edgeFeather = next);
+                        _scheduleRebuildPreview();
+                      }
+                    },
+                    onChangeEnd: (_) {
+                      _previewDebounce?.cancel();
+                      _rebuildPreview();
+                    },
                   ),
                 ),
               ],

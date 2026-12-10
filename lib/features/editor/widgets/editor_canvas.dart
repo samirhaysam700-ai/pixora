@@ -81,6 +81,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
   // Canva-style horizontal page swipe & zero-conflict raw multi-touch workspace zoom/pan state
   final Map<int, Offset> _activeTouchMap = <int, Offset>{};
+  final Map<int, Offset> _activeGlobalTouchMap = <int, Offset>{};
   int _activePointers = 0;
   bool _multiTouchWorkspaceLatch = false;
   bool _pinchZoomActive = false;
@@ -88,6 +89,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   bool _pinchElementIsGroup = false;
   String? _pinchElementId;
   double _pinchElementBaseScale = 1.0;
+  double _pinchElementBaseRotation = 0.0;
+  double _pinchPrevAngle = 0.0;
+  double _pinchAccumAngle = 0.0;
+  bool _pinchRotationUnlocked = false;
+  double _pinchRotDeadzoneOffset = 0.0;
+  int? _pinchLastSnapDeg;
   int _lastBodyTapMs = 0;
   String? _lastBodyTapLayerId;
 
@@ -237,6 +244,50 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       }
     }
     return null;
+  }
+
+  /// Returns true ONLY when the 2-finger gesture is actually placed ON the selected
+  /// element (or group) — so pinching outside the element on the workspace zooms the page!
+  bool _areTwoFingersOnSelection({
+    required Offset g0,
+    required Offset g1,
+    required List<EditorLayer> selLayers,
+    required Size canvasSize,
+    required double scaleFactor,
+  }) {
+    if (selLayers.isEmpty) return false;
+    final artboardRO =
+        _artboardBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    if (artboardRO == null) return false;
+
+    final a0 = artboardRO.globalToLocal(g0);
+    final a1 = artboardRO.globalToLocal(g1);
+    final aMid = (a0 + a1) * 0.5;
+    final double zoom =
+        _viewerController.value.getMaxScaleOnAxis().clamp(0.4, 5.5);
+    // Modest 18dp touch forgiveness around thin texts/small stickers, strict outside!
+    final double padCanvas = 18.0 / zoom;
+
+    bool pointHits(Offset pt) {
+      if (selLayers.length >= 2) {
+        final gRect = _computeGroupBounds(selLayers, canvasSize, scaleFactor);
+        return gRect.inflate(padCanvas).contains(pt);
+      }
+      final target = selLayers.first;
+      final box = _layerBoxSize(target, scaleFactor, canvasSize);
+      final cx = target.x * canvasSize.width;
+      final cy = target.y * canvasSize.height;
+      final dx = pt.dx - cx;
+      final dy = pt.dy - cy;
+      final cosA = math.cos(-target.rotation);
+      final sinA = math.sin(-target.rotation);
+      final lx = dx * cosA - dy * sinA;
+      final ly = dx * sinA + dy * cosA;
+      return lx.abs() <= (box.width * 0.5 + padCanvas) &&
+          ly.abs() <= (box.height * 0.5 + padCanvas);
+    }
+
+    return pointHits(aMid) || (pointHits(a0) && pointHits(a1));
   }
 
   /// If a visible unselected element sits ABOVE (or unoccluded inside) the current selection
@@ -802,6 +853,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               behavior: HitTestBehavior.translucent,
               onPointerDown: (e) {
                 _activeTouchMap[e.pointer] = e.localPosition;
+                _activeGlobalTouchMap[e.pointer] = e.position;
                 _activePointers = _activeTouchMap.length;
 
                 if (_activeTouchMap.length == 1) {
@@ -812,8 +864,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   _swipeAxisDecided = false;
                 }
 
-                // 2+ fingers ANYWHERE -> if an unlocked element/group is selected, 2-finger pinch
-                // scales THAT selected element smoothly; otherwise zooms & pans the workspace!
+                // 2+ fingers: if placed ON the selected element/group -> scale & rotate THAT element smoothly!
+                // Otherwise (on empty workspace / outside the selected element) -> zoom & pan the page!
                 if (_activeTouchMap.length >= 2 &&
                     !isDrawMode &&
                     !isInnerCropActive) {
@@ -852,17 +904,42 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   }
                   _clearSnapGuides();
 
-                  final pts = _activeTouchMap.values.take(2).toList();
+                  final ptrIds = _activeTouchMap.keys.take(2).toList();
+                  final pts = [
+                    _activeTouchMap[ptrIds[0]]!,
+                    _activeTouchMap[ptrIds[1]]!,
+                  ];
+                  final gPts = [
+                    _activeGlobalTouchMap[ptrIds[0]] ?? pts[0],
+                    _activeGlobalTouchMap[ptrIds[1]] ?? pts[1],
+                  ];
+
                   final curState = ref.read(editorProvider);
                   final selLayers = curState.selectedLayers;
                   final hasUnlockedSelection =
                       selLayers.isNotEmpty && selLayers.any((l) => !l.locked);
+                  final fingersOnElement = hasUnlockedSelection &&
+                      _areTwoFingersOnSelection(
+                        g0: gPts[0],
+                        g1: gPts[1],
+                        selLayers: selLayers,
+                        canvasSize: canvasSize,
+                        scaleFactor: scaleFactor,
+                      );
 
-                  if (hasUnlockedSelection) {
+                  if (fingersOnElement) {
                     _pinchZoomActive = false;
                     _pinchElementActive = true;
                     _pinchStartSpan =
                         math.max(16.0, (pts[0] - pts[1]).distance);
+                    _pinchPrevAngle = math.atan2(
+                      pts[1].dy - pts[0].dy,
+                      pts[1].dx - pts[0].dx,
+                    );
+                    _pinchAccumAngle = 0.0;
+                    _pinchRotationUnlocked = false;
+                    _pinchRotDeadzoneOffset = 0.0;
+                    _pinchLastSnapDeg = null;
                     notifier.beginTransientEdit();
                     setState(() => _isResizingHandle = true);
 
@@ -886,6 +963,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       final target = selLayers.first;
                       _pinchElementId = target.id;
                       _pinchElementBaseScale = target.scale;
+                      _pinchElementBaseRotation = target.rotation;
                     }
                   } else {
                     _pinchElementActive = false;
@@ -902,9 +980,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               onPointerMove: (e) {
                 if (!_activeTouchMap.containsKey(e.pointer)) return;
                 _activeTouchMap[e.pointer] = e.localPosition;
+                _activeGlobalTouchMap[e.pointer] = e.position;
                 _activePointers = _activeTouchMap.length;
 
-                // A0. Universal 2-Finger Pinch-to-Scale for ANY Selected Element (Image, Text, Shape, Sticker, or Group!)
+                // A0. Canva-Smooth 2-Finger Scale + 360° Rotate ON Selected Element / Group!
                 if (_pinchElementActive &&
                     _activeTouchMap.length >= 2 &&
                     !isDrawMode &&
@@ -914,23 +993,67 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   final ratio =
                       (span / _pinchStartSpan).clamp(0.15, 6.5).toDouble();
 
+                  // Continuous cumulative 360° angle with gentle 4.5° deadzone so pure pinch stays straight!
+                  final curAngle = math.atan2(
+                    pts[1].dy - pts[0].dy,
+                    pts[1].dx - pts[0].dx,
+                  );
+                  final stepAngle = math.atan2(
+                    math.sin(curAngle - _pinchPrevAngle),
+                    math.cos(curAngle - _pinchPrevAngle),
+                  );
+                  _pinchPrevAngle = curAngle;
+                  _pinchAccumAngle += stepAngle;
+
+                  const double rotDeadzone = 0.08; // ~4.5 degrees
+                  if (!_pinchRotationUnlocked &&
+                      _pinchAccumAngle.abs() >= rotDeadzone) {
+                    _pinchRotationUnlocked = true;
+                    _pinchRotDeadzoneOffset =
+                        _pinchAccumAngle > 0 ? rotDeadzone : -rotDeadzone;
+                  }
+                  double deltaAngle = _pinchRotationUnlocked
+                      ? (_pinchAccumAngle - _pinchRotDeadzoneOffset)
+                      : 0.0;
+
                   if (_pinchElementIsGroup) {
+                    if (_pinchRotationUnlocked) {
+                      const snapStep = math.pi / 2;
+                      final nearest =
+                          (deltaAngle / snapStep).round() * snapStep;
+                      if ((deltaAngle - nearest).abs() < 0.055) {
+                        deltaAngle = nearest;
+                        final snapDeg =
+                            ((nearest * 180 / math.pi).round() % 360 + 360) %
+                                360;
+                        if (_pinchLastSnapDeg != snapDeg) {
+                          _pinchLastSnapDeg = snapDeg;
+                          HapticFeedback.selectionClick();
+                        }
+                      } else {
+                        _pinchLastSnapDeg = null;
+                      }
+                    }
+                    final cosA = math.cos(deltaAngle);
+                    final sinA = math.sin(deltaAngle);
                     final invW = 1.0 / math.max(1.0, canvasSize.width);
                     final invH = 1.0 / math.max(1.0, canvasSize.height);
                     final nextMap = <String,
                         ({double x, double y, double scale, double rotation})>{};
                     _multiBaseTransforms.forEach((id, base) {
-                      final basePx = Offset(
-                        base.x * canvasSize.width,
-                        base.y * canvasSize.height,
-                      );
-                      final nextPx = _groupCenterCanvasPx +
-                          (basePx - _groupCenterCanvasPx) * ratio;
+                      final relX = (base.x * canvasSize.width -
+                              _groupCenterCanvasPx.dx) *
+                          ratio;
+                      final relY = (base.y * canvasSize.height -
+                              _groupCenterCanvasPx.dy) *
+                          ratio;
+                      final rotX = relX * cosA - relY * sinA;
+                      final rotY = relX * sinA + relY * cosA;
                       nextMap[id] = (
-                        x: nextPx.dx * invW,
-                        y: nextPx.dy * invH,
+                        x: (_groupCenterCanvasPx.dx + rotX) * invW,
+                        y: (_groupCenterCanvasPx.dy + rotY) * invH,
                         scale: (base.scale * ratio).clamp(0.12, 7.0).toDouble(),
-                        rotation: base.rotation,
+                        rotation: base.rotation + deltaAngle,
                       );
                     });
                     notifier.transformSelectedLayers(nextMap, commit: false);
@@ -939,9 +1062,26 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     final nextScale = (_pinchElementBaseScale * ratio)
                         .clamp(0.12, 7.0)
                         .toDouble();
+                    double nextRot = _pinchElementBaseRotation + deltaAngle;
+                    if (_pinchRotationUnlocked) {
+                      const snapStep = math.pi / 2;
+                      final nearest = (nextRot / snapStep).round() * snapStep;
+                      if ((nextRot - nearest).abs() < 0.055) {
+                        nextRot = nearest;
+                        final snapDeg =
+                            ((nearest * 180 / math.pi).round() % 360 + 360) %
+                                360;
+                        if (_pinchLastSnapDeg != snapDeg) {
+                          _pinchLastSnapDeg = snapDeg;
+                          HapticFeedback.selectionClick();
+                        }
+                      } else {
+                        _pinchLastSnapDeg = null;
+                      }
+                    }
                     notifier.updateLayer(
                       targetId,
-                      (l) => l.copyWith(scale: nextScale),
+                      (l) => l.copyWith(scale: nextScale, rotation: nextRot),
                       commit: false,
                     );
                   }
@@ -1051,16 +1191,19 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               },
               onPointerUp: (e) {
                 _activeTouchMap.remove(e.pointer);
+                _activeGlobalTouchMap.remove(e.pointer);
                 _activePointers = _activeTouchMap.length;
 
-                // Finish 2-finger selected-element pinch-resize cleanly
+                // Finish 2-finger selected-element scale/rotate cleanly
                 if (_pinchElementActive && _activeTouchMap.length < 2) {
                   _pinchElementActive = false;
                   _pinchElementId = null;
+                  _pinchRotationUnlocked = false;
+                  _pinchLastSnapDeg = null;
                   if (_isResizingHandle) {
                     setState(() => _isResizingHandle = false);
                   }
-                  notifier.commitTransientEdit('Pinch Resize');
+                  notifier.commitTransientEdit('Transform Element');
                 }
 
                 // Finish 2-finger pinch-zoom cleanly
@@ -1142,15 +1285,18 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               },
               onPointerCancel: (e) {
                 _activeTouchMap.remove(e.pointer);
+                _activeGlobalTouchMap.remove(e.pointer);
                 _activePointers = _activeTouchMap.length;
                 if (_activeTouchMap.length < 2) {
                   if (_pinchElementActive) {
                     _pinchElementActive = false;
                     _pinchElementId = null;
+                    _pinchRotationUnlocked = false;
+                    _pinchLastSnapDeg = null;
                     if (_isResizingHandle) {
                       setState(() => _isResizingHandle = false);
                     }
-                    notifier.commitTransientEdit('Pinch Resize');
+                    notifier.commitTransientEdit('Transform Element');
                   }
                   if (_pinchZoomActive) {
                     _pinchZoomActive = false;
@@ -3968,7 +4114,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      '${realPxW.round()} × ${realPxH.round()} px',
+                      _pinchElementActive && _pinchRotationUnlocked
+                          ? '${realPxW.round()} × ${realPxH.round()} px  •  $deg°'
+                          : '${realPxW.round()} × ${realPxH.round()} px',
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.72),
