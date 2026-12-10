@@ -992,11 +992,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     notifier.setZoom(nextScale);
                   }
 
-                  // Canva Pinch-In-and-Release to Pages Overview
+                  // Canva Pinch-In-and-Release to Pages Overview (smooth hysteresis so finger lift never cancels it!)
                   if (widget.onOpenPagesOverview != null &&
-                      _interactionStartZoom <= 1.08) {
-                    final showHint = nextScale < 0.86;
-                    final ready = nextScale <= 0.60;
+                      _interactionStartZoom <= 1.15) {
+                    final showHint = nextScale < 0.88;
+                    final ready = _pinchPagesReady
+                        ? nextScale <= 0.80
+                        : nextScale <= 0.68;
                     if (ready && !_pinchPagesReady) {
                       HapticFeedback.mediumImpact();
                     }
@@ -1066,8 +1068,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   _pinchZoomActive = false;
                   final zoom = _viewerController.value.getMaxScaleOnAxis();
                   final shouldOpenPages = _pinchPagesReady &&
-                      zoom <= 0.60 &&
-                      _interactionStartZoom <= 1.08 &&
+                      _interactionStartZoom <= 1.15 &&
                       widget.onOpenPagesOverview != null &&
                       !isDrawMode &&
                       !isInnerCropActive;
@@ -1768,8 +1769,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             ),
           ),
 
-        // Canva-Style Centered Page Indicator Dots (replaces corner button! Swipe right/left or tap dots)
-        if (!isInnerCropActive && widget.onOpenPagesOverview != null)
+        // Modern Canva-Style Centered Pages Pill: Clear 1-Tap [🗂 1/N] Button + Dots + Quick Add (+)
+        if (!isInnerCropActive &&
+            !isInlineEditingText &&
+            widget.onOpenPagesOverview != null)
           Positioned(
             bottom: 10,
             left: 0,
@@ -1777,79 +1780,118 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             child: Center(
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.cardSurface(isDark).withValues(alpha: 0.88),
+                  color: AppColors.cardSurface(isDark).withValues(alpha: 0.94),
                   borderRadius: BorderRadius.circular(99),
                   border: Border.all(
-                    color: AppColors.borderSubtle(isDark).withValues(alpha: 0.7),
+                    color: AppColors.borderSubtle(isDark).withValues(alpha: 0.8),
                   ),
                   boxShadow: [
                     BoxShadow(
                       color:
-                          Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
-                      blurRadius: 10,
-                      offset: const Offset(0, 2),
+                          Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
+                      blurRadius: 12,
+                      offset: const Offset(0, 3),
                     ),
                   ],
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
+                    // Dedicated 1-tap Pages Overview trigger pill
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.onOpenPagesOverview!.call();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          gradient: AppColors.primaryGradient,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: List.generate(state.pageCount, (idx) {
-                            final active = idx == state.currentPageIndex;
-                            return GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                if (active) {
-                                  widget.onOpenPagesOverview!.call();
-                                } else {
-                                  final isRtl = Directionality.of(context) ==
-                                      TextDirection.rtl;
-                                  final goingNext =
-                                      idx > state.currentPageIndex;
-                                  notifier.switchToPage(idx);
-                                  setState(() {
-                                    _pageEnterSlideDir = goingNext
-                                        ? (isRtl ? -1 : 1)
-                                        : (isRtl ? 1 : -1);
-                                    _pageEnterAnimSeq++;
-                                  });
-                                }
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 3.5, vertical: 4),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOutCubic,
-                                  width: active ? 20.0 : 7.0,
-                                  height: 7.0,
-                                  decoration: BoxDecoration(
-                                    gradient: active
-                                        ? AppColors.primaryGradient
-                                        : null,
-                                    color: active
-                                        ? null
-                                        : AppColors.textMuted(isDark)
-                                            .withValues(alpha: 0.42),
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                ),
+                          children: [
+                            const Icon(
+                              Icons.auto_awesome_motion_rounded,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${state.currentPageIndex.clamp(0, state.pageCount - 1) + 1}/${state.pageCount}',
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
                               ),
-                            );
-                          }),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    if (state.pageCount > 1) ...[
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 165),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(state.pageCount, (idx) {
+                              final active = idx == state.currentPageIndex;
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  if (active) {
+                                    widget.onOpenPagesOverview!.call();
+                                  } else {
+                                    final isRtl = Directionality.of(context) ==
+                                        TextDirection.rtl;
+                                    final goingNext =
+                                        idx > state.currentPageIndex;
+                                    notifier.switchToPage(idx);
+                                    setState(() {
+                                      _pageEnterSlideDir = goingNext
+                                          ? (isRtl ? -1 : 1)
+                                          : (isRtl ? 1 : -1);
+                                      _pageEnterAnimSeq++;
+                                    });
+                                  }
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 3, vertical: 5),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 200),
+                                    curve: Curves.easeOutCubic,
+                                    width: active ? 18.0 : 6.5,
+                                    height: 6.5,
+                                    decoration: BoxDecoration(
+                                      gradient: active
+                                          ? AppColors.primaryGradient
+                                          : null,
+                                      color: active
+                                          ? null
+                                          : AppColors.textMuted(isDark)
+                                              .withValues(alpha: 0.42),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 5),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
@@ -1863,15 +1905,15 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         });
                       },
                       child: Container(
-                        width: 20,
-                        height: 20,
+                        width: 24,
+                        height: 24,
                         decoration: BoxDecoration(
                           color: AppColors.primaryViolet.withValues(alpha: 0.14),
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
                           Icons.add_rounded,
-                          size: 14,
+                          size: 16,
                           color: AppColors.primaryViolet,
                         ),
                       ),

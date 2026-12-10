@@ -1,11 +1,11 @@
 ### بالعربية
-- **ميزة اختيار مقاس الخط الاحترافية (`مقاس الخط`)**:
-  - زر مخصص وواضح «مقاس الخط» في شريط أدوات النص مباشرة بجانب «الخط»
-  - لوحة تحكم كاملة بمقاس الخط: أزرار زيادة ونقصان (`+` / `−`)، الضغط على الرقم لكتابة أي مقاس خط دقيق (من `8` حتى `240`)، شريط تمرير سلس، ومقاسات جاهزة بضغطة واحدة (`10` إلى `180`)
-  - أزرار تغيير مقاس الخط الفورية (`− 38 +`) مباشرة في الشريط السريع فوق لوحة المفاتيح أثناء الكتابة المباشرة داخل التصميم
+- **إصلاح وتطوير قائمة صفحات المشروع بالكامل**:
+  - إصلاح خطأ التخطيط (`RenderFlex`) الذي كان يمنع فتح قائمة الصفحات بشكل سليم، وإضافة زر واضح ومباشر `1/N` أسفل اللوحة لفتح قائمة الصفحات بضغطة واحدة مع تحسين سلاسة فتحها بضم الإصبعين
+  - معالجة خطأ الألوان المقطوعة من أطراف الصفحات بفصل الظل عن القص واستخدام معاينة كاملة الحواف بنسبة الأبعاد الحقيقية مع عرض الخلفية الضبابية والصور الأساسية بدقة
+  - إعادة تصميم قائمة الصفحات بشكل عصري واحترافي مع التبديل بين عرض الشبكة (`2` أو `3` أعمدة)، وإعادة ترتيب الصفحات، وعرض عدد العناصر، والتكرار والحذف وإضافة صفحة فارغة أو كولاج
 
 ### English
-- **Pro Font Size Selector (`Font Size`)**:
-  - Dedicated `Font Size` button right next to `Font` in the text bottom toolbar
-  - Full font size controls: `−`/`+` steppers, tap-to-type exact numeric size (`8`–`240`), smooth full-range slider, and 1-tap quick preset sizes (`10`–`180`)
-  - Live `− 38 +` font size stepper right inside the inline keyboard toolbar while typing directly on the canvas
+- **Fixed & Redesigned Project Pages Overview**:
+  - Fixed the `RenderFlex` layout crash preventing the Pages sheet from opening, added a clear 1-tap `1/N` Pages button below the canvas, and improved 2-finger pinch-in reliability
+  - Fixed clipped/cut-off edge colors on page thumbnails with separated shadow/clip layers, true edge-to-edge scaling, and full background/base-image parity
+  - Modernized the Pages Overview UI with 2/3-column grid toggle, quick page reordering, item counts, duplicate, delete, and blank/collage page actions

@@ -357,10 +357,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
   void _openPagesOverview() {
     HapticFeedback.selectionClick();
-    ref.read(editorProvider.notifier).exitInnerCrop();
+    FocusScope.of(context).unfocus();
+    final notifier = ref.read(editorProvider.notifier);
+    if (ref.read(editorProvider).editingTextLayerId != null) {
+      notifier.finishInlineTextEdit(removeIfEmpty: false);
+    }
+    notifier.exitInnerCrop();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => const PagesOverviewSheet(),
     );
