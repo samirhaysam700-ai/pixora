@@ -106,7 +106,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     if (_undoStack.isEmpty) return;
     final cmd = _undoStack.removeLast();
     _redoStack.add(cmd);
-    state = cmd.undo(state).copyWith(clearInnerCrop: true);
+    state = cmd.undo(state).copyWith(clearInnerCrop: true, clearEditingText: true);
     _scheduleDebouncedSave();
   }
 
@@ -114,7 +114,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
     if (_redoStack.isEmpty) return;
     final cmd = _redoStack.removeLast();
     _undoStack.add(cmd);
-    state = cmd.execute(state).copyWith(clearInnerCrop: true);
+    state = cmd.execute(state).copyWith(clearInnerCrop: true, clearEditingText: true);
     _scheduleDebouncedSave();
   }
 
@@ -677,8 +677,15 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   void selectLayer(String? id) {
+    if (state.editingTextLayerId != null && state.editingTextLayerId != id) {
+      finishInlineTextEdit();
+    }
     if (id == null) {
-      state = state.copyWith(clearSelection: true, clearInnerCrop: true);
+      state = state.copyWith(
+        clearSelection: true,
+        clearInnerCrop: true,
+        clearEditingText: true,
+      );
       return;
     }
     EditorLayer? target;
@@ -705,7 +712,97 @@ class EditorNotifier extends StateNotifier<EditorState> {
       selectedLayerIds: idsToSelect,
       multiSelectMode: false,
       clearInnerCrop: state.innerCropLayerId != id,
+      clearEditingText: state.editingTextLayerId != id,
     );
+  }
+
+  /// Enters direct on-canvas inline text editing for [layerId] (no popup modal!).
+  void startInlineTextEdit(String layerId) {
+    if (state.editingTextLayerId == layerId) return;
+    if (state.editingTextLayerId != null) {
+      finishInlineTextEdit();
+    }
+    EditorLayer? target;
+    for (final l in state.layers) {
+      if (l.id == layerId) {
+        target = l;
+        break;
+      }
+    }
+    if (target == null || target.type != LayerType.text || target.locked) {
+      return;
+    }
+    beginTransientEdit();
+    state = state.copyWith(
+      selectedLayerId: layerId,
+      selectedLayerIds: {layerId},
+      multiSelectMode: false,
+      clearInnerCrop: true,
+      editingTextLayerId: layerId,
+    );
+  }
+
+  /// Commits or discards direct on-canvas inline text editing cleanly.
+  void finishInlineTextEdit({bool removeIfEmpty = true}) {
+    final editId = state.editingTextLayerId;
+    if (editId == null) return;
+
+    EditorLayer? current;
+    for (final l in state.layers) {
+      if (l.id == editId) {
+        current = l;
+        break;
+      }
+    }
+
+    final rawText = current?.text ?? '';
+    if (removeIfEmpty && current != null && rawText.trim().isEmpty) {
+      final before = _gestureStartSnapshot;
+      _gestureStartSnapshot = null;
+      final existedBefore =
+          before != null && before.layers.any((l) => l.id == editId);
+      if (before != null && !existedBefore) {
+        // Brand-new empty text layer cancelled without typing -> revert cleanly with 0 ghost undo steps!
+        state = before.copyWith(clearEditingText: true);
+        _scheduleDebouncedSave();
+        return;
+      }
+      final remaining = state.layers.where((l) => l.id != editId).toList();
+      final next = state.copyWith(
+        layers: remaining,
+        clearSelection: true,
+        clearInnerCrop: true,
+        clearEditingText: true,
+      );
+      if (before != null) {
+        _undoStack.add(SnapshotCommand(
+          description: 'Delete Empty Text',
+          before: before,
+          after: next,
+        ));
+        if (_undoStack.length > _maxHistory) _undoStack.removeAt(0);
+        _redoStack.clear();
+      }
+      state = next;
+      _scheduleDebouncedSave();
+      return;
+    }
+
+    if (current != null) {
+      final firstLine = rawText.trim().split('\n').first;
+      final updatedLayers = state.layers
+          .map((l) => l.id == editId
+              ? l.copyWith(name: firstLine.isEmpty ? l.name : firstLine)
+              : l)
+          .toList();
+      state = state.copyWith(
+        layers: updatedLayers,
+        clearEditingText: true,
+      );
+    } else {
+      state = state.copyWith(clearEditingText: true);
+    }
+    commitTransientEdit('Edit Text');
   }
 
   void toggleMultiSelectMode() {
@@ -1234,14 +1331,22 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   // ---- Layers ----
 
-  EditorLayer addTextLayer({String text = 'warda editor', String fontFamily = 'Cairo'}) {
+  EditorLayer addTextLayer({
+    String text = 'warda editor',
+    String fontFamily = 'Cairo',
+    bool startInlineEdit = false,
+  }) {
+    if (state.editingTextLayerId != null) {
+      finishInlineTextEdit();
+    }
     final isLightCanvas = state.background.type == BackgroundType.solid &&
         state.background.solidColor == 0xFFFFFFFF;
+    final initialText = startInlineEdit ? '' : text;
     final layer = EditorLayer(
       id: const Uuid().v4(),
-      name: text.split('\n').first,
+      name: initialText.isEmpty ? 'Text' : initialText.split('\n').first,
       type: LayerType.text,
-      text: text,
+      text: initialText,
       width: 280,
       height: 1,
       fontFamily: fontFamily,
@@ -1250,12 +1355,28 @@ class EditorNotifier extends StateNotifier<EditorState> {
       color: isLightCanvas ? 0xFF12121F : 0xFFFFFFFF,
       hasShadow: !isLightCanvas,
     );
+    if (startInlineEdit) {
+      _gestureStartSnapshot = state;
+      state = state.copyWith(
+        layers: [...state.layers, layer],
+        selectedLayerId: layer.id,
+        selectedLayerIds: {layer.id},
+        multiSelectMode: false,
+        clearInnerCrop: true,
+        editingTextLayerId: layer.id,
+      );
+      _scheduleDebouncedSave();
+      return layer;
+    }
     _commit(
       'Add Text',
       state.copyWith(
         layers: [...state.layers, layer],
         selectedLayerId: layer.id,
+        selectedLayerIds: {layer.id},
+        multiSelectMode: false,
         clearInnerCrop: true,
+        clearEditingText: true,
       ),
     );
     return layer;

@@ -46,6 +46,7 @@ class EditorState {
   final Set<String> selectedLayerIds; // Multi-selection support
   final bool multiSelectMode;
   final String? innerCropLayerId; // Active Canva-style inner image crop mode
+  final String? editingTextLayerId; // Active direct on-canvas inline text editing
   final EditorTool activeTool;
   final bool showGrid;
   final bool comparingOriginal;
@@ -91,6 +92,7 @@ class EditorState {
     this.selectedLayerIds = const {},
     this.multiSelectMode = false,
     this.innerCropLayerId,
+    this.editingTextLayerId,
     this.activeTool = EditorTool.none,
     this.showGrid = false,
     this.comparingOriginal = false,
@@ -223,6 +225,8 @@ class EditorState {
     bool clearSelection = false,
     String? innerCropLayerId,
     bool clearInnerCrop = false,
+    String? editingTextLayerId,
+    bool clearEditingText = false,
     EditorTool? activeTool,
     bool? showGrid,
     bool? comparingOriginal,
@@ -267,6 +271,9 @@ class EditorState {
       multiSelectMode: clearSelection ? false : (multiSelectMode ?? this.multiSelectMode),
       innerCropLayerId:
           clearInnerCrop ? null : (innerCropLayerId ?? this.innerCropLayerId),
+      editingTextLayerId: (clearSelection || clearEditingText)
+          ? null
+          : (editingTextLayerId ?? this.editingTextLayerId),
       activeTool: activeTool ?? this.activeTool,
       showGrid: showGrid ?? this.showGrid,
       comparingOriginal: comparingOriginal ?? this.comparingOriginal,

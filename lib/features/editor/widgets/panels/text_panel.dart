@@ -43,11 +43,15 @@ class _TextPanelState extends ConsumerState<TextPanel> {
             GestureDetector(
               onTap: () {
                 HapticFeedback.lightImpact();
+                final recent = ref.read(recentUsedFontsProvider);
+                final chosenFont = recent.isNotEmpty
+                    ? recent.first
+                    : (s.isAr ? 'Cairo' : 'Inter');
+                notifier.closeTool();
                 notifier.addTextLayer(
-                  text: s.isAr ? 'أضف نصك هنا' : 'Your Headline',
-                  fontFamily: s.isAr ? 'Cairo' : 'Inter',
+                  fontFamily: chosenFont,
+                  startInlineEdit: true,
                 );
-                widget.onOpenTextDialog();
               },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
@@ -174,6 +178,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
           return GestureDetector(
             onTap: () {
               HapticFeedback.lightImpact();
+              ref.read(recentUsedFontsProvider.notifier).recordUsed(p.$2);
               final layer = target ?? notifier.addTextLayer(text: p.$1, fontFamily: p.$2);
               notifier.updateLayer(
                 layer.id,
@@ -216,16 +221,33 @@ class _TextPanelState extends ConsumerState<TextPanel> {
   }
 
   Widget _buildFonts(EditorNotifier notifier, EditorLayer layer, AppStrings s) {
+    final recentFonts = ref.watch(recentUsedFontsProvider);
     final source = _fontGroup == 0
         ? arabicFontCatalog
         : _fontGroup == 1
             ? latinFontCatalog
             : pixoraFontCatalog;
-    final filtered = _fontQuery.trim().isEmpty
-        ? source
-        : source
-            .where((f) => f.toLowerCase().contains(_fontQuery.trim().toLowerCase()))
-            .toList();
+    final qLower = _fontQuery.trim().toLowerCase();
+    final ordered = <String>[];
+    final seenLower = <String>{};
+    for (final r in recentFonts) {
+      final clean = r.trim();
+      final key = clean.toLowerCase();
+      if (clean.isEmpty || seenLower.contains(key)) continue;
+      if (qLower.isEmpty || key.contains(qLower)) {
+        seenLower.add(key);
+        ordered.add(clean);
+      }
+    }
+    for (final f in source) {
+      final key = f.toLowerCase();
+      if (seenLower.contains(key)) continue;
+      if (qLower.isEmpty || key.contains(qLower)) {
+        seenLower.add(key);
+        ordered.add(f);
+      }
+    }
+    final filtered = ordered;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -240,6 +262,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
                   currentFontFamily: layer.fontFamily,
                   previewText: layer.text ?? '',
                   onSelectFont: (fam) {
+                    ref.read(recentUsedFontsProvider.notifier).recordUsed(fam);
                     notifier.updateLayer(
                       layer.id,
                       (l) => l.copyWith(fontFamily: fam),
@@ -314,6 +337,7 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               return GestureDetector(
                 onTap: () {
                   HapticFeedback.selectionClick();
+                  ref.read(recentUsedFontsProvider.notifier).recordUsed(family);
                   notifier.updateLayer(layer.id, (l) => l.copyWith(fontFamily: family));
                   ref
                       .read(downloadedGoogleFontsProvider.notifier)

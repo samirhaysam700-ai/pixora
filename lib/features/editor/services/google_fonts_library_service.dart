@@ -522,3 +522,71 @@ final downloadedGoogleFontsProvider =
     StateNotifierProvider<DownloadedGoogleFontsNotifier, Set<String>>(
   (_) => DownloadedGoogleFontsNotifier(),
 );
+
+/// Persists and exposes Most-Recently-Used (MRU) font families across restarts
+/// so the latest font used by the user is ALWAYS at index 0 (very top of every font list!).
+class RecentUsedFontsNotifier extends StateNotifier<List<String>> {
+  static const String _settingsBoxName = 'pixora_settings';
+  static const String _storageKey = 'recent_used_fonts';
+  static const int _maxRecent = 60;
+
+  RecentUsedFontsNotifier() : super(_loadInitial());
+
+  static List<String> _loadInitial() {
+    try {
+      if (!Hive.isBoxOpen(_settingsBoxName)) return const [];
+      final raw = Hive.box(_settingsBoxName).get(_storageKey);
+      if (raw is List) {
+        final out = <String>[];
+        final seen = <String>{};
+        for (final item in raw) {
+          final fam = item?.toString().trim() ?? '';
+          if (fam.isNotEmpty && seen.add(fam.toLowerCase())) {
+            out.add(fam);
+          }
+        }
+        return out;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> recordUsed(String family) async {
+    final clean = family.trim();
+    if (clean.isEmpty) return;
+    final lower = clean.toLowerCase();
+    final next = <String>[
+      clean,
+      for (final existing in state)
+        if (existing.toLowerCase() != lower) existing,
+    ];
+    if (next.length > _maxRecent) {
+      next.removeRange(_maxRecent, next.length);
+    }
+    state = next;
+    try {
+      final box = Hive.isBoxOpen(_settingsBoxName)
+          ? Hive.box(_settingsBoxName)
+          : await Hive.openBox(_settingsBoxName);
+      await box.put(_storageKey, next);
+    } catch (_) {}
+  }
+
+  Future<void> removeFont(String family) async {
+    final lower = family.trim().toLowerCase();
+    if (lower.isEmpty) return;
+    final next = state.where((f) => f.toLowerCase() != lower).toList();
+    if (next.length == state.length) return;
+    state = next;
+    try {
+      if (Hive.isBoxOpen(_settingsBoxName)) {
+        await Hive.box(_settingsBoxName).put(_storageKey, next);
+      }
+    } catch (_) {}
+  }
+}
+
+final recentUsedFontsProvider =
+    StateNotifierProvider<RecentUsedFontsNotifier, List<String>>(
+  (_) => RecentUsedFontsNotifier(),
+);

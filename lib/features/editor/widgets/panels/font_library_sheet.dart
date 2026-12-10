@@ -199,6 +199,9 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
         } else {
           HapticFeedback.mediumImpact();
           final family = added.first.familyName;
+          for (final item in added.reversed) {
+            ref.read(recentUsedFontsProvider.notifier).recordUsed(item.familyName);
+          }
           setState(() {
             _selectedFamily = family;
             _tab = _FontLangTab.saved;
@@ -235,6 +238,7 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
         ref.read(downloadedGoogleFontsProvider).contains(entry.family);
     if (alreadySaved &&
         CustomFontsNotifier.loadedFamilies.contains(entry.family)) {
+      ref.read(recentUsedFontsProvider.notifier).recordUsed(entry.family);
       setState(() => _selectedFamily = entry.family);
       widget.onSelectFont(entry.family);
       return;
@@ -246,6 +250,7 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
           .read(downloadedGoogleFontsProvider.notifier)
           .ensureDownloaded(entry.family);
       if (!mounted) return;
+      ref.read(recentUsedFontsProvider.notifier).recordUsed(entry.family);
       setState(() {
         _downloadingFamily = null;
         _selectedFamily = entry.family;
@@ -361,6 +366,7 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final customFonts = ref.watch(customFontsProvider);
     final downloaded = ref.watch(downloadedGoogleFontsProvider);
+    final recentFonts = ref.watch(recentUsedFontsProvider);
 
     final arCount = _catalog.where((f) => f.isArabic).length;
     final enCount = _catalog.length - arCount;
@@ -369,7 +375,9 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
     final qLower = _query.trim().toLowerCase();
     final filteredCustom = customFonts
         .where((c) =>
-            qLower.isEmpty || c.displayName.toLowerCase().contains(qLower))
+            qLower.isEmpty ||
+            c.displayName.toLowerCase().contains(qLower) ||
+            c.familyName.toLowerCase().contains(qLower))
         .toList();
 
     return SafeArea(
@@ -754,10 +762,12 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                   )
                 : _buildFontList(
                     filtered: filtered,
-                    customFonts:
+                    allCustomFonts: customFonts,
+                    tabCustomFonts:
                         _tab == _FontLangTab.saved || _tab == _FontLangTab.all
                             ? filteredCustom
                             : const [],
+                    recentFonts: recentFonts,
                     downloaded: downloaded,
                     s: s,
                     isDark: isDark,
@@ -891,13 +901,102 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
 
   Widget _buildFontList({
     required List<GoogleFontEntry> filtered,
-    required List<CustomFontAsset> customFonts,
+    required List<CustomFontAsset> allCustomFonts,
+    required List<CustomFontAsset> tabCustomFonts,
+    required List<String> recentFonts,
     required Set<String> downloaded,
     required AppStrings s,
     required bool isDark,
   }) {
-    final totalCount = customFonts.length + filtered.length;
-    if (totalCount == 0) {
+    final qLower = _query.trim().toLowerCase();
+    final hasSubFilter = (_tab == _FontLangTab.arabic && _arabicStyle != 'all') ||
+        (_tab == _FontLangTab.english && _englishCat != 'all');
+
+    final customByFamilyLower = <String, CustomFontAsset>{
+      for (final cf in allCustomFonts) cf.familyName.toLowerCase(): cf,
+    };
+    final catalogByFamilyLower = <String, GoogleFontEntry>{
+      for (final g in _catalog) g.family.toLowerCase(): g,
+    };
+    final filteredSetLower = <String>{
+      for (final g in filtered) g.family.toLowerCase(),
+    };
+
+    // Unified display list:
+    // 1) Recently used fonts ALWAYS first in exact MRU order (index 0 = last used font!)
+    // 2) Remaining custom fonts for this tab (deduplicated)
+    // 3) Remaining catalog fonts for this tab (deduplicated)
+    final items = <({
+      CustomFontAsset? custom,
+      GoogleFontEntry? google,
+      bool isRecent,
+    })>[];
+    final emittedFamiliesLower = <String>{};
+
+    for (final rawFam in recentFonts) {
+      final key = rawFam.trim().toLowerCase();
+      if (key.isEmpty || emittedFamiliesLower.contains(key)) continue;
+
+      final cf = customByFamilyLower[key];
+      if (cf != null) {
+        if (hasSubFilter) continue;
+        final matchesQuery = qLower.isEmpty ||
+            cf.displayName.toLowerCase().contains(qLower) ||
+            cf.familyName.toLowerCase().contains(qLower);
+        if (!matchesQuery) continue;
+        emittedFamiliesLower.add(key);
+        items.add((custom: cf, google: null, isRecent: true));
+        continue;
+      }
+
+      GoogleFontEntry? gEntry = catalogByFamilyLower[key];
+      if (gEntry == null &&
+          (downloaded.any((d) => d.toLowerCase() == key) ||
+              pixoraFontCatalog.any((p) => p.toLowerCase() == key))) {
+        final isAr = arabicFontCatalog.any((a) => a.toLowerCase() == key);
+        gEntry = GoogleFontEntry(
+          family: rawFam.trim(),
+          category: 'sans-serif',
+          isArabic: isAr,
+          arabicStyle: isAr
+              ? (GoogleFontsLibraryService.classifyArabicStyle(rawFam.trim()) ??
+                  'أخرى')
+              : null,
+          popularity: 1,
+          trending: 1,
+        );
+      }
+      if (gEntry == null) continue;
+
+      // When a specific sub-style/category is chosen, only pin recent fonts matching that sub-filter;
+      // otherwise ('all'), ALWAYS pin all recently used fonts at the very top of the list!
+      if (hasSubFilter && !filteredSetLower.contains(key)) continue;
+      if (qLower.isNotEmpty) {
+        final matchesQuery = gEntry.family.toLowerCase().contains(qLower) ||
+            (gEntry.arabicStyle?.toLowerCase().contains(qLower) ?? false) ||
+            gEntry.category.toLowerCase().contains(qLower);
+        if (!matchesQuery) continue;
+      }
+
+      emittedFamiliesLower.add(key);
+      items.add((custom: null, google: gEntry, isRecent: true));
+    }
+
+    for (final cf in tabCustomFonts) {
+      final key = cf.familyName.toLowerCase();
+      if (emittedFamiliesLower.add(key)) {
+        items.add((custom: cf, google: null, isRecent: false));
+      }
+    }
+
+    for (final g in filtered) {
+      final key = g.family.toLowerCase();
+      if (emittedFamiliesLower.add(key)) {
+        items.add((custom: null, google: g, isRecent: false));
+      }
+    }
+
+    if (items.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
@@ -933,17 +1032,25 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
 
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 26),
-      itemCount: totalCount,
+      itemCount: items.length,
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (ctx, idx) {
-        if (idx < customFonts.length) {
-          final cf = customFonts[idx];
-          return _buildCustomFontCard(cf, s, isDark);
+        final item = items[idx];
+        if (item.custom != null) {
+          return _buildCustomFontCard(
+            item.custom!,
+            s,
+            isDark,
+            isRecent: item.isRecent,
+            isMostRecent: item.isRecent && idx == 0,
+          );
         }
-        final entry = filtered[idx - customFonts.length];
+        final entry = item.google!;
         return _buildGoogleFontCard(
           entry,
           isSavedOffline: downloaded.contains(entry.family),
+          isRecent: item.isRecent,
+          isMostRecent: item.isRecent && idx == 0,
           s: s,
           isDark: isDark,
         );
@@ -954,8 +1061,10 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
   Widget _buildCustomFontCard(
     CustomFontAsset cf,
     AppStrings s,
-    bool isDark,
-  ) {
+    bool isDark, {
+    bool isRecent = false,
+    bool isMostRecent = false,
+  }) {
     final active = _selectedFamily == cf.familyName;
     final sample = _sampleCtrl.text.trim().isNotEmpty
         ? _sampleCtrl.text.trim()
@@ -963,6 +1072,7 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
+        ref.read(recentUsedFontsProvider.notifier).recordUsed(cf.familyName);
         setState(() => _selectedFamily = cf.familyName);
         widget.onSelectFont(cf.familyName);
       },
@@ -999,6 +1109,38 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                     ),
                   ),
                 ),
+                if (isRecent) ...[
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.history_rounded,
+                          size: 11,
+                          color: AppColors.primaryViolet,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          isMostRecent
+                              ? (s.isAr ? 'آخر استخدام' : 'Last used')
+                              : (s.isAr ? 'مستخدم' : 'Recent'),
+                          style: const TextStyle(
+                            fontSize: 9.8,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primaryViolet,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -1019,6 +1161,9 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                 GestureDetector(
                   onTap: () {
                     HapticFeedback.selectionClick();
+                    ref
+                        .read(recentUsedFontsProvider.notifier)
+                        .removeFont(cf.familyName);
                     ref.read(customFontsProvider.notifier).removeFont(cf.id);
                   },
                   child: Icon(
@@ -1050,6 +1195,8 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
   Widget _buildGoogleFontCard(
     GoogleFontEntry entry, {
     required bool isSavedOffline,
+    bool isRecent = false,
+    bool isMostRecent = false,
     required AppStrings s,
     required bool isDark,
   }) {
@@ -1122,6 +1269,39 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                           ),
                         ),
                       ),
+                      if (isRecent) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.history_rounded,
+                                size: 10.5,
+                                color: Color(0xFF10B981),
+                              ),
+                              const SizedBox(width: 2.5),
+                              Text(
+                                isMostRecent
+                                    ? (s.isAr ? 'آخر استخدام' : 'Last used')
+                                    : (s.isAr ? 'مستخدم' : 'Recent'),
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1174,6 +1354,9 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                         GestureDetector(
                           onTap: () {
                             HapticFeedback.selectionClick();
+                            ref
+                                .read(recentUsedFontsProvider.notifier)
+                                .removeFont(entry.family);
                             ref
                                 .read(downloadedGoogleFontsProvider.notifier)
                                 .remove(entry.family);

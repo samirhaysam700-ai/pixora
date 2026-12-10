@@ -883,8 +883,9 @@ Size measureTextLayerBox(
   double? overrideWidth,
   double? overrideHeight,
 }) {
-  final content =
-      (layer.text == null || layer.text!.isEmpty) ? 'warda editor' : layer.text!;
+  final raw =
+      (layer.text == null || layer.text!.isEmpty) ? 'اكتب نصك هنا' : layer.text!;
+  final content = raw.endsWith('\n') ? '$raw\u200B' : raw;
   final double hPad = layer.backgroundColor != null ? 28.0 : 16.0;
   final double vPad = layer.backgroundColor != null ? 16.0 : 12.0;
 

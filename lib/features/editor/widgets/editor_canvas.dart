@@ -84,6 +84,17 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   int _activePointers = 0;
   bool _multiTouchWorkspaceLatch = false;
   bool _pinchZoomActive = false;
+  bool _pinchElementActive = false;
+  bool _pinchElementIsGroup = false;
+  String? _pinchElementId;
+  double _pinchElementBaseScale = 1.0;
+  int _lastBodyTapMs = 0;
+  String? _lastBodyTapLayerId;
+
+  // Direct on-canvas inline text editing controller & focus
+  final TextEditingController _inlineTextController = TextEditingController();
+  final FocusNode _inlineTextFocusNode = FocusNode();
+  String? _boundEditingLayerId;
   Matrix4 _pinchBaseMatrix = Matrix4.identity();
   Offset _pinchStartCentroid = Offset.zero;
   double _pinchStartSpan = 1.0;
@@ -134,8 +145,129 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
   @override
   void dispose() {
+    _inlineTextController.dispose();
+    _inlineTextFocusNode.dispose();
     _viewerController.dispose();
     super.dispose();
+  }
+
+  void _syncInlineTextEditor(EditorState state) {
+    final editId = state.editingTextLayerId;
+    if (editId == _boundEditingLayerId) {
+      if (editId != null) {
+        EditorLayer? active;
+        for (final l in state.layers) {
+          if (l.id == editId) {
+            active = l;
+            break;
+          }
+        }
+        final modelText = active?.text ?? '';
+        if (active != null && _inlineTextController.text != modelText) {
+          _inlineTextController.value = TextEditingValue(
+            text: modelText,
+            selection: TextSelection.collapsed(offset: modelText.length),
+          );
+        }
+      }
+      return;
+    }
+
+    _boundEditingLayerId = editId;
+    if (editId != null) {
+      EditorLayer? target;
+      for (final l in state.layers) {
+        if (l.id == editId) {
+          target = l;
+          break;
+        }
+      }
+      final initial = target?.text ?? '';
+      _inlineTextController.value = TextEditingValue(
+        text: initial,
+        selection: TextSelection.collapsed(offset: initial.length),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _boundEditingLayerId == editId &&
+            !_inlineTextFocusNode.hasFocus) {
+          _inlineTextFocusNode.requestFocus();
+        }
+      });
+    } else {
+      if (_inlineTextFocusNode.hasFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _boundEditingLayerId == null) {
+            _inlineTextFocusNode.unfocus();
+          }
+        });
+      }
+    }
+  }
+
+  /// Finds the visually topmost visible layer at [globalPos] in z-order (from front to back),
+  /// accounting for every element's exact center, scale, box size, and rotation.
+  ({EditorLayer layer, int index})? _findTopMostLayerAtGlobal({
+    required Offset globalPos,
+    required EditorState state,
+    required Size canvasSize,
+    required double scaleFactor,
+  }) {
+    final artboardRO =
+        _artboardBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    if (artboardRO == null) return null;
+    final localPt = artboardRO.globalToLocal(globalPos);
+
+    for (int i = state.layers.length - 1; i >= 0; i--) {
+      final cand = state.layers[i];
+      if (!cand.visible) continue;
+      final candBox = _layerBoxSize(cand, scaleFactor, canvasSize);
+      final cx = cand.x * canvasSize.width;
+      final cy = cand.y * canvasSize.height;
+      final dx = localPt.dx - cx;
+      final dy = localPt.dy - cy;
+      final cosA = math.cos(-cand.rotation);
+      final sinA = math.sin(-cand.rotation);
+      final lx = dx * cosA - dy * sinA;
+      final ly = dx * sinA + dy * cosA;
+      final halfW = math.max(candBox.width * 0.5, 18.0);
+      final halfH = math.max(candBox.height * 0.5, 18.0);
+      if (lx.abs() <= halfW && ly.abs() <= halfH) {
+        return (layer: cand, index: i);
+      }
+    }
+    return null;
+  }
+
+  /// If a visible unselected element sits ABOVE (or unoccluded inside) the current selection
+  /// at [globalPos], selects that topmost element immediately and returns true!
+  bool _trySelectTopUnselectedLayerAt({
+    required Offset globalPos,
+    required EditorState state,
+    required Size canvasSize,
+    required double scaleFactor,
+  }) {
+    final hit = _findTopMostLayerAtGlobal(
+      globalPos: globalPos,
+      state: state,
+      canvasSize: canvasSize,
+      scaleFactor: scaleFactor,
+    );
+    if (hit == null) return false;
+    if (state.effectiveSelectedIds.contains(hit.layer.id)) return false;
+
+    HapticFeedback.selectionClick();
+    FocusScope.of(context).unfocus();
+    final notifier = ref.read(editorProvider.notifier);
+    if (state.multiSelectMode) {
+      notifier.toggleLayerInSelection(hit.layer.id);
+    } else {
+      notifier.selectLayer(hit.layer.id);
+      if (hit.layer.type == LayerType.image && hit.layer.imagePath == null) {
+        _pickPhotoIntoLayer(hit.layer);
+      }
+    }
+    return true;
   }
 
   void _clearSnapGuides() {
@@ -402,27 +534,35 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final notifier = ref.read(editorProvider.notifier);
     final isDrawMode = state.activeTool == EditorTool.draw;
     final isInnerCropActive = state.innerCropLayerId != null;
+    final isInlineEditingText = state.editingTextLayerId != null;
+
+    _syncInlineTextEditor(state);
 
     if (_miniBarLayerId != state.selectedLayerId) {
       _miniBarLayerId = state.selectedLayerId;
       _miniBarDragOffset = Offset.zero;
     }
 
+    void dismissCanvasFocusAndSelection() {
+      FocusScope.of(context).unfocus();
+      if (isInlineEditingText) {
+        notifier.finishInlineTextEdit();
+      } else if (isInnerCropActive) {
+        notifier.exitInnerCrop();
+      } else if (state.selectedLayerId != null) {
+        notifier.selectLayer(null);
+      }
+    }
+
     return Stack(
       children: [
         // Full-bleed background tap catch -> tapping ANY empty grey workspace
-        // outside the artboard immediately dismisses selection, mini-bar & panel!
+        // outside the artboard immediately dismisses inline text edit / selection / mini-bar!
         if (!isDrawMode)
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onTap: () {
-                if (isInnerCropActive) {
-                  notifier.exitInnerCrop();
-                } else if (state.selectedLayerId != null) {
-                  notifier.selectLayer(null);
-                }
-              },
+              onTap: dismissCanvasFocusAndSelection,
             ),
           ),
 
@@ -483,15 +623,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  // 1. Workspace margin tap -> deselect or exit inner crop
+                  // 1. Workspace margin tap -> deselect or exit inner crop / inline text edit
                   Positioned.fill(
                     child: GestureDetector(
                       behavior: HitTestBehavior.translucent,
                       onTap: () {
-                        if (isInnerCropActive) {
-                          notifier.exitInnerCrop();
-                        } else if (!isDrawMode) {
-                          notifier.selectLayer(null);
+                        if (!isDrawMode) {
+                          dismissCanvasFocusAndSelection();
                         }
                       },
                     ),
@@ -548,18 +686,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             ),
                           ),
 
-                          // Tap ANY empty area inside the white artboard -> deselect immediately!
+                          // Tap ANY empty area inside the white artboard -> commit inline text or deselect immediately!
                           if (!isDrawMode)
                             Positioned.fill(
                               child: GestureDetector(
                                 behavior: HitTestBehavior.translucent,
-                                onTap: () {
-                                  if (isInnerCropActive) {
-                                    notifier.exitInnerCrop();
-                                  } else if (state.selectedLayerId != null) {
-                                    notifier.selectLayer(null);
-                                  }
-                                },
+                                onTap: dismissCanvasFocusAndSelection,
                               ),
                             ),
 
@@ -680,11 +812,17 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   _swipeAxisDecided = false;
                 }
 
-                // 2+ fingers ANYWHERE -> immediately own pinch-zoom + 2-finger pan with ZERO Gesture Arena conflict!
+                // 2+ fingers ANYWHERE -> if an unlocked element/group is selected, 2-finger pinch
+                // scales THAT selected element smoothly; otherwise zooms & pans the workspace!
                 if (_activeTouchMap.length >= 2 &&
                     !isDrawMode &&
                     !isInnerCropActive) {
                   _multiTouchWorkspaceLatch = true;
+
+                  if (state.editingTextLayerId != null) {
+                    FocusScope.of(context).unfocus();
+                    notifier.finishInlineTextEdit(removeIfEmpty: false);
+                  }
 
                   // Cancel any accidental 1-finger layer move / resize / rotate / page swipe cleanly
                   if (_isMovingLayer && _multiBasePositions.isNotEmpty) {
@@ -715,19 +853,100 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   _clearSnapGuides();
 
                   final pts = _activeTouchMap.values.take(2).toList();
-                  _pinchZoomActive = true;
-                  _pinchBaseMatrix = Matrix4.copy(_viewerController.value);
-                  _pinchStartCentroid = (pts[0] + pts[1]) * 0.5;
-                  _pinchStartSpan =
-                      math.max(12.0, (pts[0] - pts[1]).distance);
-                  _interactionStartZoom =
-                      _pinchBaseMatrix.getMaxScaleOnAxis();
+                  final curState = ref.read(editorProvider);
+                  final selLayers = curState.selectedLayers;
+                  final hasUnlockedSelection =
+                      selLayers.isNotEmpty && selLayers.any((l) => !l.locked);
+
+                  if (hasUnlockedSelection) {
+                    _pinchZoomActive = false;
+                    _pinchElementActive = true;
+                    _pinchStartSpan =
+                        math.max(16.0, (pts[0] - pts[1]).distance);
+                    notifier.beginTransientEdit();
+                    setState(() => _isResizingHandle = true);
+
+                    if (selLayers.length >= 2) {
+                      _pinchElementIsGroup = true;
+                      _pinchElementId = null;
+                      final gRect =
+                          _computeGroupBounds(selLayers, canvasSize, scaleFactor);
+                      _groupCenterCanvasPx = gRect.center;
+                      _multiBaseTransforms = {
+                        for (final m in selLayers)
+                          m.id: (
+                            x: m.x,
+                            y: m.y,
+                            scale: m.scale,
+                            rotation: m.rotation,
+                          ),
+                      };
+                    } else {
+                      _pinchElementIsGroup = false;
+                      final target = selLayers.first;
+                      _pinchElementId = target.id;
+                      _pinchElementBaseScale = target.scale;
+                    }
+                  } else {
+                    _pinchElementActive = false;
+                    _pinchZoomActive = true;
+                    _pinchBaseMatrix = Matrix4.copy(_viewerController.value);
+                    _pinchStartCentroid = (pts[0] + pts[1]) * 0.5;
+                    _pinchStartSpan =
+                        math.max(12.0, (pts[0] - pts[1]).distance);
+                    _interactionStartZoom =
+                        _pinchBaseMatrix.getMaxScaleOnAxis();
+                  }
                 }
               },
               onPointerMove: (e) {
                 if (!_activeTouchMap.containsKey(e.pointer)) return;
                 _activeTouchMap[e.pointer] = e.localPosition;
                 _activePointers = _activeTouchMap.length;
+
+                // A0. Universal 2-Finger Pinch-to-Scale for ANY Selected Element (Image, Text, Shape, Sticker, or Group!)
+                if (_pinchElementActive &&
+                    _activeTouchMap.length >= 2 &&
+                    !isDrawMode &&
+                    !isInnerCropActive) {
+                  final pts = _activeTouchMap.values.take(2).toList();
+                  final span = math.max(16.0, (pts[0] - pts[1]).distance);
+                  final ratio =
+                      (span / _pinchStartSpan).clamp(0.15, 6.5).toDouble();
+
+                  if (_pinchElementIsGroup) {
+                    final invW = 1.0 / math.max(1.0, canvasSize.width);
+                    final invH = 1.0 / math.max(1.0, canvasSize.height);
+                    final nextMap = <String,
+                        ({double x, double y, double scale, double rotation})>{};
+                    _multiBaseTransforms.forEach((id, base) {
+                      final basePx = Offset(
+                        base.x * canvasSize.width,
+                        base.y * canvasSize.height,
+                      );
+                      final nextPx = _groupCenterCanvasPx +
+                          (basePx - _groupCenterCanvasPx) * ratio;
+                      nextMap[id] = (
+                        x: nextPx.dx * invW,
+                        y: nextPx.dy * invH,
+                        scale: (base.scale * ratio).clamp(0.12, 7.0).toDouble(),
+                        rotation: base.rotation,
+                      );
+                    });
+                    notifier.transformSelectedLayers(nextMap, commit: false);
+                  } else if (_pinchElementId != null) {
+                    final targetId = _pinchElementId!;
+                    final nextScale = (_pinchElementBaseScale * ratio)
+                        .clamp(0.12, 7.0)
+                        .toDouble();
+                    notifier.updateLayer(
+                      targetId,
+                      (l) => l.copyWith(scale: nextScale),
+                      commit: false,
+                    );
+                  }
+                  return;
+                }
 
                 // A. Silky 60-120fps 2-Finger Workspace Pinch-Zoom & Pan
                 if (_pinchZoomActive &&
@@ -832,6 +1051,16 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 _activeTouchMap.remove(e.pointer);
                 _activePointers = _activeTouchMap.length;
 
+                // Finish 2-finger selected-element pinch-resize cleanly
+                if (_pinchElementActive && _activeTouchMap.length < 2) {
+                  _pinchElementActive = false;
+                  _pinchElementId = null;
+                  if (_isResizingHandle) {
+                    setState(() => _isResizingHandle = false);
+                  }
+                  notifier.commitTransientEdit('Pinch Resize');
+                }
+
                 // Finish 2-finger pinch-zoom cleanly
                 if (_pinchZoomActive && _activeTouchMap.length < 2) {
                   _pinchZoomActive = false;
@@ -914,13 +1143,23 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 _activeTouchMap.remove(e.pointer);
                 _activePointers = _activeTouchMap.length;
                 if (_activeTouchMap.length < 2) {
-                  _pinchZoomActive = false;
-                  final zoom = _viewerController.value.getMaxScaleOnAxis();
-                  if (zoom < 0.98) {
-                    _viewerController.value = Matrix4.identity();
-                    notifier.setZoom(1.0);
-                  } else {
-                    notifier.setZoom(zoom);
+                  if (_pinchElementActive) {
+                    _pinchElementActive = false;
+                    _pinchElementId = null;
+                    if (_isResizingHandle) {
+                      setState(() => _isResizingHandle = false);
+                    }
+                    notifier.commitTransientEdit('Pinch Resize');
+                  }
+                  if (_pinchZoomActive) {
+                    _pinchZoomActive = false;
+                    final zoom = _viewerController.value.getMaxScaleOnAxis();
+                    if (zoom < 0.98) {
+                      _viewerController.value = Matrix4.identity();
+                      notifier.setZoom(1.0);
+                    } else {
+                      notifier.setZoom(zoom);
+                    }
                   }
                 }
                 if (_activeTouchMap.isEmpty) {
@@ -957,11 +1196,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       child: GestureDetector(
                         behavior: HitTestBehavior.translucent,
                         onTap: () {
-                          if (isInnerCropActive) {
-                            notifier.exitInnerCrop();
-                          } else if (!isDrawMode &&
-                              state.selectedLayerId != null) {
-                            notifier.selectLayer(null);
+                          if (!isDrawMode) {
+                            dismissCanvasFocusAndSelection();
                           }
                         },
                         // 1-finger pan on empty workspace whenever zoomed in (> 102%)
@@ -1215,8 +1451,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     return Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        // 5. Minimal Canva-Style Floating Mini-Bar (hides automatically while moving, resizing, rotating, or swiping pages!)
+                        // 5. Minimal Canva-Style Floating Mini-Bar (hides automatically while inline-typing, moving, resizing, rotating, or swiping pages!)
                         if (!isDrawMode &&
+                            !isInlineEditingText &&
                             selectedLayer != null &&
                             selectedLayer.visible &&
                             state.innerCropLayerId != selectedLayer.id &&
@@ -1988,7 +2225,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Unified Group Body Drag Area
+          // Unified Group Body Drag Area (tapping any unselected element visually above/inside selects it immediately!)
           Positioned(
             left: boxLeftInTotal,
             top: handlePadTop,
@@ -1997,7 +2234,14 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               dragStartBehavior: DragStartBehavior.down,
-              onTap: () {},
+              onTapUp: (details) {
+                _trySelectTopUnselectedLayerAt(
+                  globalPos: details.globalPosition,
+                  state: state,
+                  canvasSize: canvasSize,
+                  scaleFactor: scaleFactor,
+                );
+              },
               onPanStart: (d) => startGroupMove(d.globalPosition),
               onPanUpdate: (d) => updateGroupMove(d.globalPosition),
               onPanEnd: (_) => endGroupMove(),
@@ -2373,6 +2617,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             layer.type == LayerType.shape ||
             (layer.type == LayerType.text && layer.curveAmount.abs() <= 0.05));
     final isMulti = state.selectedCount > 1;
+    final bool isEditingThisText =
+        layer.type == LayerType.text && state.editingTextLayerId == layer.id;
     // Keep handles & selection outline sleek and constant visual size when zoomed in!
     final double invZoom = (1.0 / math.max(1.0, state.canvasZoom)).clamp(0.28, 1.0).toDouble();
 
@@ -2390,39 +2636,66 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            // Inner body: Canva Inner Crop OR Normal Move/Pinch (supports multi-select!)
+            // Inner body: Direct On-Canvas Inline Text Field OR Canva Inner Crop OR Normal Move/Tap
             Positioned(
               left: boxLeftInTotal,
               top: handlePadTop,
               width: box.width,
               height: box.height,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                dragStartBehavior: DragStartBehavior.down,
-                onTap: () {
-                  if (!isInnerCrop &&
-                      layer.type == LayerType.image &&
-                      layer.imagePath == null) {
-                    _pickPhotoIntoLayer(layer);
-                  }
-                },
-                onDoubleTap: () {
-                  if (layer.type == LayerType.text) {
-                    widget.onEditSelectedText?.call();
-                  } else if (layer.type == LayerType.image) {
-                    if (layer.imagePath == null) {
-                      _pickPhotoIntoLayer(layer);
-                    } else if (isInnerCrop) {
-                      notifier.exitInnerCrop();
-                    } else {
-                      HapticFeedback.mediumImpact();
-                      notifier.enterInnerCrop(layer.id);
-                    }
-                  }
-                },
-                // In normal mode use onPan (1-finger only!) so 2-finger pinch-zoom
-                // ALWAYS zooms the entire canvas smoothly even while an element is selected!
-                onPanStart: isInnerCrop
+              child: isEditingThisText
+                  ? _buildInlineCanvasTextEditor(
+                      layer: layer,
+                      scaleFactor: scaleFactor,
+                      invZoom: invZoom,
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onTapUp: (details) {
+                        // 1) If an unselected element sits visually ON TOP of this selected element
+                        //    at the tapped point, select that upper element immediately (0ms delay)!
+                        if (!isInnerCrop &&
+                            _trySelectTopUnselectedLayerAt(
+                              globalPos: details.globalPosition,
+                              state: state,
+                              canvasSize: canvasSize,
+                              scaleFactor: scaleFactor,
+                            )) {
+                          return;
+                        }
+
+                        // 2) Tapping an already-selected text element opens direct inline on-canvas typing!
+                        if (!isInnerCrop &&
+                            layer.type == LayerType.text &&
+                            !layer.locked) {
+                          widget.onEditSelectedText?.call();
+                          return;
+                        }
+
+                        // 3) Empty photo frame -> pick photo; filled photo -> fast 0ms-lag double-tap detection for inner crop!
+                        if (layer.type == LayerType.image) {
+                          if (!isInnerCrop && layer.imagePath == null) {
+                            _pickPhotoIntoLayer(layer);
+                            return;
+                          }
+                          final nowMs = DateTime.now().millisecondsSinceEpoch;
+                          if (_lastBodyTapLayerId == layer.id &&
+                              (nowMs - _lastBodyTapMs) <= 310) {
+                            _lastBodyTapMs = 0;
+                            _lastBodyTapLayerId = null;
+                            if (isInnerCrop) {
+                              notifier.exitInnerCrop();
+                            } else {
+                              HapticFeedback.mediumImpact();
+                              notifier.enterInnerCrop(layer.id);
+                            }
+                          } else {
+                            _lastBodyTapMs = nowMs;
+                            _lastBodyTapLayerId = layer.id;
+                          }
+                        }
+                      },
+                      onPanStart: isInnerCrop
                     ? null
                     : (details) {
                         if (layer.locked ||
@@ -2578,7 +2851,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             ),
 
             // 4 CORNER HANDLES + 4 ANCHORED EDGE HANDLES + ROTATE & REMOTE MOVE HANDLES
-            if (!layer.locked && !isInnerCrop) ...[
+            if (!layer.locked && !isInnerCrop && !isEditingThisText) ...[
               // Corner Handles (Generous 54x54 forgiving touch target, sleek 16x16 visual dot!)
               Positioned(
                 left: boxLeftInTotal - 27,
@@ -2865,6 +3138,133 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Direct on-canvas inline text editor (zero popup dialogs!):
+  /// Renders right inside the selected text layer at its exact font, size, color,
+  /// alignment, background pill, rotation, and scale — growing live as the user types!
+  Widget _buildInlineCanvasTextEditor({
+    required EditorLayer layer,
+    required double scaleFactor,
+    required double invZoom,
+  }) {
+    final s = AppStrings.of(context);
+    final notifier = ref.read(editorProvider.notifier);
+    final rawBox = measureTextLayerBox(layer);
+    final double unscaledW = rawBox.width * scaleFactor;
+    final double unscaledH = rawBox.height * scaleFactor;
+    final double hPad =
+        (layer.backgroundColor != null ? 13.0 : 7.0) * scaleFactor;
+    final double vPad =
+        (layer.backgroundColor != null ? 7.0 : 5.0) * scaleFactor;
+    final double scaledFontSize = layer.fontSize * scaleFactor;
+
+    final currentText = layer.text ?? '';
+    final TextDirection textDir = layer.isRtl == null
+        ? (RegExp(r'[\u0600-\u06FF]').hasMatch(
+                currentText.isEmpty ? (s.isAr ? 'أ' : 'A') : currentText)
+            ? TextDirection.rtl
+            : TextDirection.ltr)
+        : (layer.isRtl! ? TextDirection.rtl : TextDirection.ltr);
+
+    final fx = layer.textEffect;
+    final fxColor = Color(layer.effectColor);
+    final intensity = layer.effectIntensity.clamp(0.1, 1.0);
+    final bool isNeon = fx == 'neon' || layer.hasGlow;
+    final bool isShadow = fx == 'shadow' || layer.hasShadow;
+
+    final shadows = <Shadow>[
+      if (isShadow)
+        Shadow(
+          color: (fx == 'shadow' ? fxColor : Colors.black)
+              .withValues(alpha: (0.35 + intensity * 0.55).clamp(0.0, 1.0)),
+          blurRadius: (4.0 + intensity * 16.0) * scaleFactor,
+          offset: Offset(
+            (1.5 + intensity * 3.0) * scaleFactor,
+            (2.5 + intensity * 4.5) * scaleFactor,
+          ),
+        ),
+      if (isNeon) ...[
+        Shadow(
+          color: fxColor.withValues(alpha: 0.95),
+          blurRadius: (4.0 + intensity * 6.0) * scaleFactor,
+        ),
+        Shadow(
+          color: fxColor.withValues(alpha: 0.65),
+          blurRadius: (12.0 + intensity * 16.0) * scaleFactor,
+        ),
+      ],
+    ];
+
+    final textStyle = resolvePixoraFont(
+      layer.fontFamily,
+      fontSize: scaledFontSize,
+      fontWeight: layer.flutterFontWeight,
+      color: Color(layer.color),
+      italic: layer.italic,
+      underline: layer.underline,
+      letterSpacing: layer.letterSpacing * scaleFactor,
+      height: layer.lineHeight,
+      shadows: shadows.isEmpty ? null : shadows,
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: AppColors.primaryViolet,
+          width: 2.0 * invZoom,
+        ),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Center(
+        child: Transform.scale(
+          scale: layer.scale,
+          alignment: Alignment.center,
+          child: Container(
+            width: unscaledW,
+            height: unscaledH,
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+            alignment: Alignment.center,
+            decoration: layer.backgroundColor != null
+                ? BoxDecoration(
+                    color: Color(layer.backgroundColor!),
+                    borderRadius: BorderRadius.circular(12 * scaleFactor),
+                  )
+                : null,
+            child: TextField(
+              controller: _inlineTextController,
+              focusNode: _inlineTextFocusNode,
+              autofocus: true,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              textAlign: layer.flutterTextAlign,
+              textDirection: textDir,
+              cursorColor: AppColors.primaryViolet,
+              cursorWidth: 2.2,
+              style: textStyle,
+              decoration: InputDecoration(
+                isCollapsed: true,
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+                hintText: s.isAr ? 'اكتب نصك هنا...' : 'Type here...',
+                hintTextDirection: textDir,
+                hintStyle: textStyle.copyWith(
+                  color: Color(layer.color).withValues(alpha: 0.36),
+                ),
+              ),
+              onChanged: (val) {
+                notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(text: val),
+                  commit: false,
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -3415,11 +3815,21 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required double viewW,
     required double viewH,
   }) {
-    final box = _layerBoxSize(layer, scaleFactor, canvasSize);
-    final stageCx = padX + layer.x * canvasSize.width;
-    final stageCy = padY + layer.y * canvasSize.height;
-    final halfW = box.width * 0.5;
-    final halfH = box.height * 0.5;
+    final bool isMulti = state.selectedLayers.length >= 2;
+    final Rect targetBounds = isMulti
+        ? _computeGroupBounds(state.selectedLayers, canvasSize, scaleFactor)
+        : Rect.fromCenter(
+            center: Offset(
+              layer.x * canvasSize.width,
+              layer.y * canvasSize.height,
+            ),
+            width: _layerBoxSize(layer, scaleFactor, canvasSize).width,
+            height: _layerBoxSize(layer, scaleFactor, canvasSize).height,
+          );
+    final stageCx = padX + targetBounds.center.dx;
+    final stageCy = padY + targetBounds.center.dy;
+    final halfW = targetBounds.width * 0.5;
+    final halfH = targetBounds.height * 0.5;
 
     final vCenter = MatrixUtils.transformPoint(
       viewMatrix,
@@ -3434,8 +3844,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       Offset(stageOriginX + stageCx + halfW, stageOriginY + stageCy + halfH),
     );
 
-    final double realPxW = (box.width / math.max(1.0, canvasSize.width)) * state.canvasWidth;
-    final double realPxH = (box.height / math.max(1.0, canvasSize.height)) * state.canvasHeight;
+    final double realPxW = (targetBounds.width / math.max(1.0, canvasSize.width)) * state.canvasWidth;
+    final double realPxH = (targetBounds.height / math.max(1.0, canvasSize.height)) * state.canvasHeight;
     final double realCmW = realPxW / CanvasPresets.pxPerCm300Dpi;
     final double realCmH = realPxH / CanvasPresets.pxPerCm300Dpi;
 
@@ -4474,7 +4884,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             child: _buildBasePhoto(state),
           ),
         for (final layer in state.layers)
-          if (layer.visible)
+          if (layer.visible && state.editingTextLayerId != layer.id)
             Positioned(
               key: ValueKey('art_layer_${layer.id}'),
               left: layer.x * canvasSize.width,

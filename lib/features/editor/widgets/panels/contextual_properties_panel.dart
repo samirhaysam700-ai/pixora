@@ -89,6 +89,9 @@ class _ContextualPropertiesPanelState
         );
       } else {
         HapticFeedback.mediumImpact();
+        for (final item in added.reversed) {
+          ref.read(recentUsedFontsProvider.notifier).recordUsed(item.familyName);
+        }
         ref.read(editorProvider.notifier).updateLayer(
               layer.id,
               (l) => l.copyWith(fontFamily: added.first.familyName),
@@ -343,15 +346,60 @@ class _ContextualPropertiesPanelState
       EditorNotifier notifier, EditorLayer layer, AppStrings s) {
     final customFonts = ref.watch(customFontsProvider);
     final downloadedGFonts = ref.watch(downloadedGoogleFontsProvider);
+    final recentFonts = ref.watch(recentUsedFontsProvider);
     final q = _fontQuery.trim().toLowerCase();
+
+    final customByFamilyLower = <String, CustomFontAsset>{
+      for (final cf in customFonts) cf.familyName.toLowerCase(): cf,
+    };
 
     final List<({String family, String label, String? customId, bool isOffline})>
         entries = [];
-    final addedFamilies = <String>{};
+    final addedFamiliesLower = <String>{};
+
+    // 1) Pin ALL recently used fonts at the VERY START in exact MRU order (index 0 = last used!)
+    for (final rawFam in recentFonts) {
+      final key = rawFam.trim().toLowerCase();
+      if (key.isEmpty || addedFamiliesLower.contains(key)) continue;
+
+      final cf = customByFamilyLower[key];
+      if (cf != null) {
+        if (q.isEmpty ||
+            cf.displayName.toLowerCase().contains(q) ||
+            cf.familyName.toLowerCase().contains(q)) {
+          addedFamiliesLower.add(key);
+          entries.add((
+            family: cf.familyName,
+            label: cf.displayName,
+            customId: cf.id,
+            isOffline: true,
+          ));
+        }
+        continue;
+      }
+
+      if (_fontGroup == 3 && !downloadedGFonts.any((d) => d.toLowerCase() == key)) {
+        continue;
+      }
+      if (q.isEmpty || key.contains(q)) {
+        final isArFont = arabicFontCatalog.any((a) => a.toLowerCase() == key);
+        addedFamiliesLower.add(key);
+        entries.add((
+          family: rawFam.trim(),
+          label: isArFont && s.isAr ? 'وردة • ${rawFam.trim()}' : rawFam.trim(),
+          customId: null,
+          isOffline: downloadedGFonts.any((d) => d.toLowerCase() == key),
+        ));
+      }
+    }
+
+    // 2) Remaining saved/custom fonts & catalog fonts (deduplicated)
     if (_fontGroup == 3 || _fontGroup == 2) {
       for (final cf in customFonts) {
+        final key = cf.familyName.toLowerCase();
+        if (addedFamiliesLower.contains(key)) continue;
         if (q.isEmpty || cf.displayName.toLowerCase().contains(q)) {
-          addedFamilies.add(cf.familyName);
+          addedFamiliesLower.add(key);
           entries.add((
             family: cf.familyName,
             label: cf.displayName,
@@ -361,9 +409,10 @@ class _ContextualPropertiesPanelState
         }
       }
       for (final gf in downloadedGFonts) {
-        if (addedFamilies.contains(gf)) continue;
-        if (q.isEmpty || gf.toLowerCase().contains(q)) {
-          addedFamilies.add(gf);
+        final key = gf.toLowerCase();
+        if (addedFamiliesLower.contains(key)) continue;
+        if (q.isEmpty || key.contains(q)) {
+          addedFamiliesLower.add(key);
           entries.add((
             family: gf,
             label: gf,
@@ -380,9 +429,11 @@ class _ContextualPropertiesPanelState
               ? latinFontCatalog
               : pixoraFontCatalog;
       for (final f in source) {
-        if (addedFamilies.contains(f)) continue;
-        if (q.isEmpty || f.toLowerCase().contains(q)) {
+        final key = f.toLowerCase();
+        if (addedFamiliesLower.contains(key)) continue;
+        if (q.isEmpty || key.contains(q)) {
           final isArFont = arabicFontCatalog.contains(f);
+          addedFamiliesLower.add(key);
           entries.add((
             family: f,
             label: isArFont && s.isAr ? 'وردة • $f' : f,
@@ -410,6 +461,7 @@ class _ContextualPropertiesPanelState
                     currentFontFamily: layer.fontFamily,
                     previewText: layer.text ?? '',
                     onSelectFont: (fam) {
+                      ref.read(recentUsedFontsProvider.notifier).recordUsed(fam);
                       notifier.updateLayer(
                         layer.id,
                         (l) => l.copyWith(fontFamily: fam),
@@ -550,6 +602,9 @@ class _ContextualPropertiesPanelState
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();
+                        ref
+                            .read(recentUsedFontsProvider.notifier)
+                            .recordUsed(item.family);
                         notifier.updateLayer(
                             layer.id, (l) => l.copyWith(fontFamily: item.family));
                         if (item.customId == null) {

@@ -15,6 +15,7 @@ import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../providers/editor_provider.dart';
+import '../services/google_fonts_library_service.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/export_sheet.dart';
 import '../widgets/pages_overview_sheet.dart';
@@ -120,40 +121,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
   }
 
-  Future<void> _openEditTextDialog() async {
-    final s = AppStrings.of(context);
+  void _openEditTextDialog() {
     final selected = ref.read(editorProvider).selectedLayer;
     if (selected == null || selected.type != LayerType.text) return;
-
-    final controller = TextEditingController(text: selected.text ?? '');
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(s.editText),
-        content: TextField(
-          controller: controller,
-          maxLines: 4,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: s.addText,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text(s.done),
-          ),
-        ],
-      ),
-    );
-    if (result != null && result.trim().isNotEmpty) {
-      ref.read(editorProvider.notifier).updateLayer(
-            selected.id,
-            (l) => l.copyWith(text: result, name: result.split('\n').first),
-          );
+    HapticFeedback.selectionClick();
+    if (_sheetOpen) {
+      setState(() => _sheetOpen = false);
     }
+    final notifier = ref.read(editorProvider.notifier);
+    notifier.closeTool();
+    notifier.startInlineTextEdit(selected.id);
   }
 
   /// Captures a fast crisp PNG thumbnail of the clean artboard (without handles).
@@ -452,12 +429,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           label: s.isAr ? 'نص' : 'Text',
           icon: Icons.title_rounded,
           onTap: () {
+            HapticFeedback.selectionClick();
+            if (_sheetOpen) {
+              setState(() => _sheetOpen = false);
+            }
             notifier.closeTool();
+            final recent = ref.read(recentUsedFontsProvider);
+            final chosenFont = recent.isNotEmpty
+                ? recent.first
+                : (s.isAr ? 'Cairo' : 'Inter');
             notifier.addTextLayer(
-              text: s.isAr ? 'أضف نصك هنا' : 'Your Headline',
-              fontFamily: s.isAr ? 'Cairo' : 'Inter',
+              fontFamily: chosenFont,
+              startInlineEdit: true,
             );
-            _openEditTextDialog();
           },
         ),
         BottomBarToolItem(
@@ -572,6 +556,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               currentFontFamily: selected.fontFamily,
               previewText: selected.text ?? '',
               onSelectFont: (fam) {
+                ref.read(recentUsedFontsProvider.notifier).recordUsed(fam);
                 notifier.updateLayer(
                   selected.id,
                   (l) => l.copyWith(fontFamily: fam),
@@ -827,9 +812,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final showGlobalTool =
-        state.activeTool != EditorTool.none && _isGlobalOverlayTool(state.activeTool);
-    final isBottomSheetVisible = showGlobalTool || _sheetOpen;
+    final isInlineEditingText = state.editingTextLayerId != null;
+    final showGlobalTool = !isInlineEditingText &&
+        state.activeTool != EditorTool.none &&
+        _isGlobalOverlayTool(state.activeTool);
+    final isBottomSheetVisible =
+        !isInlineEditingText && (showGlobalTool || _sheetOpen);
     final selected = state.selectedLayer;
     final contextKey = selected == null ? 'page' : selected.type.name;
 
@@ -854,6 +842,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
+          if (state.editingTextLayerId != null) {
+            FocusScope.of(context).unfocus();
+            notifier.finishInlineTextEdit();
+            return;
+          }
           _saveThumbnailAndExit();
         }
       },
@@ -1137,14 +1130,207 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               ),
             ),
 
-            // ---- CANVA-CLEAN CONTEXTUAL BOTTOM DOCK WITH ALWAYS-VISIBLE UNDO / REDO ----
-            ProContextualBottomBar(
-              contextKey: contextKey,
-              items: bottomItems,
-              canUndo: notifier.canUndo,
-              canRedo: notifier.canRedo,
-              onUndo: notifier.undo,
-              onRedo: notifier.redo,
+            // ---- CANVA-CLEAN CONTEXTUAL BOTTOM DOCK (OR COMPACT KEYBOARD BAR WHILE TYPING INLINE TEXT) ----
+            if (isInlineEditingText &&
+                selected != null &&
+                selected.type == LayerType.text)
+              _buildInlineTextKeyboardBar(
+                context: context,
+                s: s,
+                isDark: isDark,
+                layer: selected,
+                notifier: notifier,
+              )
+            else
+              ProContextualBottomBar(
+                contextKey: contextKey,
+                items: bottomItems,
+                canUndo: notifier.canUndo,
+                canRedo: notifier.canRedo,
+                onUndo: notifier.undo,
+                onRedo: notifier.redo,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInlineTextKeyboardBar({
+    required BuildContext context,
+    required AppStrings s,
+    required bool isDark,
+    required EditorLayer layer,
+    required EditorNotifier notifier,
+  }) {
+    final isRtlText = layer.isRtl ??
+        RegExp(r'[\u0600-\u06FF]').hasMatch(layer.text ?? (s.isAr ? 'أ' : ''));
+    final IconData alignIcon = switch (layer.textAlign) {
+      'left' => Icons.format_align_left_rounded,
+      'right' => Icons.format_align_right_rounded,
+      _ => Icons.format_align_center_rounded,
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppColors.cardSurface(isDark),
+        border: Border(
+          top: BorderSide(color: AppColors.borderSubtle(isDark)),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            // 1. Cycle Alignment (Center -> Right -> Left)
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                final nextAlign = switch (layer.textAlign) {
+                  'center' => 'right',
+                  'right' => 'left',
+                  _ => 'center',
+                };
+                notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(textAlign: nextAlign),
+                  commit: false,
+                );
+              },
+              child: Container(
+                height: 34,
+                width: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.chipFill(isDark),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.borderSubtle(isDark)),
+                ),
+                child: Icon(
+                  alignIcon,
+                  size: 18,
+                  color: AppColors.textPrimary(isDark),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            // 2. Toggle RTL / LTR
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                notifier.updateLayer(
+                  layer.id,
+                  (l) => l.copyWith(isRtl: !isRtlText),
+                  commit: false,
+                );
+              },
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                decoration: BoxDecoration(
+                  color: AppColors.chipFill(isDark),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.borderSubtle(isDark)),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  isRtlText ? 'RTL' : 'LTR',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary(isDark),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            // 3. Quick Font Picker Pill
+            Expanded(
+              child: GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  FocusScope.of(context).unfocus();
+                  final targetId = layer.id;
+                  notifier.finishInlineTextEdit(removeIfEmpty: false);
+                  showCanvaFontLibrarySheet(
+                    context,
+                    currentFontFamily: layer.fontFamily,
+                    previewText: layer.text ?? '',
+                    onSelectFont: (fam) {
+                      ref.read(recentUsedFontsProvider.notifier).recordUsed(fam);
+                      notifier.updateLayer(
+                        targetId,
+                        (l) => l.copyWith(fontFamily: fam),
+                      );
+                    },
+                  );
+                },
+                child: Container(
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.chipFill(isDark),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.borderSubtle(isDark)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.font_download_outlined,
+                        size: 15,
+                        color: AppColors.primaryViolet,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          layer.fontFamily,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary(isDark),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            // 4. Done Editing Button
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                FocusScope.of(context).unfocus();
+                notifier.finishInlineTextEdit();
+              },
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  gradient: AppColors.primaryGradient,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.check_rounded,
+                        size: 16, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Text(
+                      s.done,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
