@@ -15,6 +15,7 @@ import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/cutout_studio_screen.dart';
 import '../editor/screens/editor_screen.dart';
+import '../editor/screens/photo_enhancer_studio_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
 
@@ -67,6 +68,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickPhotoAndEnhanceHd() async {
+    HapticFeedback.lightImpact();
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      final enhancedPath = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => PhotoEnhancerStudioScreen(imagePath: picked.path),
+        ),
+      );
+      if (enhancedPath == null || !mounted) return;
+      final dim = await ImageHelper.readImageDimensions(enhancedPath);
+      ref.read(editorProvider.notifier).startFromPhoto(
+            previewPath: enhancedPath,
+            fullResPath: enhancedPath,
+            name: 'HD Enhanced',
+            width: dim.width,
+            height: dim.height,
+          );
+      if (mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EditorScreen()),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open photo: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _pickPhotoAndRemoveBg() async {
@@ -266,6 +302,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.auto_fix_high_rounded,
         const [Color(0xFFEC4899), Color(0xFF7C3AED)],
         _pickPhotoAndRemoveBg,
+      ),
+      (
+        s.isAr ? 'تحسين الجودة' : 'HD Upscale',
+        s.isAr ? 'رفع 4× AI' : '4× AI HD',
+        Icons.hd_rounded,
+        const [Color(0xFF0EA5E9), Color(0xFF6366F1)],
+        _pickPhotoAndEnhanceHd,
       ),
       (
         s.editPhoto,

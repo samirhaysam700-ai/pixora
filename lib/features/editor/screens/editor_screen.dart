@@ -37,6 +37,7 @@ import '../widgets/panels/templates_picker_panel.dart';
 import '../widgets/panels/text_panel.dart';
 import '../widgets/pro_contextual_bottom_bar.dart';
 import 'cutout_studio_screen.dart';
+import 'photo_enhancer_studio_screen.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
   const EditorScreen({super.key});
@@ -270,6 +271,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           SnackBar(content: Text('Could not pick photo: $e')),
         );
       }
+    }
+  }
+
+  Future<void> _openImageEnhancer(EditorLayer layer) async {
+    final path = layer.imagePath;
+    if (path == null || !File(path).existsSync()) {
+      await _replaceSelectedImage(layer);
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    ref.read(editorProvider.notifier).exitInnerCrop();
+    final enhancedPath = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => PhotoEnhancerStudioScreen(imagePath: path),
+      ),
+    );
+    if (enhancedPath != null && mounted) {
+      final ratio = await ImageHelper.readAspectRatio(enhancedPath);
+      ref.read(editorProvider.notifier).updateLayer(
+            layer.id,
+            (l) => l.copyWith(
+              imagePath: enhancedPath,
+              fullResImagePath: enhancedPath,
+              imageAspectRatio: ratio,
+            ),
+          );
     }
   }
 
@@ -616,6 +643,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           label: s.isAr ? 'إزالة الخلفية' : 'Remove BG',
           icon: Icons.auto_fix_high_rounded,
           onTap: () => _openBackgroundRemover(selected),
+        ),
+        BottomBarToolItem(
+          id: 'img_hd_enhance',
+          label: s.isAr ? 'تحسين الجودة' : 'HD Upscale',
+          icon: Icons.hd_rounded,
+          onTap: () => _openImageEnhancer(selected),
         ),
         BottomBarToolItem(
           id: 'img_crop',

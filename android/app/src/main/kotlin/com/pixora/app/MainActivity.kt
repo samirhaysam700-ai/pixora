@@ -319,10 +319,11 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(
+        val bgChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             BG_REMOVER_CHANNEL
-        ).setMethodCallHandler { call, result ->
+        )
+        bgChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "segmentBackground" -> {
                     val imagePath = call.argument<String>("imagePath")
@@ -422,6 +423,107 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }.start()
+                }
+
+                "upscaleImageOnnx" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val modelPath = call.argument<String>("modelPath")
+                    val outPath = call.argument<String>("outPath")
+                    val engine = call.argument<String>("engine") ?: "realesrgan_x4"
+                    val clarity = call.argument<Double>("clarity") ?: 0.20
+                    val denoise = call.argument<Double>("denoise") ?: 0.0
+                    val autoTone = call.argument<Double>("autoTone") ?: 0.20
+                    val vibrance = call.argument<Double>("vibrance") ?: 0.15
+                    if (imagePath.isNullOrBlank() || modelPath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing required arguments", null)
+                        return@setMethodCallHandler
+                    }
+                    ImageEnhancerHelper.upscaleWithOnnx(
+                        imagePath = imagePath,
+                        modelPath = modelPath,
+                        outPath = outPath,
+                        engine = engine,
+                        clarity = clarity,
+                        denoise = denoise,
+                        autoTone = autoTone,
+                        vibrance = vibrance,
+                        onProgress = { progress, done, total ->
+                            runOnUiThread {
+                                try {
+                                    bgChannel.invokeMethod(
+                                        "onEnhanceProgress",
+                                        mapOf(
+                                            "progress" to progress,
+                                            "done" to done,
+                                            "total" to total
+                                        )
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        onSuccess = { outcome ->
+                            runOnUiThread {
+                                result.success(
+                                    mapOf(
+                                        "outPath" to outcome.outPath,
+                                        "srcWidth" to outcome.srcWidth,
+                                        "srcHeight" to outcome.srcHeight,
+                                        "outWidth" to outcome.outWidth,
+                                        "outHeight" to outcome.outHeight,
+                                        "engine" to outcome.engine
+                                    )
+                                )
+                            }
+                        },
+                        onError = { msg ->
+                            runOnUiThread { result.error("UPSCALE_FAILED", msg, null) }
+                        }
+                    )
+                }
+
+                "enhanceImageStudio" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outPath = call.argument<String>("outPath")
+                    val upscale2x = call.argument<Boolean>("upscale2x") ?: false
+                    val clarity = call.argument<Double>("clarity") ?: 0.45
+                    val denoise = call.argument<Double>("denoise") ?: 0.25
+                    val autoTone = call.argument<Double>("autoTone") ?: 0.40
+                    val vibrance = call.argument<Double>("vibrance") ?: 0.25
+                    if (imagePath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing path arguments", null)
+                        return@setMethodCallHandler
+                    }
+                    ImageEnhancerHelper.enhanceStudioInstant(
+                        imagePath = imagePath,
+                        outPath = outPath,
+                        upscale2x = upscale2x,
+                        clarity = clarity,
+                        denoise = denoise,
+                        autoTone = autoTone,
+                        vibrance = vibrance,
+                        onSuccess = { outcome ->
+                            runOnUiThread {
+                                result.success(
+                                    mapOf(
+                                        "outPath" to outcome.outPath,
+                                        "srcWidth" to outcome.srcWidth,
+                                        "srcHeight" to outcome.srcHeight,
+                                        "outWidth" to outcome.outWidth,
+                                        "outHeight" to outcome.outHeight,
+                                        "engine" to outcome.engine
+                                    )
+                                )
+                            }
+                        },
+                        onError = { msg ->
+                            runOnUiThread { result.error("ENHANCE_FAILED", msg, null) }
+                        }
+                    )
+                }
+
+                "cancelEnhance" -> {
+                    ImageEnhancerHelper.cancelActive()
+                    result.success(true)
                 }
 
                 else -> result.notImplemented()
