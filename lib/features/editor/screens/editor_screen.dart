@@ -1166,8 +1166,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     final isRtlText = layer.isRtl ??
         RegExp(r'[\u0600-\u06FF]').hasMatch(layer.text ?? (s.isAr ? 'أ' : ''));
     final IconData alignIcon = switch (layer.textAlign) {
-      'left' => Icons.format_align_left_rounded,
-      'right' => Icons.format_align_right_rounded,
+      0 => isRtlText
+          ? Icons.format_align_right_rounded
+          : Icons.format_align_left_rounded,
+      2 => isRtlText
+          ? Icons.format_align_left_rounded
+          : Icons.format_align_right_rounded,
       _ => Icons.format_align_center_rounded,
     };
 
@@ -1183,14 +1187,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         top: false,
         child: Row(
           children: [
-            // 1. Cycle Alignment (Center -> Right -> Left)
+            // 1. Cycle Alignment (Center -> Start -> End)
             GestureDetector(
               onTap: () {
                 HapticFeedback.selectionClick();
                 final nextAlign = switch (layer.textAlign) {
-                  'center' => 'right',
-                  'right' => 'left',
-                  _ => 'center',
+                  1 => 0,
+                  0 => 2,
+                  _ => 1,
                 };
                 notifier.updateLayer(
                   layer.id,
