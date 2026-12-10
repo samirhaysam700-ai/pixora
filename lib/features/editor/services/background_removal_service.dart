@@ -779,4 +779,382 @@ class BackgroundRemovalService {
     await File(filePath).writeAsBytes(data.buffer.asUint8List(), flush: true);
     return filePath;
   }
+
+  // ==================== SMART EDGE-AWARE SELECTION & MAGIC REMOVAL ====================
+
+  /// Precomputes a crisp Sobel color+luminance edge magnitude map (0..255)
+  /// once per photo (~15ms) so Smart Selection snaps cleanly to real object edges!
+  static Uint8List computeSobelEdgeMap(
+    Uint8List rgba,
+    int width,
+    int height,
+  ) {
+    final total = width * height;
+    final edges = Uint8List(total);
+    if (width < 3 || height < 3) return edges;
+
+    final luma = Uint8List(total);
+    for (int i = 0; i < total; i++) {
+      final o = i * 4;
+      luma[i] =
+          ((rgba[o] * 77 + rgba[o + 1] * 150 + rgba[o + 2] * 29) >> 8);
+    }
+
+    for (int y = 1; y < height - 1; y++) {
+      final rowUp = (y - 1) * width;
+      final row = y * width;
+      final rowDn = (y + 1) * width;
+      for (int x = 1; x < width - 1; x++) {
+        // Luminance Sobel
+        final tl = luma[rowUp + x - 1];
+        final tc = luma[rowUp + x];
+        final tr = luma[rowUp + x + 1];
+        final ml = luma[row + x - 1];
+        final mr = luma[row + x + 1];
+        final bl = luma[rowDn + x - 1];
+        final bc = luma[rowDn + x];
+        final br = luma[rowDn + x + 1];
+
+        final gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+        final gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+        int mag = ((gx.abs() + gy.abs()) >> 2);
+
+        // Add chromatic difference so isoluminant color boundaries also snap sharply!
+        final cL = (row + x - 1) * 4;
+        final cR = (row + x + 1) * 4;
+        final cU = (rowUp + x) * 4;
+        final cD = (rowDn + x) * 4;
+        final chrX = ((rgba[cR] - rgba[cL]).abs() +
+                (rgba[cR + 1] - rgba[cL + 1]).abs() +
+                (rgba[cR + 2] - rgba[cL + 2]).abs()) ~/
+            3;
+        final chrY = ((rgba[cD] - rgba[cU]).abs() +
+                (rgba[cD + 1] - rgba[cU + 1]).abs() +
+                (rgba[cD + 2] - rgba[cU + 2]).abs()) ~/
+            3;
+        final chrMag = (chrX + chrY) >> 1;
+        if (chrMag > mag) mag = chrMag;
+
+        edges[row + x] = mag.clamp(0, 255);
+      }
+    }
+    return edges;
+  }
+
+  /// Edge-Guided Smart Object Selection (Photoshop Quick Select / Picsart Smart Select):
+  /// Given a tap point OR brush stroke over an object, samples representative colors
+  /// along the stroke and expands outward via Sobel-edge-barrier region growing so the
+  /// selection snaps tightly to the exact silhouette edges of that object!
+  static Uint8List computeSmartEdgeSelection({
+    required Uint8List rgba,
+    required Uint8List edgeMap,
+    required int width,
+    required int height,
+    required List<Offset> strokePointsNorm,
+    required double brushRadiusPx,
+    required double sensitivity, // 0.10 .. 0.90
+  }) {
+    final total = width * height;
+    final selected = Uint8List(total);
+    if (strokePointsNorm.isEmpty) return selected;
+
+    final int rPx = brushRadiusPx.round().clamp(3, 80);
+    final int r2 = rPx * rPx;
+
+    final visited = Uint8List(total);
+    final queue = Queue<int>();
+    final seedColors = <List<int>>[];
+
+    int minX = width;
+    int maxX = 0;
+    int minY = height;
+    int maxY = 0;
+
+    void tryAddSeedColor(int r, int g, int b) {
+      if (seedColors.length >= 16) return;
+      for (final c in seedColors) {
+        final dr = c[0] - r;
+        final dg = c[1] - g;
+        final db = c[2] - b;
+        if (dr * dr + dg * dg + db * db < 320) return;
+      }
+      seedColors.add([r, g, b]);
+    }
+
+    void stampSeed(int cx, int cy) {
+      final x0 = (cx - rPx).clamp(0, width - 1);
+      final x1 = (cx + rPx).clamp(0, width - 1);
+      final y0 = (cy - rPx).clamp(0, height - 1);
+      final y1 = (cy + rPx).clamp(0, height - 1);
+      if (x0 < minX) minX = x0;
+      if (x1 > maxX) maxX = x1;
+      if (y0 < minY) minY = y0;
+      if (y1 > maxY) maxY = y1;
+
+      final centerIdx = cy.clamp(0, height - 1) * width + cx.clamp(0, width - 1);
+      final co = centerIdx * 4;
+      tryAddSeedColor(rgba[co], rgba[co + 1], rgba[co + 2]);
+
+      final sampleRadius2 = math.max(9, (rPx * 0.45).round() * (rPx * 0.45).round());
+      for (int y = y0; y <= y1; y++) {
+        final dy = y - cy;
+        final row = y * width;
+        for (int x = x0; x <= x1; x++) {
+          final dx = x - cx;
+          final d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          final idx = row + x;
+          // Only stamp interior pixels or pixels matching center color so brush overshoot doesn't leak!
+          final o = idx * 4;
+          if (d2 <= sampleRadius2 ||
+              edgeMap[idx] < 65) {
+            if (visited[idx] == 0) {
+              visited[idx] = 1;
+              selected[idx] = 255;
+              queue.add(idx);
+              if (d2 <= sampleRadius2 && ((x + y) & 3) == 0) {
+                tryAddSeedColor(rgba[o], rgba[o + 1], rgba[o + 2]);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Rasterize stroke / tap points into initial seeds
+    for (int i = 0; i < strokePointsNorm.length; i++) {
+      final p = strokePointsNorm[i];
+      final px = (p.dx * width).round().clamp(0, width - 1);
+      final py = (p.dy * height).round().clamp(0, height - 1);
+      if (i == 0) {
+        stampSeed(px, py);
+      } else {
+        final prev = strokePointsNorm[i - 1];
+        final x0 = (prev.dx * width).round().clamp(0, width - 1);
+        final y0 = (prev.dy * height).round().clamp(0, height - 1);
+        final dist = math.sqrt((px - x0) * (px - x0) + (py - y0) * (py - y0));
+        final steps = math.max(1, (dist / math.max(2.0, rPx * 0.45)).ceil());
+        for (int s = 1; s <= steps; s++) {
+          final t = s / steps;
+          stampSeed(
+            (x0 + (px - x0) * t).round(),
+            (y0 + (py - y0) * t).round(),
+          );
+        }
+      }
+    }
+
+    if (seedColors.isEmpty) return selected;
+
+    final sens = sensitivity.clamp(0.08, 0.92);
+    final double maxSeedDist = 26.0 + sens * 112.0;
+    final double maxLocalJump = 18.0 + sens * 58.0;
+    final double edgeStop = 48.0 + sens * 96.0;
+
+    // Generous smart search window around the stroke (full image for high sensitivity)
+    final pad = ((math.max(width, height) * (0.22 + sens * 0.65))).round();
+    final boundMinX = (minX - pad).clamp(0, width - 1);
+    final boundMaxX = (maxX + pad).clamp(0, width - 1);
+    final boundMinY = (minY - pad).clamp(0, height - 1);
+    final boundMaxY = (maxY + pad).clamp(0, height - 1);
+
+    double minDistToSeeds(int r, int g, int b) {
+      double best = double.infinity;
+      for (final c in seedColors) {
+        final dr = r - c[0];
+        final dg = g - c[1];
+        final db = b - c[2];
+        final d = math.sqrt(dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11) *
+            1.732;
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    double pairDist(int o1, int o2) {
+      final dr = rgba[o1] - rgba[o2];
+      final dg = rgba[o1 + 1] - rgba[o2 + 1];
+      final db = rgba[o1 + 2] - rgba[o2 + 2];
+      return math.sqrt(dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11) * 1.732;
+    }
+
+    // Edge-Barrier Region Growing BFS
+    while (queue.isNotEmpty) {
+      final idx = queue.removeFirst();
+      final x = idx % width;
+      final y = idx ~/ width;
+      final curOff = idx * 4;
+
+      void visitNeighbor(int nx, int ny) {
+        if (nx < boundMinX ||
+            nx > boundMaxX ||
+            ny < boundMinY ||
+            ny > boundMaxY) {
+          return;
+        }
+        final nIdx = ny * width + nx;
+        if (visited[nIdx] != 0) return;
+        visited[nIdx] = 1;
+
+        final nOff = nIdx * 4;
+        final seedD = minDistToSeeds(rgba[nOff], rgba[nOff + 1], rgba[nOff + 2]);
+        if (seedD > maxSeedDist) return;
+
+        final jumpD = pairDist(curOff, nOff);
+        final eVal = edgeMap[nIdx];
+
+        if (eVal < edgeStop && jumpD < maxLocalJump) {
+          selected[nIdx] = 255;
+          queue.add(nIdx);
+        } else if (seedD < maxSeedDist * 0.72 && jumpD < maxLocalJump * 1.15) {
+          // 1px snap right up to the sharp edge without expanding past it!
+          selected[nIdx] = 255;
+        }
+      }
+
+      if (x > 0) visitNeighbor(x - 1, y);
+      if (x + 1 < width) visitNeighbor(x + 1, y);
+      if (y > 0) visitNeighbor(x, y - 1);
+      if (y + 1 < height) visitNeighbor(x, y + 1);
+    }
+
+    // 1-pass interior pinhole fill (clean solid mask with crisp edges)
+    final cleaned = Uint8List.fromList(selected);
+    for (int y = math.max(1, boundMinY); y < math.min(height - 1, boundMaxY); y++) {
+      final row = y * width;
+      for (int x = math.max(1, boundMinX); x < math.min(width - 1, boundMaxX); x++) {
+        final idx = row + x;
+        if (selected[idx] != 0) continue;
+        int n = 0;
+        if (selected[idx - 1] != 0) n++;
+        if (selected[idx + 1] != 0) n++;
+        if (selected[idx - width] != 0) n++;
+        if (selected[idx + width] != 0) n++;
+        if (selected[idx - width - 1] != 0) n++;
+        if (selected[idx - width + 1] != 0) n++;
+        if (selected[idx + width - 1] != 0) n++;
+        if (selected[idx + width + 1] != 0) n++;
+        if (n >= 6) cleaned[idx] = 255;
+      }
+    }
+
+    return cleaned;
+  }
+
+  /// Renders the active Smart Selection mask into a translucent royal-violet/pink overlay
+  /// with a glowing bright cyan edge contour so detected object boundaries are crystal clear!
+  static Future<ui.Image> buildSelectionOverlayImage(
+    Uint8List selectionMask,
+    int width,
+    int height,
+  ) {
+    final total = width * height;
+    final out = Uint8List(total * 4);
+
+    for (int y = 0; y < height; y++) {
+      final row = y * width;
+      for (int x = 0; x < width; x++) {
+        final idx = row + x;
+        if (selectionMask[idx] == 0) continue;
+
+        final isEdge = x == 0 ||
+            y == 0 ||
+            x == width - 1 ||
+            y == height - 1 ||
+            selectionMask[idx - 1] == 0 ||
+            selectionMask[idx + 1] == 0 ||
+            selectionMask[idx - width] == 0 ||
+            selectionMask[idx + width] == 0 ||
+            (x > 1 && selectionMask[idx - 2] == 0) ||
+            (x + 2 < width && selectionMask[idx + 2] == 0) ||
+            (y > 1 && selectionMask[idx - width * 2] == 0) ||
+            (y + 2 < height && selectionMask[idx + width * 2] == 0);
+
+        final o = idx * 4;
+        if (isEdge) {
+          // Crisp bright cyan-white glowing silhouette contour
+          out[o] = 0;
+          out[o + 1] = 235;
+          out[o + 2] = 215;
+          out[o + 3] = 245;
+        } else {
+          // Translucent violet-magenta selection tint
+          out[o] = 168;
+          out[o + 1] = 85;
+          out[o + 2] = 247;
+          out[o + 3] = 115;
+        }
+      }
+    }
+
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      out,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    return completer.future;
+  }
+
+  /// Applies a Smart Selection mask to the cutout alpha mask with smooth 1px edge anti-aliasing.
+  /// [action]: `'erase'` (remove selected object), `'keepOnly'` (isolate selected object),
+  /// or `'restore'` (restore selected pixels).
+  static Uint8List applySmartSelectionToMask({
+    required Uint8List currentMask,
+    required Uint8List selectionMask,
+    required int width,
+    required int height,
+    required String action,
+  }) {
+    final total = width * height;
+    // Soften selection edge by 1px for natural anti-aliased cutout boundaries
+    final soft = Uint8List(total);
+    for (int y = 0; y < height; y++) {
+      final row = y * width;
+      for (int x = 0; x < width; x++) {
+        final idx = row + x;
+        int sum = selectionMask[idx] * 4;
+        int w = 4;
+        if (x > 0) {
+          sum += selectionMask[idx - 1];
+          w++;
+        }
+        if (x + 1 < width) {
+          sum += selectionMask[idx + 1];
+          w++;
+        }
+        if (y > 0) {
+          sum += selectionMask[idx - width];
+          w++;
+        }
+        if (y + 1 < height) {
+          sum += selectionMask[idx + width];
+          w++;
+        }
+        soft[idx] = (sum ~/ w).clamp(0, 255);
+      }
+    }
+
+    final out = Uint8List.fromList(currentMask);
+    if (action == 'erase') {
+      for (int i = 0; i < total; i++) {
+        final s = soft[i];
+        if (s == 0) continue;
+        final next = ((out[i] * (255 - s)) ~/ 255).clamp(0, 255);
+        if (next < out[i]) out[i] = next;
+      }
+    } else if (action == 'keepOnly') {
+      for (int i = 0; i < total; i++) {
+        out[i] = ((out[i] * soft[i]) ~/ 255).clamp(0, 255);
+      }
+    } else if (action == 'restore') {
+      for (int i = 0; i < total; i++) {
+        final s = soft[i];
+        if (s > out[i]) out[i] = s;
+      }
+    }
+    return out;
+  }
 }

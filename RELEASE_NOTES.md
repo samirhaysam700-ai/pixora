@@ -1,9 +1,11 @@
 ### بالعربية
-- تطوير جذري لمحرّك **إزالة الخلفية** بإضافة نموذج الذكاء الاصطناعي الاحترافي **ISNet 1024×1024 (ONNX)** المستوحى من `imgly/background-removal-js` لعزل استوديو فائق الدقة للشعر والمنتجات والزجاج والحواف الدقيقة
-- يتم تحميل النموذج تلقائياً لمرة واحدة فقط (42 ميجا مع شريط تقدم) وحفظه دائماً على الهاتف ليعمل بعدها **بدون إنترنت 100%** بسرعة عالية
-- الإبقاء على أوضاع العزل السريع وعزل الأشخاص بدون إنترنت وخلفية سادة والممحاة والعدسة المكبّرة (2.6×)
+- إضافة أداة مخصّصة جديدة **«تحديد ذكي»** داخل استوديو إزالة الخلفية بوضعين احترافيين مع العدسة المكبّرة (2.6×):
+  - **إزالة سحرية فورية**: بمجرد توجيه المؤشر أو السحب فوق أي شيء غير مرغوب فيه يتم اكتشاف حوافه تلقائياً وحذفه فوراً بنعومة
+  - **تحديد ذكي (معاينة)**: يكتشف حواف العنصر بدقة بخوارزمية كشف الحواف ويُظهره بتحديد مضيء مع إمكانية إضافة أو طرح أجزاء، ثم حذف المحدد أو إبقائه فقط أو استرجاعه
+- تحكم كامل في دقة الحواف وحجم المؤشر مع التراجع والإعادة الفورية والعمل 100% بدون إنترنت
 
 ### English
-- Major **Background Removal** upgrade powered by a native Android ONNX Runtime **ISNet 1024×1024** engine (same architecture & model family as `imgly/background-removal-js`) for studio-grade hair, fur & product edge matting
-- One-time automatic model download (42 MB with progress bar) stored permanently on device for fast **100% offline** studio cutouts
-- Keeps Fast AI, Offline Portrait, Solid BG, Magic Eraser & 2.6× Magnifying Loupe right alongside Studio HD
+- Added a dedicated **Smart Select** tool tab inside Cutout Studio with two precision edge-aware modes & 2.6× Magnifying Loupe:
+  - **Magic Instant Erase**: point, tap, or swipe over any unwanted object to detect its exact edges and erase it immediately
+  - **Smart Select (Preview)**: snaps tightly to object boundaries with a glowing edge contour overlay, Add/Subtract refinement, and 1-tap Delete Selected, Keep Only, or Restore
+- Adjustable Edge Sensitivity & Pointer Size sliders, full Undo/Redo, and 100% offline execution

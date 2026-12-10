@@ -11,7 +11,7 @@ import '../../../shared/widgets/color_picker_sheet.dart';
 import '../services/background_removal_service.dart';
 import '../widgets/layer_renderer.dart';
 
-enum _CutoutTool { aiAuto, magicWand, brush, outline, background }
+enum _CutoutTool { aiAuto, smartSelect, magicWand, brush, outline, background }
 
 /// Full-Screen Pro Cutout & Background Removal Studio for warda editor:
 /// 1. On-Device AI Auto Removal (ML Kit Subject Segmentation + Offline Portrait Mode)
@@ -58,6 +58,15 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   double _wandTolerance = 0.20;
   bool _wandConnectedOnly = true;
 
+  // Smart Edge-Aware Selection & Magic Object Removal state
+  Uint8List? _edgeMap;
+  Uint8List? _smartSelectionMask;
+  ui.Image? _selectionOverlayImage;
+  bool _smartInstantErase = true; // true = Magic Instant Remove, false = Smart Select Preview
+  bool _smartAddMode = true;
+  double _smartSensitivity = 0.46;
+  double _smartPointerSize = 26.0;
+
   // Manual Brush settings + Floating Precision Magnifying Loupe (2.6x zoom away from finger!)
   bool _brushEraseMode = true; // true = Erase, false = Restore
   bool _panZoomMode = false; // toggle to zoom/pan freely while inspecting
@@ -92,6 +101,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     _viewerCtrl.dispose();
     _originalUiImage?.dispose();
     _previewUiImage?.dispose();
+    _selectionOverlayImage?.dispose();
     super.dispose();
   }
 
@@ -169,6 +179,139 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     _edgeFeather = 0;
     _bgMode = CutoutBgMode.transparent;
     _statusBadge = null;
+    _clearSmartSelection();
+    await _rebuildPreview();
+  }
+
+  Uint8List _ensureEdgeMap(NormalizedPhotoData photo) {
+    return _edgeMap ??= BackgroundRemovalService.computeSobelEdgeMap(
+      photo.rgba,
+      photo.width,
+      photo.height,
+    );
+  }
+
+  void _clearSmartSelection() {
+    final old = _selectionOverlayImage;
+    _smartSelectionMask = null;
+    _selectionOverlayImage = null;
+    old?.dispose();
+  }
+
+  Future<void> _refreshSmartSelectionOverlay() async {
+    final photo = _photo;
+    final sel = _smartSelectionMask;
+    if (photo == null || sel == null) {
+      final old = _selectionOverlayImage;
+      if (mounted) setState(() => _selectionOverlayImage = null);
+      old?.dispose();
+      return;
+    }
+    final img = await BackgroundRemovalService.buildSelectionOverlayImage(
+      sel,
+      photo.width,
+      photo.height,
+    );
+    if (!mounted) {
+      img.dispose();
+      return;
+    }
+    final old = _selectionOverlayImage;
+    setState(() => _selectionOverlayImage = img);
+    old?.dispose();
+  }
+
+  Future<void> _handleSmartSelectPoints(
+    List<Offset> normPoints,
+    AppStrings s,
+  ) async {
+    final photo = _photo;
+    final mask = _mask;
+    if (photo == null || mask == null || normPoints.isEmpty || _busy) return;
+    HapticFeedback.lightImpact();
+
+    final edgeMap = _ensureEdgeMap(photo);
+    final boxRO = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    final displayW = boxRO?.size.width ?? photo.width.toDouble();
+    final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
+    final radiusImgPx =
+        (_smartPointerSize * 0.5 / zoom) * (photo.width / math.max(1.0, displayW));
+
+    final detected = BackgroundRemovalService.computeSmartEdgeSelection(
+      rgba: photo.rgba,
+      edgeMap: edgeMap,
+      width: photo.width,
+      height: photo.height,
+      strokePointsNorm: normPoints,
+      brushRadiusPx: radiusImgPx.clamp(4.0, 64.0),
+      sensitivity: _smartSensitivity,
+    );
+
+    if (_smartInstantErase) {
+      _pushUndo();
+      _mask = BackgroundRemovalService.applySmartSelectionToMask(
+        currentMask: mask,
+        selectionMask: detected,
+        width: photo.width,
+        height: photo.height,
+        action: 'erase',
+      );
+      _statusBadge = s.isAr
+          ? 'تمت الإزالة السحرية باكتشاف الحواف ✓'
+          : 'Magic edge-aware removal applied ✓';
+      await _rebuildPreview();
+      return;
+    }
+
+    // Smart Select Preview mode: accumulate (+ add or - subtract) and display glowing edge contour
+    final total = photo.width * photo.height;
+    final currentSel = _smartSelectionMask ?? Uint8List(total);
+    bool anySelected = false;
+    if (_smartAddMode) {
+      for (int i = 0; i < total; i++) {
+        if (detected[i] != 0) currentSel[i] = 255;
+        if (currentSel[i] != 0) anySelected = true;
+      }
+    } else {
+      for (int i = 0; i < total; i++) {
+        if (detected[i] != 0) currentSel[i] = 0;
+        if (currentSel[i] != 0) anySelected = true;
+      }
+    }
+    if (anySelected) {
+      _smartSelectionMask = currentSel;
+      _statusBadge = s.isAr
+          ? 'تم اكتشاف الحواف • اختر «حذف المحدد» أو أضف المزيد'
+          : 'Edges detected • Tap Delete Selected or refine';
+      await _refreshSmartSelectionOverlay();
+    } else {
+      setState(() {
+        _clearSmartSelection();
+        _statusBadge = null;
+      });
+    }
+  }
+
+  Future<void> _applySmartSelectionAction(String action, AppStrings s) async {
+    final photo = _photo;
+    final mask = _mask;
+    final sel = _smartSelectionMask;
+    if (photo == null || mask == null || sel == null || _busy) return;
+    HapticFeedback.mediumImpact();
+    _pushUndo();
+    _mask = BackgroundRemovalService.applySmartSelectionToMask(
+      currentMask: mask,
+      selectionMask: sel,
+      width: photo.width,
+      height: photo.height,
+      action: action,
+    );
+    _clearSmartSelection();
+    _statusBadge = action == 'erase'
+        ? (s.isAr ? 'تم حذف العنصر المحدد ✓' : 'Selected object removed ✓')
+        : action == 'keepOnly'
+            ? (s.isAr ? 'تم عزل العنصر المحدد فقط ✓' : 'Kept selected object ✓')
+            : (s.isAr ? 'تم استرجاع الجزء المحدد ✓' : 'Selected area restored ✓');
     await _rebuildPreview();
   }
 
@@ -467,6 +610,10 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
         !_panZoomMode && _activeTool == _CutoutTool.brush;
     final bool interactiveWand =
         !_panZoomMode && _activeTool == _CutoutTool.magicWand;
+    final bool interactiveSmart =
+        !_panZoomMode && _activeTool == _CutoutTool.smartSelect;
+    final bool interactiveDirect =
+        interactivePaint || interactiveWand || interactiveSmart;
 
     return Scaffold(
       backgroundColor: AppColors.workspaceBg(isDark),
@@ -591,8 +738,8 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 else if (_photo != null && _previewUiImage != null)
                   InteractiveViewer(
                     transformationController: _viewerCtrl,
-                    panEnabled: !interactivePaint && !interactiveWand,
-                    scaleEnabled: !interactivePaint && !interactiveWand,
+                    panEnabled: !interactiveDirect,
+                    scaleEnabled: !interactiveDirect,
                     minScale: 0.7,
                     maxScale: 5.0,
                     boundaryMargin: const EdgeInsets.all(120),
@@ -603,17 +750,27 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                           aspectRatio: _photo!.width / math.max(1, _photo!.height),
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTapUp: interactiveWand
-                                ? (d) => _handleMagicWandTap(d.globalPosition, s)
+                            onTapUp: (interactiveWand || interactiveSmart)
+                                ? (d) {
+                                    if (interactiveWand) {
+                                      _handleMagicWandTap(d.globalPosition, s);
+                                    } else {
+                                      final pt = _globalToNormalizedImagePoint(
+                                          d.globalPosition);
+                                      if (pt != null) {
+                                        _handleSmartSelectPoints([pt], s);
+                                      }
+                                    }
+                                  }
                                 : null,
-                            onPanStart: (interactivePaint || interactiveWand)
+                            onPanStart: interactiveDirect
                                 ? (d) {
                                     final pt = _globalToNormalizedImagePoint(
                                         d.globalPosition);
                                     if (pt != null) {
                                       setState(() {
                                         _loupeNormPoint = pt;
-                                        if (interactivePaint) {
+                                        if (interactivePaint || interactiveSmart) {
                                           _liveStrokeNorm = [pt];
                                         } else {
                                           _wandAimGlobalPos = d.globalPosition;
@@ -622,14 +779,14 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                                     }
                                   }
                                 : null,
-                            onPanUpdate: (interactivePaint || interactiveWand)
+                            onPanUpdate: interactiveDirect
                                 ? (d) {
                                     final pt = _globalToNormalizedImagePoint(
                                         d.globalPosition);
                                     if (pt != null) {
                                       setState(() {
                                         _loupeNormPoint = pt;
-                                        if (interactivePaint) {
+                                        if (interactivePaint || interactiveSmart) {
                                           _liveStrokeNorm = [..._liveStrokeNorm, pt];
                                         } else {
                                           _wandAimGlobalPos = d.globalPosition;
@@ -638,21 +795,28 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                                     }
                                   }
                                 : null,
-                            onPanEnd: (interactivePaint || interactiveWand)
+                            onPanEnd: interactiveDirect
                                 ? (_) {
                                     final wandPos = _wandAimGlobalPos;
+                                    final capturedStroke =
+                                        List<Offset>.from(_liveStrokeNorm);
                                     setState(() {
                                       _loupeNormPoint = null;
                                       _wandAimGlobalPos = null;
+                                      if (interactiveSmart) {
+                                        _liveStrokeNorm = const [];
+                                      }
                                     });
                                     if (interactivePaint) {
                                       _finishBrushStroke();
+                                    } else if (interactiveSmart) {
+                                      _handleSmartSelectPoints(capturedStroke, s);
                                     } else if (interactiveWand && wandPos != null) {
                                       _handleMagicWandTap(wandPos, s);
                                     }
                                   }
                                 : null,
-                            onPanCancel: (interactivePaint || interactiveWand)
+                            onPanCancel: interactiveDirect
                                 ? () {
                                     setState(() {
                                       _loupeNormPoint = null;
@@ -693,15 +857,27 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                                         : _previewUiImage,
                                     fit: BoxFit.fill,
                                   ),
+                                  if (_selectionOverlayImage != null &&
+                                      !_comparingOriginal)
+                                    IgnorePointer(
+                                      child: RawImage(
+                                        image: _selectionOverlayImage,
+                                        fit: BoxFit.fill,
+                                      ),
+                                    ),
                                   if (_liveStrokeNorm.isNotEmpty)
                                     CustomPaint(
                                       painter: _LiveCutoutStrokePainter(
                                         points: _liveStrokeNorm,
-                                        strokeWidth: _brushSizePx /
+                                        strokeWidth: (interactiveSmart
+                                                ? _smartPointerSize
+                                                : _brushSizePx) /
                                             _viewerCtrl.value
                                                 .getMaxScaleOnAxis()
                                                 .clamp(0.5, 5.0),
-                                        erase: _brushEraseMode,
+                                        erase: interactiveSmart
+                                            ? _smartInstantErase
+                                            : _brushEraseMode,
                                       ),
                                     ),
                                 ],
@@ -722,7 +898,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     s: s,
                     isDark: isDark,
                     normPoint: _loupeNormPoint!,
-                    isBrush: interactivePaint,
+                    isBrush: interactivePaint || interactiveSmart,
                   ),
 
                 // Floating Status / Hint Pill
@@ -849,7 +1025,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     child: _buildToolControls(s, isDark),
                   ),
                   Divider(height: 1, color: AppColors.borderSubtle(isDark)),
-                  // 5 Studio Tool Tabs
+                  // 6 Studio Tool Tabs (incl. dedicated Smart Edge-Aware Select & Magic Remove!)
                   SizedBox(
                     height: 62,
                     child: Row(
@@ -859,6 +1035,12 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                           _CutoutTool.aiAuto,
                           Icons.auto_fix_high_rounded,
                           s.isAr ? 'ذكاء AI' : 'AI Auto',
+                          isDark,
+                        ),
+                        _toolTab(
+                          _CutoutTool.smartSelect,
+                          Icons.gesture_rounded,
+                          s.isAr ? 'تحديد ذكي' : 'Smart',
                           isDark,
                         ),
                         _toolTab(
@@ -876,7 +1058,7 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                         _toolTab(
                           _CutoutTool.outline,
                           Icons.border_style_rounded,
-                          s.isAr ? 'إطار ملصق' : 'Outline',
+                          s.isAr ? 'إطار' : 'Outline',
                           isDark,
                         ),
                         _toolTab(
@@ -1023,6 +1205,155 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                     divisions: 6,
                     onChanged: (v) => setState(() => _edgeFeather = v.round()),
                     onChangeEnd: (_) => _rebuildPreview(),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+      case _CutoutTool.smartSelect:
+        final hasSelection = _smartSelectionMask != null;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _actionChip(
+                    Icons.auto_fix_normal_rounded,
+                    s.isAr ? 'إزالة سحرية فورية' : 'Magic Instant Erase',
+                    _smartInstantErase,
+                    isDark,
+                    () {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _smartInstantErase = true;
+                        _clearSmartSelection();
+                        _statusBadge = s.isAr
+                            ? 'اضغط أو اسحب فوق أي شيء لإزالته فوراً باكتشاف حوافه'
+                            : 'Tap or swipe over any object to erase along its exact edges';
+                      });
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.select_all_rounded,
+                    s.isAr ? 'تحديد ذكي (معاينة)' : 'Smart Select',
+                    !_smartInstantErase,
+                    isDark,
+                    () {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _smartInstantErase = false;
+                        _statusBadge = s.isAr
+                            ? 'حدد أي عنصر لاكتشاف حوافه بدقة ثم اختر حذف أو عزل'
+                            : 'Tap or brush an object to snap to its edges, then delete or keep';
+                      });
+                    },
+                  ),
+                  if (!_smartInstantErase) ...[
+                    const SizedBox(width: 8),
+                    _actionChip(
+                      _smartAddMode ? Icons.add_circle_outline : Icons.remove_circle_outline,
+                      _smartAddMode
+                          ? (s.isAr ? '+ إضافة للتحديد' : '+ Add')
+                          : (s.isAr ? '- طرح من التحديد' : '- Subtract'),
+                      false,
+                      isDark,
+                      () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _smartAddMode = !_smartAddMode);
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (hasSelection && !_smartInstantErase) ...[
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _primaryChip(
+                      Icons.delete_outline_rounded,
+                      s.isAr ? 'حذف المحدد' : 'Delete Selected',
+                      () => _applySmartSelectionAction('erase', s),
+                    ),
+                    const SizedBox(width: 8),
+                    _actionChip(
+                      Icons.crop_free_rounded,
+                      s.isAr ? 'إبقاء المحدد فقط' : 'Keep Only',
+                      false,
+                      isDark,
+                      () => _applySmartSelectionAction('keepOnly', s),
+                    ),
+                    const SizedBox(width: 8),
+                    _actionChip(
+                      Icons.restore_rounded,
+                      s.isAr ? 'استرجاع' : 'Restore',
+                      false,
+                      isDark,
+                      () => _applySmartSelectionAction('restore', s),
+                    ),
+                    const SizedBox(width: 8),
+                    _actionChip(
+                      Icons.close_rounded,
+                      s.isAr ? 'إلغاء التحديد' : 'Clear',
+                      false,
+                      isDark,
+                      () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _clearSmartSelection();
+                          _statusBadge = null;
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Text(
+                  s.isAr
+                      ? 'دقة الحواف (${(_smartSensitivity * 100).round()}%)'
+                      : 'Edge Smart (${(_smartSensitivity * 100).round()}%)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _smartSensitivity,
+                    min: 0.12,
+                    max: 0.88,
+                    onChanged: (v) => setState(() => _smartSensitivity = v),
+                  ),
+                ),
+                Text(
+                  s.isAr
+                      ? 'المؤشر ${_smartPointerSize.round()}'
+                      : 'Size ${_smartPointerSize.round()}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textMuted(isDark),
+                  ),
+                ),
+                SizedBox(
+                  width: 88,
+                  child: Slider(
+                    value: _smartPointerSize,
+                    min: 12,
+                    max: 64,
+                    onChanged: (v) => setState(() => _smartPointerSize = v),
                   ),
                 ),
               ],
@@ -1536,24 +1867,34 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     const double loupeSize = 126.0;
     const double magnification = 2.6;
 
+    final bool isSmart = _activeTool == _CutoutTool.smartSelect;
     // Auto-dodge finger: if finger is on the left half, dock loupe on top-right; else top-left!
     final bool placeOnRight = normPoint.dx < 0.5;
-    final Color accentColor = !isBrush
-        ? AppColors.primaryViolet
-        : (_brushEraseMode ? const Color(0xFFFF3B30) : const Color(0xFF10B981));
+    final Color accentColor = isSmart
+        ? (_smartInstantErase ? const Color(0xFFFF3B30) : const Color(0xFF00E0C6))
+        : !isBrush
+            ? AppColors.primaryViolet
+            : (_brushEraseMode
+                ? const Color(0xFFFF3B30)
+                : const Color(0xFF10B981));
 
     final box = _imageBoxKey.currentContext?.findRenderObject() as RenderBox?;
     final displayW = box?.size.width ?? 320.0;
     final zoom = _viewerCtrl.value.getMaxScaleOnAxis().clamp(0.5, 5.0);
-    // Compute exact brush diameter in photo pixels so the loupe ring matches 1:1!
+    final double activeSizePx = isSmart ? _smartPointerSize : _brushSizePx;
+    // Compute exact pointer diameter in photo pixels so the loupe ring matches 1:1!
     final double brushDiameterInPhotoPx =
-        (_brushSizePx / zoom) * (_photo!.width / math.max(1.0, displayW));
+        (activeSizePx / zoom) * (_photo!.width / math.max(1.0, displayW));
 
-    final String modeLabel = !isBrush
-        ? (s.isAr ? 'عصا سحرية • 2.6×' : 'Wand • 2.6×')
-        : _brushEraseMode
-            ? (s.isAr ? 'ممحاة • 2.6×' : 'Erase • 2.6×')
-            : (s.isAr ? 'استرجاع • 2.6×' : 'Restore • 2.6×');
+    final String modeLabel = isSmart
+        ? (_smartInstantErase
+            ? (s.isAr ? 'إزالة سحرية • 2.6×' : 'Magic Erase • 2.6×')
+            : (s.isAr ? 'تحديد ذكي • 2.6×' : 'Smart Select • 2.6×'))
+        : !isBrush
+            ? (s.isAr ? 'عصا سحرية • 2.6×' : 'Wand • 2.6×')
+            : _brushEraseMode
+                ? (s.isAr ? 'ممحاة • 2.6×' : 'Erase • 2.6×')
+                : (s.isAr ? 'استرجاع • 2.6×' : 'Restore • 2.6×');
 
     return Positioned(
       top: 14,
