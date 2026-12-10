@@ -20,6 +20,18 @@ class PicsartService {
 
   static final Map<String, String> _cookies = <String, String>{};
   static DateTime? _sessionAt;
+  static final Set<HttpClient> _activeSearchClients = <HttpClient>{};
+
+  /// Immediately aborts all in-flight search / discovery / similar HTTP requests
+  /// when the user closes the Picsart sheet so ZERO data is consumed after exit!
+  static void cancelActiveRequests() {
+    for (final c in _activeSearchClients.toList()) {
+      try {
+        c.close(force: true);
+      } catch (_) {}
+    }
+    _activeSearchClients.clear();
+  }
 
   static String _cookieHeader() =>
       _cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
@@ -65,6 +77,7 @@ class PicsartService {
     }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12);
+    _activeSearchClients.add(client);
     try {
       final req = await client.getUrl(Uri.parse('https://picsart.com/'));
       _applyCommonHeaders(req);
@@ -75,6 +88,7 @@ class PicsartService {
       // API works even if homepage warmup fails; proceed gracefully.
     } finally {
       _sessionAt = DateTime.now();
+      _activeSearchClients.remove(client);
       client.close(force: true);
     }
   }
@@ -111,6 +125,7 @@ class PicsartService {
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 18);
+    _activeSearchClients.add(client);
     try {
       final req = await client.getUrl(uri);
       _applyCommonHeaders(req, referer: referer);
@@ -154,6 +169,7 @@ class PicsartService {
     } catch (e) {
       return PinterestSearchResult(pins: const [], error: e.toString());
     } finally {
+      _activeSearchClients.remove(client);
       client.close(force: true);
     }
   }

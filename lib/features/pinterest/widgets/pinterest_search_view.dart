@@ -16,6 +16,7 @@ import '../providers/pinterest_favorites_provider.dart';
 import '../services/picsart_service.dart';
 import '../services/pinterest_service.dart';
 import '../services/pixabay_service.dart';
+import '../services/smart_suggestions_service.dart';
 
 /// Opens the Canva-style in-app Pinterest Search bottom sheet directly inside the Editor.
 /// Calls [onInsertLocalFile] with the downloaded high-res local file path when user picks a photo.
@@ -148,6 +149,10 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   String _pixabayType = 'all'; // all | illustration | vector | photo
   String? _translatedQuery;
 
+  // Smart Suggestions + Strict Cancellation Token (zero background network on exit!)
+  SmartSuggestionPick? _activeSuggestion;
+  int _requestGen = 0;
+
   bool get _isPicsart => widget.source == MediaSearchSource.picsart;
   bool get _isPixabay => widget.source == MediaSearchSource.pixabay;
 
@@ -246,6 +251,17 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     }
   }
 
+  void _serviceCancelActiveRequests() {
+    switch (widget.source) {
+      case MediaSearchSource.picsart:
+        PicsartService.cancelActiveRequests();
+      case MediaSearchSource.pixabay:
+        PixabayService.cancelActiveRequests();
+      case MediaSearchSource.pinterest:
+        PinterestService.cancelActiveRequests();
+    }
+  }
+
   static const _quickTagsAr = [
     'خلفيات تصميم',
     'ورود',
@@ -328,15 +344,16 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    if (_isPixabay) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _loadRandomElements();
-      });
-    }
+    // Load smart suggestions ONLY when the user opens this sheet (zero pre-loading!)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadSmartSuggestions();
+    });
   }
 
-  Future<void> _loadRandomElements() async {
-    if (!_isPixabay) return;
+  Future<void> _loadSmartSuggestions({bool shuffle = false}) async {
+    final gen = ++_requestGen;
+    _serviceCancelActiveRequests();
+
     setState(() {
       _viewMode = _PinViewMode.search;
       _similarStack.clear();
@@ -347,8 +364,77 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       _pins = const [];
       _nextBookmark = null;
     });
-    final res = await PixabayService.discoverRandom(imageType: _pixabayType);
-    if (!mounted) return;
+
+    // Give Hive-backed providers a brief moment to finish initial disk hydration on first open
+    var ownHistory = ref.read(_historyProvider);
+    var ownFavs = ref.read(_favProvider);
+    var ownUsed = ref.read(_usedProvider);
+    if (ownHistory.isEmpty && ownFavs.isEmpty && ownUsed.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 65));
+      if (!mounted || gen != _requestGen) return;
+      ownHistory = ref.read(_historyProvider);
+      ownFavs = ref.read(_favProvider);
+      ownUsed = ref.read(_usedProvider);
+    }
+
+    // Gentle cross-source taste signal from the other two tools
+    final otherHistory = <String>[
+      if (widget.source != MediaSearchSource.pinterest)
+        ...ref.read(pinterestSearchHistoryProvider),
+      if (widget.source != MediaSearchSource.picsart)
+        ...ref.read(picsartSearchHistoryProvider),
+      if (widget.source != MediaSearchSource.pixabay)
+        ...ref.read(pixabaySearchHistoryProvider),
+    ];
+    final otherFavs = <PinterestPin>[
+      if (widget.source != MediaSearchSource.pinterest)
+        ...ref.read(pinterestFavoritesProvider),
+      if (widget.source != MediaSearchSource.picsart)
+        ...ref.read(picsartFavoritesProvider),
+      if (widget.source != MediaSearchSource.pixabay)
+        ...ref.read(pixabayFavoritesProvider),
+    ];
+
+    final isArUi = AppStrings.of(context).isAr;
+    final pick = SmartSuggestionsService.pickFor(
+      source: widget.source,
+      isArabicUi: isArUi,
+      ownSearchHistory: ownHistory,
+      ownFavorites: ownFavs,
+      ownUsed: ownUsed,
+      otherSearchHistory: otherHistory,
+      otherFavorites: otherFavs,
+      excludeQuery: shuffle ? _activeSuggestion?.query : null,
+    );
+
+    if (!mounted || gen != _requestGen) return;
+    setState(() => _activeSuggestion = pick);
+
+    final res = await _serviceSearch(pick.query);
+    if (!mounted || gen != _requestGen) return;
+
+    // If a personalized query returned 0 results (e.g. a very niche phrase), fall back cleanly to general discovery
+    if (res.pins.isEmpty && res.error == null && pick.isPersonalized) {
+      final fallbackPick = SmartSuggestionsService.pickFor(
+        source: widget.source,
+        isArabicUi: isArUi,
+        ownSearchHistory: const [],
+        ownFavorites: const [],
+        ownUsed: const [],
+        excludeQuery: pick.query,
+      );
+      final fallbackRes = await _serviceSearch(fallbackPick.query);
+      if (!mounted || gen != _requestGen) return;
+      setState(() {
+        _activeSuggestion = fallbackPick;
+        _loading = false;
+        _pins = fallbackRes.pins;
+        _nextBookmark = fallbackRes.nextBookmark;
+        _errorMsg = fallbackRes.error;
+      });
+      return;
+    }
+
     setState(() {
       _loading = false;
       _pins = res.pins;
@@ -358,7 +444,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   }
 
   Future<void> _selectPixabayType(String type) async {
-    if (_pixabayType == type && _viewMode == _PinViewMode.search && _similarStack.isEmpty) {
+    if (_pixabayType == type &&
+        _viewMode == _PinViewMode.search &&
+        _similarStack.isEmpty) {
       return;
     }
     HapticFeedback.selectionClick();
@@ -370,12 +458,15 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     if (_activeQuery.isNotEmpty) {
       await _runSearch(_activeQuery);
     } else {
-      await _loadRandomElements();
+      await _loadSmartSuggestions();
     }
   }
 
   @override
   void dispose() {
+    // STRICT ZERO-DATA-ON-EXIT: immediately invalidate callbacks & abort all in-flight HTTP sockets!
+    _requestGen++;
+    _serviceCancelActiveRequests();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     _searchCtrl.dispose();
@@ -394,16 +485,19 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
   Future<void> _runSearch(String query) async {
     final q = query.trim();
     if (q.isEmpty) {
-      if (_isPixabay) await _loadRandomElements();
+      await _loadSmartSuggestions();
       return;
     }
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
+    final gen = ++_requestGen;
+    _serviceCancelActiveRequests();
     ref.read(_historyProvider.notifier).addQuery(q);
     setState(() {
       _viewMode = _PinViewMode.search;
       _similarStack.clear();
       _activeQuery = q;
+      _activeSuggestion = null;
       _translatedQuery = null;
       _searchCtrl.text = q;
       _loading = true;
@@ -413,7 +507,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     });
 
     final res = await _serviceSearch(q);
-    if (!mounted) return;
+    if (!mounted || gen != _requestGen) return;
     setState(() {
       _loading = false;
       _pins = res.pins;
@@ -425,13 +519,17 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
   Future<void> _loadMore() async {
     if (_loadingMore || _nextBookmark == null) return;
-    if (_activeQuery.isEmpty && !_isPixabay) return;
+    final effectiveQuery = _activeQuery.isNotEmpty
+        ? _activeQuery
+        : (_activeSuggestion?.query ?? '');
+    if (effectiveQuery.isEmpty && !_isPixabay) return;
+    final gen = _requestGen;
     setState(() => _loadingMore = true);
     final res = await _serviceSearch(
-      _activeQuery,
+      effectiveQuery,
       bookmark: _nextBookmark,
     );
-    if (!mounted) return;
+    if (!mounted || gen != _requestGen) return;
     final existingIds = _pins.map((e) => e.id).toSet();
     final fresh = res.pins.where((p) => !existingIds.contains(p.id)).toList();
     setState(() {
@@ -443,15 +541,19 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
 
   Future<void> _openSimilar(PinterestPin pin) async {
     HapticFeedback.selectionClick();
+    final gen = ++_requestGen;
+    _serviceCancelActiveRequests();
     setState(() {
       _viewMode = _PinViewMode.search;
       _loadingSimilar = true;
     });
     final related = await _serviceSimilar(
       pin,
-      backQuery: _activeQuery,
+      backQuery: _activeQuery.isNotEmpty
+          ? _activeQuery
+          : (_activeSuggestion?.query ?? ''),
     );
-    if (!mounted) return;
+    if (!mounted || gen != _requestGen) return;
     setState(() {
       _loadingSimilar = false;
       _similarStack.add((sourcePin: pin, pins: related));
@@ -582,6 +684,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     return Image.network(
       primaryUrl,
       fit: fit,
+      cacheWidth: preferOriginal ? null : 480,
       headers: {'User-Agent': _userAgent},
       loadingBuilder: (_, child, progress) {
         if (progress == null) return child;
@@ -1002,12 +1105,14 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();
+                        final goingToUsed = _viewMode != _PinViewMode.used;
+                        if (goingToUsed) _serviceCancelActiveRequests();
                         setState(() {
                           _similarStack.clear();
                           _errorMsg = null;
-                          _viewMode = _viewMode == _PinViewMode.used
-                              ? _PinViewMode.search
-                              : _PinViewMode.used;
+                          _viewMode = goingToUsed
+                              ? _PinViewMode.used
+                              : _PinViewMode.search;
                         });
                       },
                       child: Container(
@@ -1054,12 +1159,14 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();
+                        final goingToFavs = _viewMode != _PinViewMode.favorites;
+                        if (goingToFavs) _serviceCancelActiveRequests();
                         setState(() {
                           _similarStack.clear();
                           _errorMsg = null;
-                          _viewMode = _viewMode == _PinViewMode.favorites
-                              ? _PinViewMode.search
-                              : _PinViewMode.favorites;
+                          _viewMode = goingToFavs
+                              ? _PinViewMode.favorites
+                              : _PinViewMode.search;
                         });
                       },
                       child: Container(
@@ -1158,11 +1265,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                         size: 18),
                                     onPressed: () {
                                       _searchCtrl.clear();
-                                      if (_isPixabay) {
-                                        _loadRandomElements();
-                                      } else {
-                                        setState(() {});
-                                      }
+                                      _loadSmartSuggestions();
                                     },
                                   )
                                 : null,
@@ -1533,21 +1636,21 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                       : (s.isAr
                                           ? 'جاري جلب صور مشابهة...'
                                           : 'Finding similar photos...'))
-                              : (_isPicsart
-                                  ? (s.isAr
-                                      ? 'جاري البحث في Picsart...'
-                                      : 'Searching Picsart...')
-                                  : _isPixabay
-                                      ? (_activeQuery.isEmpty
+                                  : _activeQuery.isEmpty
+                                      ? (s.isAr
+                                          ? 'جاري تجهيز مقترحات ذكية لك...'
+                                          : 'Loading smart suggestions...')
+                                      : (_isPicsart
                                           ? (s.isAr
-                                              ? 'جاري تجهيز عناصر متنوعة...'
-                                              : 'Loading curated elements...')
-                                          : (s.isAr
-                                              ? 'جاري البحث في العناصر...'
-                                              : 'Searching elements...'))
-                                      : (s.isAr
-                                          ? 'جاري البحث في Pinterest...'
-                                          : 'Searching Pinterest...')),
+                                              ? 'جاري البحث في Picsart...'
+                                              : 'Searching Picsart...')
+                                          : _isPixabay
+                                              ? (s.isAr
+                                                  ? 'جاري البحث في العناصر...'
+                                                  : 'Searching elements...')
+                                              : (s.isAr
+                                                  ? 'جاري البحث في Pinterest...'
+                                                  : 'Searching Pinterest...')),
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -1562,8 +1665,7 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                     : CustomScrollView(
                         controller: _scrollCtrl,
                         slivers: [
-                          if (_isPixabay &&
-                              _activeQuery.isEmpty &&
+                          if (_activeQuery.isEmpty &&
                               _viewMode == _PinViewMode.search &&
                               !inSimilarMode)
                             SliverToBoxAdapter(
@@ -1572,14 +1674,36 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                     const EdgeInsets.fromLTRB(16, 2, 16, 8),
                                 child: Row(
                                   children: [
+                                    Icon(
+                                      _activeSuggestion?.isPersonalized == true
+                                          ? Icons.auto_awesome_rounded
+                                          : Icons.explore_rounded,
+                                      size: 14,
+                                      color: AppColors.primaryViolet,
+                                    ),
+                                    const SizedBox(width: 5),
                                     Expanded(
                                       child: Text(
-                                        s.isAr
-                                            ? 'عناصر مقترحة عشوائياً • اضغط على أي عنصر لإضافته للتصميم'
-                                            : 'Curated random elements • Tap any element to add',
+                                        _activeSuggestion?.isPersonalized ==
+                                                true
+                                            ? (s.isAr
+                                                ? 'مقترح لك بناءً على اهتماماتك («${_activeSuggestion!.displayTopic}»)'
+                                                : 'Picked for you ("${_activeSuggestion!.displayTopic}")')
+                                            : (_activeSuggestion
+                                                        ?.displayTopic
+                                                        .isNotEmpty ==
+                                                    true
+                                                ? (s.isAr
+                                                    ? 'مقترحات مميزة («${_activeSuggestion!.displayTopic}»)'
+                                                    : 'Featured picks ("${_activeSuggestion!.displayTopic}")')
+                                                : (s.isAr
+                                                    ? 'عناصر مقترحة عشوائياً • اضغط للإضافة'
+                                                    : 'Curated random picks • Tap to add')),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
+                                          fontWeight: FontWeight.w700,
                                           color: AppColors.textMuted(isDark),
                                         ),
                                       ),
@@ -1588,26 +1712,36 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                     GestureDetector(
                                       onTap: () {
                                         HapticFeedback.selectionClick();
-                                        _loadRandomElements();
+                                        _loadSmartSuggestions(shuffle: true);
                                       },
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.shuffle_rounded,
-                                            size: 14,
-                                            color: AppColors.primaryViolet,
-                                          ),
-                                          const SizedBox(width: 3),
-                                          Text(
-                                            s.isAr ? 'تبديل' : 'Shuffle',
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 9, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.primaryViolet
+                                              .withValues(alpha: 0.12),
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                              Icons.shuffle_rounded,
+                                              size: 13.5,
                                               color: AppColors.primaryViolet,
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              s.isAr ? 'تبديل' : 'Shuffle',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w800,
+                                                color: AppColors.primaryViolet,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -2071,8 +2205,8 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                   _serviceResetSession();
                   if (_activeQuery.isNotEmpty) {
                     _runSearch(_activeQuery);
-                  } else if (_isPixabay) {
-                    _loadRandomElements();
+                  } else {
+                    _loadSmartSuggestions();
                   }
                 },
                 child: Text(s.isAr ? 'إعادة المحاولة' : 'Retry'),

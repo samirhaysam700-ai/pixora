@@ -22,6 +22,18 @@ class PixabayService {
   static final Map<String, ({DateTime ts, PinterestSearchResult result})>
       _searchCache = {};
   static final Map<String, String> _translationCache = {};
+  static final Set<HttpClient> _activeSearchClients = <HttpClient>{};
+
+  /// Immediately aborts all in-flight search / translation / discovery HTTP requests
+  /// when the user closes the Elements sheet so ZERO data is consumed after exit!
+  static void cancelActiveRequests() {
+    for (final c in _activeSearchClients.toList()) {
+      try {
+        c.close(force: true);
+      } catch (_) {}
+    }
+    _activeSearchClients.clear();
+  }
 
   /// Instant local dictionary for common Arabic design keywords (0ms fallback).
   static const Map<String, String> _quickArDict = {
@@ -88,6 +100,7 @@ class PixabayService {
     });
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8);
+    _activeSearchClients.add(client);
     try {
       final req = await client.getUrl(uri);
       req.headers.set(
@@ -115,6 +128,7 @@ class PixabayService {
     } catch (_) {
       return null;
     } finally {
+      _activeSearchClients.remove(client);
       client.close(force: true);
     }
   }
@@ -126,6 +140,7 @@ class PixabayService {
     });
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
+    _activeSearchClients.add(client);
     try {
       final req = await client.getUrl(uri);
       req.headers.set(HttpHeaders.userAgentHeader, userAgent);
@@ -147,6 +162,7 @@ class PixabayService {
     } catch (_) {
       return null;
     } finally {
+      _activeSearchClients.remove(client);
       client.close(force: true);
     }
   }
@@ -288,6 +304,7 @@ class PixabayService {
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
+    _activeSearchClients.add(client);
     try {
       final req = await client.getUrl(uri);
       req.headers.set(HttpHeaders.userAgentHeader, userAgent);
@@ -346,6 +363,7 @@ class PixabayService {
         translatedQuery: translatedQuery,
       );
     } finally {
+      _activeSearchClients.remove(client);
       client.close(force: true);
     }
   }

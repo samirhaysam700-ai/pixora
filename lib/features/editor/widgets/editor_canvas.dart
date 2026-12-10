@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -618,6 +619,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
             final bool canSwipePages = !isDrawMode &&
                 !isInnerCropActive &&
+                state.selectedLayerId == null &&
                 !_isMovingLayer &&
                 !_isResizingHandle &&
                 !_isRotatingHandle &&
@@ -1610,11 +1612,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final notifier = ref.read(editorProvider.notifier);
     final box = _layerBoxSize(layer, scaleFactor, canvasSize);
 
-    const double handlePadX = 28.0;
-    const double handlePadTop = 24.0;
-    const double handlePadBottom = 60.0;
+    const double handlePadX = 48.0;
+    const double handlePadTop = 44.0;
+    const double handlePadBottom = 78.0;
 
-    final totalW = math.max(box.width + handlePadX * 2, 112.0);
+    final totalW = math.max(box.width + handlePadX * 2, 136.0);
     final totalH = box.height + handlePadTop + handlePadBottom;
     final boxLeftInTotal = (totalW - box.width) / 2.0;
 
@@ -1642,6 +1644,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           ((boxCenterOffsetY / totalH) * 2.0) - 1.0,
         ),
         child: Stack(
+          clipBehavior: Clip.none,
           children: [
             // Inner body: Canva Inner Crop OR Normal Move/Pinch (supports multi-select!)
             Positioned(
@@ -1651,6 +1654,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               height: box.height,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
                 onTap: () {
                   if (!isInnerCrop &&
                       layer.type == LayerType.image &&
@@ -1822,10 +1826,10 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
             // 4 CORNER HANDLES + 4 ANCHORED EDGE HANDLES + ROTATE & REMOTE MOVE HANDLES
             if (!layer.locked && !isInnerCrop) ...[
-              // Corner Handles (Opposite corner stays 100% PINNED + constant visual size when zoomed!)
+              // Corner Handles (Generous 54x54 forgiving touch target, sleek 16x16 visual dot!)
               Positioned(
-                left: boxLeftInTotal - 18,
-                top: handlePadTop - 18,
+                left: boxLeftInTotal - 27,
+                top: handlePadTop - 27,
                 child: Transform.scale(
                   scale: invZoom,
                   child: _buildCornerResizeHandle(
@@ -1838,8 +1842,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
               ),
               Positioned(
-                left: boxLeftInTotal + box.width - 18,
-                top: handlePadTop - 18,
+                left: boxLeftInTotal + box.width - 27,
+                top: handlePadTop - 27,
                 child: Transform.scale(
                   scale: invZoom,
                   child: _buildCornerResizeHandle(
@@ -1852,8 +1856,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
               ),
               Positioned(
-                left: boxLeftInTotal - 18,
-                top: handlePadTop + box.height - 18,
+                left: boxLeftInTotal - 27,
+                top: handlePadTop + box.height - 27,
                 child: Transform.scale(
                   scale: invZoom,
                   child: _buildCornerResizeHandle(
@@ -1866,8 +1870,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
               ),
               Positioned(
-                left: boxLeftInTotal + box.width - 18,
-                top: handlePadTop + box.height - 18,
+                left: boxLeftInTotal + box.width - 27,
+                top: handlePadTop + box.height - 27,
                 child: Transform.scale(
                   scale: invZoom,
                   child: _buildCornerResizeHandle(
@@ -1881,11 +1885,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                 ),
               ),
 
-              // Anchored One-Sided Edge Handles (Photo crop, Shape resize, & Canva Text-Box wrapping!)
-              if (supportsEdgeResize && box.width > 34 && box.height > 26) ...[
+              // Anchored One-Sided Edge Handles (Generous touch targets; only shown when wide/tall enough not to crowd corners!)
+              if (supportsEdgeResize && box.height > 54) ...[
                 Positioned(
-                  left: boxLeftInTotal + box.width - 14,
-                  top: handlePadTop + box.height / 2 - 18,
+                  left: boxLeftInTotal + box.width - 23,
+                  top: handlePadTop + box.height / 2 - 26,
                   child: Transform.scale(
                     scale: invZoom,
                     child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
@@ -1893,17 +1897,19 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   ),
                 ),
                 Positioned(
-                  left: boxLeftInTotal - 14,
-                  top: handlePadTop + box.height / 2 - 18,
+                  left: boxLeftInTotal - 23,
+                  top: handlePadTop + box.height / 2 - 26,
                   child: Transform.scale(
                     scale: invZoom,
                     child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
                         horizontal: true, sign: -1),
                   ),
                 ),
+              ],
+              if (supportsEdgeResize && box.width > 54) ...[
                 Positioned(
-                  left: boxLeftInTotal + box.width / 2 - 18,
-                  top: handlePadTop + box.height - 14,
+                  left: boxLeftInTotal + box.width / 2 - 26,
+                  top: handlePadTop + box.height - 23,
                   child: Transform.scale(
                     scale: invZoom,
                     child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
@@ -1911,8 +1917,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   ),
                 ),
                 Positioned(
-                  left: boxLeftInTotal + box.width / 2 - 18,
-                  top: handlePadTop - 14,
+                  left: boxLeftInTotal + box.width / 2 - 26,
+                  top: handlePadTop - 23,
                   child: Transform.scale(
                     scale: invZoom,
                     child: _buildEdgeHandle(layer, canvasSize, scaleFactor,
@@ -1923,8 +1929,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
 
               // ---- CANVA-STYLE BOTTOM HANDLES: ROTATE (↻) + REMOTE MOVE (✥) ----
               Positioned(
-                left: totalW / 2 - 46,
-                top: handlePadTop + box.height + 12 * invZoom,
+                left: totalW / 2 - 54,
+                top: handlePadTop + box.height + 14 * invZoom,
                 child: Transform.scale(
                   scale: invZoom,
                   alignment: Alignment.topCenter,
@@ -1934,6 +1940,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     // Rotate Handle
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
                         HapticFeedback.selectionClick();
                         notifier.beginTransientEdit();
@@ -1968,12 +1975,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       },
                       onPanCancel: () => setState(() => _isRotatingHandle = false),
                       child: Container(
-                        width: 42,
-                        height: 42,
+                        width: 50,
+                        height: 50,
                         alignment: Alignment.center,
                         child: Container(
-                          width: 32,
-                          height: 32,
+                          width: 34,
+                          height: 34,
                           decoration: BoxDecoration(
                             color: Colors.white,
                             shape: BoxShape.circle,
@@ -1991,7 +1998,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           ),
                           child: const Icon(
                             Icons.sync_rounded,
-                            size: 17,
+                            size: 18,
                             color: AppColors.lightText,
                           ),
                         ),
@@ -2002,6 +2009,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     // CANVA-STYLE REMOTE MOVE HANDLE (✥ — move from a distance!)
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
                       onPanStart: (details) {
                         HapticFeedback.lightImpact();
                         setState(() => _isMovingLayer = true);
@@ -2057,12 +2065,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                         _clearSnapGuides();
                       },
                       child: Container(
-                        width: 42,
-                        height: 42,
+                        width: 50,
+                        height: 50,
                         alignment: Alignment.center,
                         child: Container(
-                          width: 32,
-                          height: 32,
+                          width: 34,
+                          height: 34,
                           decoration: BoxDecoration(
                             color: Colors.white,
                             shape: BoxShape.circle,
@@ -2080,7 +2088,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           ),
                           child: const Icon(
                             Icons.open_with_rounded,
-                            size: 17,
+                            size: 18,
                             color: AppColors.lightText,
                           ),
                         ),
@@ -2107,6 +2115,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final notifier = ref.read(editorProvider.notifier);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
       onPanStart: (d) {
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
@@ -2388,16 +2397,23 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         setState(() => _isResizingHandle = false);
       },
       child: Container(
-        width: horizontal ? 28 : 36,
-        height: horizontal ? 36 : 28,
+        width: horizontal ? 46 : 52,
+        height: horizontal ? 52 : 46,
         alignment: Alignment.center,
         child: Container(
-          width: horizontal ? 6 : 22,
-          height: horizontal ? 22 : 6,
+          width: horizontal ? 7 : 24,
+          height: horizontal ? 24 : 7,
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(99),
-            border: Border.all(color: AppColors.primaryViolet, width: 1.8),
+            border: Border.all(color: AppColors.primaryViolet, width: 1.9),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.18),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
           ),
         ),
       ),
@@ -2415,6 +2431,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     final notifier = ref.read(editorProvider.notifier);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
       onPanStart: (details) {
         HapticFeedback.selectionClick();
         notifier.beginTransientEdit();
@@ -2582,12 +2599,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         setState(() => _isResizingHandle = false);
       },
       child: Container(
-        width: 36,
-        height: 36,
+        width: 54,
+        height: 54,
         alignment: Alignment.center,
         child: Container(
-          width: 15,
-          height: 15,
+          width: 16,
+          height: 16,
           decoration: BoxDecoration(
             color: Colors.white,
             shape: BoxShape.circle,
