@@ -653,14 +653,33 @@ class EditorNotifier extends StateNotifier<EditorState> {
   void selectLayer(String? id) {
     if (id == null) {
       state = state.copyWith(clearSelection: true, clearInnerCrop: true);
-    } else {
-      state = state.copyWith(
-        selectedLayerId: id,
-        selectedLayerIds: {id},
-        multiSelectMode: false,
-        clearInnerCrop: state.innerCropLayerId != id,
-      );
+      return;
     }
+    EditorLayer? target;
+    for (final l in state.layers) {
+      if (l.id == id) {
+        target = l;
+        break;
+      }
+    }
+    // Canva-style Grouping: tapping ANY member of a group automatically selects the ENTIRE group!
+    Set<String> idsToSelect = {id};
+    final gid = target?.groupId;
+    if (gid != null && gid.isNotEmpty) {
+      final groupMembers = state.layers
+          .where((l) => l.visible && l.groupId == gid)
+          .map((l) => l.id)
+          .toSet();
+      if (groupMembers.length >= 2) {
+        idsToSelect = groupMembers;
+      }
+    }
+    state = state.copyWith(
+      selectedLayerId: id,
+      selectedLayerIds: idsToSelect,
+      multiSelectMode: false,
+      clearInnerCrop: state.innerCropLayerId != id,
+    );
   }
 
   void toggleMultiSelectMode() {
@@ -673,19 +692,34 @@ class EditorNotifier extends StateNotifier<EditorState> {
     );
   }
 
-  /// Adds or removes [id] from multi-selection cleanly.
+  /// Adds or removes [id] (or its whole group if grouped) from multi-selection cleanly.
   void toggleLayerInSelection(String id) {
     final next = Set<String>.from(state.effectiveSelectedIds);
+    EditorLayer? target;
+    for (final l in state.layers) {
+      if (l.id == id) {
+        target = l;
+        break;
+      }
+    }
+    final gid = target?.groupId;
+    final Set<String> unitIds = (gid != null && gid.isNotEmpty)
+        ? state.layers
+            .where((l) => l.visible && l.groupId == gid)
+            .map((l) => l.id)
+            .toSet()
+        : {id};
+
     if (next.contains(id)) {
-      next.remove(id);
+      next.removeAll(unitIds);
     } else {
-      next.add(id);
+      next.addAll(unitIds);
     }
     if (next.isEmpty) {
       state = state.copyWith(clearSelection: true, clearInnerCrop: true);
     } else {
       state = state.copyWith(
-        selectedLayerId: next.last,
+        selectedLayerId: next.contains(id) ? id : next.last,
         selectedLayerIds: next,
         multiSelectMode: next.length > 1 || state.multiSelectMode,
         clearInnerCrop: true,
@@ -832,8 +866,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
       if (!ids.contains(l.id) || l.locked) return l;
       final base = basePositions?[l.id] ?? Offset(l.x, l.y);
       return l.copyWith(
-        x: (base.dx + dxNorm).clamp(0.02, 0.98),
-        y: (base.dy + dyNorm).clamp(0.02, 0.98),
+        x: (base.dx + dxNorm).clamp(-0.35, 1.35),
+        y: (base.dy + dyNorm).clamp(-0.35, 1.35),
       );
     }).toList();
     if (commit) {
@@ -843,29 +877,78 @@ class EditorNotifier extends StateNotifier<EditorState> {
     }
   }
 
+  /// Atomically transforms (position, scale, rotation) all layers in a Group / Multi-Selection!
+  void transformSelectedLayers(
+    Map<String, ({double x, double y, double scale, double rotation})>
+        transforms, {
+    bool commit = false,
+    String label = 'Transform Group',
+  }) {
+    if (transforms.isEmpty) return;
+    final updated = state.layers.map((l) {
+      final t = transforms[l.id];
+      if (t == null || l.locked) return l;
+      return l.copyWith(
+        x: t.x.clamp(-0.45, 1.45),
+        y: t.y.clamp(-0.45, 1.45),
+        scale: t.scale.clamp(0.15, 6.0),
+        rotation: t.rotation,
+      );
+    }).toList();
+    if (commit) {
+      _commit(label, state.copyWith(layers: updated));
+    } else {
+      updateTransient(state.copyWith(layers: updated));
+    }
+  }
+
+  /// Locks or unlocks ALL currently selected / grouped layers together!
+  void toggleLockSelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    final anyUnlocked = state.layers.any((l) => ids.contains(l.id) && !l.locked);
+    final next = state.layers
+        .map((l) => ids.contains(l.id) ? l.copyWith(locked: anyUnlocked) : l)
+        .toList();
+    _commit(anyUnlocked ? 'Lock Elements' : 'Unlock Elements',
+        state.copyWith(layers: next));
+  }
+
   void duplicateSelectedLayers() {
     final ids = state.effectiveSelectedIds;
     if (ids.isEmpty) return;
+    final groupRemap = <String, String>{};
     final copies = <EditorLayer>[];
     for (final l in state.layers) {
       if (!ids.contains(l.id)) continue;
+      String? nextGid;
+      if (l.groupId != null && l.groupId!.isNotEmpty) {
+        nextGid = groupRemap.putIfAbsent(
+          l.groupId!,
+          () => 'grp_${const Uuid().v4().substring(0, 6)}',
+        );
+      }
       copies.add(l.copyWith(
         id: const Uuid().v4(),
         name: '${l.name} Copy',
+        groupId: nextGid,
+        clearGroupId: nextGid == null,
         isCollageCell: false,
-        x: (l.x + 0.05).clamp(0.1, 0.9),
-        y: (l.y + 0.05).clamp(0.1, 0.9),
+        x: (l.x + 0.05).clamp(0.05, 0.95),
+        y: (l.y + 0.05).clamp(0.05, 0.95),
       ));
     }
     if (copies.isEmpty) return;
     final copyIds = copies.map((c) => c.id).toSet();
+    final isNewGroup =
+        copies.length > 1 && copies.every((c) => c.groupId != null && c.groupId == copies.first.groupId);
     _commit(
       'Duplicate Selected',
       state.copyWith(
         layers: [...state.layers, ...copies],
         selectedLayerId: copies.last.id,
         selectedLayerIds: copyIds,
-        multiSelectMode: copies.length > 1,
+        multiSelectMode: copies.length > 1 && !isNewGroup,
         clearInnerCrop: true,
       ),
     );
@@ -895,26 +978,38 @@ class EditorNotifier extends StateNotifier<EditorState> {
     );
   }
 
-  /// Pastes copied/cut layer(s) onto the current page cleanly with fresh IDs.
+  /// Pastes copied/cut layer(s) onto the current page cleanly with fresh IDs (preserving Groups!).
   void pasteClipboardLayers() {
     if (_clipboardLayers.isEmpty) return;
+    final groupRemap = <String, String>{};
     final pasted = <EditorLayer>[];
     for (final l in _clipboardLayers) {
+      String? nextGid;
+      if (l.groupId != null && l.groupId!.isNotEmpty) {
+        nextGid = groupRemap.putIfAbsent(
+          l.groupId!,
+          () => 'grp_${const Uuid().v4().substring(0, 6)}',
+        );
+      }
       pasted.add(l.copyWith(
         id: const Uuid().v4(),
+        groupId: nextGid,
+        clearGroupId: nextGid == null,
         isCollageCell: false,
-        x: (l.x + 0.04).clamp(0.1, 0.9),
-        y: (l.y + 0.04).clamp(0.1, 0.9),
+        x: (l.x + 0.04).clamp(0.05, 0.95),
+        y: (l.y + 0.04).clamp(0.05, 0.95),
       ));
     }
     final pastedIds = pasted.map((p) => p.id).toSet();
+    final isNewGroup =
+        pasted.length > 1 && pasted.every((p) => p.groupId != null && p.groupId == pasted.first.groupId);
     _commit(
       'Paste Layer',
       state.copyWith(
         layers: [...state.layers, ...pasted],
         selectedLayerId: pasted.last.id,
         selectedLayerIds: pastedIds,
-        multiSelectMode: pasted.length > 1,
+        multiSelectMode: pasted.length > 1 && !isNewGroup,
         clearInnerCrop: true,
       ),
     );
@@ -940,17 +1035,57 @@ class EditorNotifier extends StateNotifier<EditorState> {
     );
   }
 
+  /// Groups all currently selected elements into one Canva-style Group!
+  /// If fewer than 2 elements are selected, enables Multi-Select mode so the user can tap more items.
   void groupSelectedLayers() {
     final ids = state.effectiveSelectedIds;
     if (ids.length < 2) {
-      groupVisibleLayers();
+      if (!state.multiSelectMode) {
+        toggleMultiSelectMode();
+      }
       return;
     }
     final groupId = 'grp_${const Uuid().v4().substring(0, 6)}';
     final next = state.layers
         .map((l) => ids.contains(l.id) ? l.copyWith(groupId: groupId) : l)
         .toList();
-    _commit('Group Selected', state.copyWith(layers: next));
+    _commit(
+      'Group Elements',
+      state.copyWith(
+        layers: next,
+        selectedLayerIds: ids,
+        multiSelectMode: false,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
+  /// Ungroups all grouped elements in the current selection (Canva Ungroup!).
+  void ungroupSelectedLayers() {
+    final ids = state.effectiveSelectedIds;
+    if (ids.isEmpty) return;
+    final targetGroupIds = state.layers
+        .where((l) => ids.contains(l.id) && l.groupId != null)
+        .map((l) => l.groupId!)
+        .toSet();
+    if (targetGroupIds.isEmpty) return;
+
+    final next = state.layers
+        .map((l) => (l.groupId != null && targetGroupIds.contains(l.groupId))
+            ? l.copyWith(clearGroupId: true)
+            : l)
+        .toList();
+    final keepId = state.selectedLayerId ?? ids.first;
+    _commit(
+      'Ungroup Elements',
+      state.copyWith(
+        layers: next,
+        selectedLayerId: keepId,
+        selectedLayerIds: {keepId},
+        multiSelectMode: false,
+        clearInnerCrop: true,
+      ),
+    );
   }
 
   /// Enters Canva-style Inner Photo Crop/Pan/Zoom mode for an ImageLayer.
@@ -1276,9 +1411,11 @@ class EditorNotifier extends StateNotifier<EditorState> {
     if (matches.isEmpty) return;
     final target = matches.first;
     if (target.groupId != null) {
-      updateLayer(id, (l) => l.copyWith(clearGroupId: true));
+      ungroupSelectedLayers();
+    } else if (state.effectiveSelectedIds.length >= 2) {
+      groupSelectedLayers();
     } else {
-      groupVisibleLayers();
+      toggleMultiSelectMode();
     }
   }
 
@@ -1324,11 +1461,23 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   void groupVisibleLayers() {
+    final visible = state.layers.where((l) => l.visible).toList();
+    if (visible.length < 2) return;
     final groupId = 'grp_${const Uuid().v4().substring(0, 6)}';
     final next = state.layers
         .map((l) => l.visible ? l.copyWith(groupId: groupId) : l)
         .toList();
-    _commit('Group Layers', state.copyWith(layers: next));
+    final visibleIds = visible.map((l) => l.id).toSet();
+    _commit(
+      'Group Layers',
+      state.copyWith(
+        layers: next,
+        selectedLayerId: visible.last.id,
+        selectedLayerIds: visibleIds,
+        multiSelectMode: false,
+        clearInnerCrop: true,
+      ),
+    );
   }
 
   void mergeVisibleLayers() {

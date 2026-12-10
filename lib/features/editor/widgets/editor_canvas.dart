@@ -61,6 +61,9 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   // Body / remote move drag scratch
   Offset _baseLayerPos = const Offset(0.5, 0.5);
   Map<String, Offset> _multiBasePositions = const {};
+  Map<String, ({double x, double y, double scale, double rotation})>
+      _multiBaseTransforms = const {};
+  Offset _groupCenterCanvasPx = Offset.zero;
   Offset _startFocal = Offset.zero;
 
   // Inner crop drag/pinch scratch
@@ -588,13 +591,18 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     ),
                   ),
 
-                  // 3. Other layer tap targets (plus teal outline for multi-selected siblings!)
+                  // 3. Other layer tap targets (and individual member outlines inside a Group / Multi-Select!)
                   if (!isDrawMode)
                     for (final layer in state.layers)
-                      if (layer.visible && layer.id != state.selectedLayerId)
+                      if (layer.visible &&
+                          ((state.selectedLayers.length >= 2 &&
+                                  !state.multiSelectMode &&
+                                  !isInnerCropActive)
+                              ? true
+                              : layer.id != state.selectedLayerId))
                         _buildOtherLayerTarget(
                           layer: layer,
-                          isMultiSelected: state.selectedLayerIds.contains(layer.id),
+                          isMultiSelected: state.effectiveSelectedIds.contains(layer.id),
                           multiSelectMode: state.multiSelectMode,
                           canvasSize: canvasSize,
                           scaleFactor: scaleFactor,
@@ -602,8 +610,23 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                           padY: workspacePadY,
                         ),
 
-                  // 4. Primary Selected Layer controls (corners + edges + rotate + remote move handle!)
-                  if (!isDrawMode && selectedLayer != null && selectedLayer.visible)
+                  // 4. Unified Canva Group Bounding Box (when 2+ items are grouped/selected)
+                  //    OR Single Selected Layer controls (corners + edges + rotate + remote move handle!)
+                  if (!isDrawMode &&
+                      !isInnerCropActive &&
+                      !state.multiSelectMode &&
+                      state.selectedLayers.length >= 2)
+                    _buildSelectedGroupControls(
+                      state: state,
+                      members: state.selectedLayers,
+                      canvasSize: canvasSize,
+                      scaleFactor: scaleFactor,
+                      padX: workspacePad,
+                      padY: workspacePadY,
+                    )
+                  else if (!isDrawMode &&
+                      selectedLayer != null &&
+                      selectedLayer.visible)
                     _buildSelectedLayerControls(
                       state: state,
                       layer: selectedLayer,
@@ -1222,15 +1245,15 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           },
         ),
 
-        // Multi-Select Active Banner (shows count + quick Group / Done)
+        // Multi-Select Active Banner (shows count + 1-tap Group / Done)
         if (state.multiSelectMode && !isInnerCropActive)
           Positioned(
             top: 8,
-            left: 14,
-            right: 14,
+            left: 12,
+            right: 12,
             child: Center(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
                   color: AppColors.cardSurface(isDark).withValues(alpha: 0.96),
                   borderRadius: BorderRadius.circular(99),
@@ -1249,32 +1272,79 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                     const Icon(Icons.checklist_rounded,
                         size: 16, color: AppColors.primaryViolet),
                     const SizedBox(width: 6),
-                    Text(
-                      s.isAr
-                          ? 'تحديد متعدد (${state.selectedCount}) — اضغط على عناصر أخرى'
-                          : 'Multi-Select (${state.selectedCount}) — Tap more items',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary(isDark),
+                    Flexible(
+                      child: Text(
+                        state.selectedCount >= 2
+                            ? (s.isAr
+                                ? 'محدد (${state.selectedCount})'
+                                : 'Selected (${state.selectedCount})')
+                            : (s.isAr
+                                ? 'اضغط على عناصر أخرى للتحديد'
+                                : 'Tap more elements to select'),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.2,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary(isDark),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    if (state.selectedCount >= 2) ...[
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () {
+                          HapticFeedback.mediumImpact();
+                          if (state.isSelectionGrouped) {
+                            notifier.ungroupSelectedLayers();
+                          } else {
+                            notifier.groupSelectedLayers();
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 4),
+                          decoration: BoxDecoration(
+                            gradient: AppColors.primaryGradient,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.group_work_rounded,
+                                  size: 13.5, color: Colors.white),
+                              const SizedBox(width: 4),
+                              Text(
+                                state.isSelectionGrouped
+                                    ? (s.isAr ? 'فك التجميع' : 'Ungroup')
+                                    : (s.isAr ? 'تجميع' : 'Group'),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 11.2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
                     GestureDetector(
                       onTap: () {
                         HapticFeedback.lightImpact();
                         notifier.toggleMultiSelectMode();
                       },
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.primaryViolet,
+                          color: AppColors.chipFill(isDark),
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
                           s.done,
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: AppColors.textPrimary(isDark),
                             fontWeight: FontWeight.w800,
                             fontSize: 11,
                           ),
@@ -1574,27 +1644,510 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
               ? Container(
                   decoration: BoxDecoration(
                     border: Border.all(
-                      color: AppColors.secondaryTeal,
-                      width: 2.2,
+                      color: multiSelectMode
+                          ? AppColors.secondaryTeal
+                          : AppColors.primaryViolet.withValues(alpha: 0.45),
+                      width: multiSelectMode ? 2.2 : 1.1,
                     ),
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(5),
                   ),
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: Container(
-                      margin: const EdgeInsets.all(4),
-                      width: 18,
-                      height: 18,
-                      decoration: const BoxDecoration(
-                        color: AppColors.secondaryTeal,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.check_rounded,
-                          size: 13, color: Colors.black),
-                    ),
-                  ),
+                  child: multiSelectMode
+                      ? Align(
+                          alignment: Alignment.topRight,
+                          child: Container(
+                            margin: const EdgeInsets.all(4),
+                            width: 18,
+                            height: 18,
+                            decoration: const BoxDecoration(
+                              color: AppColors.secondaryTeal,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.check_rounded,
+                                size: 13, color: Colors.black),
+                          ),
+                        )
+                      : null,
                 )
               : const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+
+  /// Computes the tight axis-aligned bounding box in canvas pixels covering ALL rotated members of a Group.
+  Rect _computeGroupBounds(
+    List<EditorLayer> members,
+    Size canvasSize,
+    double scaleFactor,
+  ) {
+    double minX = double.infinity;
+    double minY = double.infinity;
+    double maxX = double.negativeInfinity;
+    double maxY = double.negativeInfinity;
+
+    for (final m in members) {
+      final box = _layerBoxSize(m, scaleFactor, canvasSize);
+      final cx = m.x * canvasSize.width;
+      final cy = m.y * canvasSize.height;
+      final hw = box.width * 0.5;
+      final hh = box.height * 0.5;
+      final cosR = math.cos(m.rotation);
+      final sinR = math.sin(m.rotation);
+
+      for (final sx in const [-1.0, 1.0]) {
+        for (final sy in const [-1.0, 1.0]) {
+          final lx = sx * hw;
+          final ly = sy * hh;
+          final px = cx + lx * cosR - ly * sinR;
+          final py = cy + lx * sinR + ly * cosR;
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+      }
+    }
+
+    if (!minX.isFinite || !minY.isFinite) {
+      return Rect.fromCenter(
+        center: Offset(canvasSize.width * 0.5, canvasSize.height * 0.5),
+        width: 120,
+        height: 120,
+      );
+    }
+    return Rect.fromLTRB(
+      minX,
+      minY,
+      math.max(maxX, minX + 24),
+      math.max(maxY, minY + 24),
+    );
+  }
+
+  /// Unified Canva-style Group Bounding Box with:
+  /// - 1-finger drag anywhere inside to move ALL grouped items together (with magnetic snap!)
+  /// - 4 forgiving 54x54 corner handles to proportionally scale ALL grouped items around the pinned opposite corner!
+  /// - Bottom Rotate (↻) handle to rotate ALL grouped items smoothly around the group center!
+  /// - Bottom Remote Move (✥) handle to move the entire group without covering it!
+  Widget _buildSelectedGroupControls({
+    required EditorState state,
+    required List<EditorLayer> members,
+    required Size canvasSize,
+    required double scaleFactor,
+    required double padX,
+    required double padY,
+  }) {
+    final notifier = ref.read(editorProvider.notifier);
+    final groupRect = _computeGroupBounds(members, canvasSize, scaleFactor);
+    final allLocked = members.every((m) => m.locked);
+    final memberIds = members.map((m) => m.id).toSet();
+
+    const double handlePadX = 48.0;
+    const double handlePadTop = 44.0;
+    const double handlePadBottom = 78.0;
+
+    final boxW = groupRect.width;
+    final boxH = groupRect.height;
+    final totalW = math.max(boxW + handlePadX * 2, 136.0);
+    final totalH = boxH + handlePadTop + handlePadBottom;
+    final boxLeftInTotal = (totalW - boxW) / 2.0;
+
+    final cx = padX + groupRect.center.dx;
+    final cy = padY + groupRect.center.dy;
+    final boxCenterOffsetY = handlePadTop + boxH / 2;
+    final double invZoom =
+        (1.0 / math.max(1.0, state.canvasZoom)).clamp(0.28, 1.0).toDouble();
+
+    void startGroupMove(Offset globalPos) {
+      if (allLocked) return;
+      HapticFeedback.lightImpact();
+      setState(() => _isMovingLayer = true);
+      notifier.beginTransientEdit();
+      _startFocal = globalPos;
+      _baseLayerPos = Offset(
+        groupRect.center.dx / math.max(1.0, canvasSize.width),
+        groupRect.center.dy / math.max(1.0, canvasSize.height),
+      );
+      _multiBasePositions = {
+        for (final m in members) m.id: Offset(m.x, m.y),
+      };
+    }
+
+    void updateGroupMove(Offset globalPos) {
+      if (allLocked) return;
+      final zoom =
+          _viewerController.value.getMaxScaleOnAxis().clamp(0.4, 5.0);
+      final delta = (globalPos - _startFocal) / zoom;
+      final snapped = _applyMagneticSnap(
+        state: ref.read(editorProvider),
+        excludeIds: memberIds,
+        rawX: _baseLayerPos.dx + delta.dx / math.max(1.0, canvasSize.width),
+        rawY: _baseLayerPos.dy + delta.dy / math.max(1.0, canvasSize.height),
+        boxSize: Size(boxW, boxH),
+        canvasSize: canvasSize,
+        scaleFactor: scaleFactor,
+      );
+      notifier.moveSelectedLayersBy(
+        snapped.dx - _baseLayerPos.dx,
+        snapped.dy - _baseLayerPos.dy,
+        basePositions: _multiBasePositions,
+        commit: false,
+      );
+    }
+
+    void endGroupMove() {
+      if (_isMovingLayer) setState(() => _isMovingLayer = false);
+      if (allLocked) return;
+      _clearSnapGuides();
+      notifier.commitTransientEdit('Move Group');
+    }
+
+    return Positioned(
+      left: cx - totalW / 2,
+      top: cy - boxCenterOffsetY,
+      width: totalW,
+      height: totalH,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // Unified Group Body Drag Area
+          Positioned(
+            left: boxLeftInTotal,
+            top: handlePadTop,
+            width: boxW,
+            height: boxH,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
+              onTap: () {},
+              onPanStart: (d) => startGroupMove(d.globalPosition),
+              onPanUpdate: (d) => updateGroupMove(d.globalPosition),
+              onPanEnd: (_) => endGroupMove(),
+              onPanCancel: () {
+                if (_isMovingLayer) setState(() => _isMovingLayer = false);
+                _clearSnapGuides();
+              },
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: allLocked
+                        ? AppColors.proGold
+                        : AppColors.primaryViolet,
+                    width: 2.0 * invZoom,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ),
+          ),
+
+          if (!allLocked) ...[
+            // 4 Unified Group Corner Proportional Scale Handles (54x54 forgiving touch target!)
+            Positioned(
+              left: boxLeftInTotal - 27,
+              top: handlePadTop - 27,
+              child: Transform.scale(
+                scale: invZoom,
+                child: _buildGroupCornerHandle(
+                  members: members,
+                  groupRect: groupRect,
+                  canvasSize: canvasSize,
+                  cornerX: -1,
+                  cornerY: -1,
+                ),
+              ),
+            ),
+            Positioned(
+              left: boxLeftInTotal + boxW - 27,
+              top: handlePadTop - 27,
+              child: Transform.scale(
+                scale: invZoom,
+                child: _buildGroupCornerHandle(
+                  members: members,
+                  groupRect: groupRect,
+                  canvasSize: canvasSize,
+                  cornerX: 1,
+                  cornerY: -1,
+                ),
+              ),
+            ),
+            Positioned(
+              left: boxLeftInTotal - 27,
+              top: handlePadTop + boxH - 27,
+              child: Transform.scale(
+                scale: invZoom,
+                child: _buildGroupCornerHandle(
+                  members: members,
+                  groupRect: groupRect,
+                  canvasSize: canvasSize,
+                  cornerX: -1,
+                  cornerY: 1,
+                ),
+              ),
+            ),
+            Positioned(
+              left: boxLeftInTotal + boxW - 27,
+              top: handlePadTop + boxH - 27,
+              child: Transform.scale(
+                scale: invZoom,
+                child: _buildGroupCornerHandle(
+                  members: members,
+                  groupRect: groupRect,
+                  canvasSize: canvasSize,
+                  cornerX: 1,
+                  cornerY: 1,
+                ),
+              ),
+            ),
+
+            // Bottom Group Rotate (↻) + Remote Move (✥) Handles
+            Positioned(
+              left: totalW / 2 - 54,
+              top: handlePadTop + boxH + 14 * invZoom,
+              child: Transform.scale(
+                scale: invZoom,
+                alignment: Alignment.topCenter,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Group Rotate Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanStart: (details) {
+                        HapticFeedback.selectionClick();
+                        notifier.beginTransientEdit();
+                        setState(() => _isRotatingHandle = true);
+                        _groupCenterCanvasPx = groupRect.center;
+                        final boxRO = _artboardBoxKey.currentContext
+                            ?.findRenderObject() as RenderBox?;
+                        _layerGlobalCenter = boxRO != null
+                            ? boxRO.localToGlobal(_groupCenterCanvasPx)
+                            : details.globalPosition;
+                        final v = details.globalPosition - _layerGlobalCenter;
+                        _handleStartAngle = math.atan2(v.dy, v.dx);
+                        _multiBaseTransforms = {
+                          for (final m in members)
+                            m.id: (
+                              x: m.x,
+                              y: m.y,
+                              scale: m.scale,
+                              rotation: m.rotation,
+                            ),
+                        };
+                      },
+                      onPanUpdate: (details) {
+                        final v = details.globalPosition - _layerGlobalCenter;
+                        final curAngle = math.atan2(v.dy, v.dx);
+                        double deltaAngle = curAngle - _handleStartAngle;
+                        const snapStep = math.pi / 2;
+                        final nearest =
+                            (deltaAngle / snapStep).round() * snapStep;
+                        if ((deltaAngle - nearest).abs() < 0.05) {
+                          deltaAngle = nearest;
+                        }
+                        final cosA = math.cos(deltaAngle);
+                        final sinA = math.sin(deltaAngle);
+                        final invW = 1.0 / math.max(1.0, canvasSize.width);
+                        final invH = 1.0 / math.max(1.0, canvasSize.height);
+
+                        final nextMap = <String,
+                            ({double x, double y, double scale, double rotation})>{};
+                        _multiBaseTransforms.forEach((id, base) {
+                          final relX =
+                              base.x * canvasSize.width - _groupCenterCanvasPx.dx;
+                          final relY =
+                              base.y * canvasSize.height - _groupCenterCanvasPx.dy;
+                          final rotX = relX * cosA - relY * sinA;
+                          final rotY = relX * sinA + relY * cosA;
+                          nextMap[id] = (
+                            x: (_groupCenterCanvasPx.dx + rotX) * invW,
+                            y: (_groupCenterCanvasPx.dy + rotY) * invH,
+                            scale: base.scale,
+                            rotation: base.rotation + deltaAngle,
+                          );
+                        });
+                        notifier.transformSelectedLayers(nextMap, commit: false);
+                      },
+                      onPanEnd: (_) {
+                        setState(() => _isRotatingHandle = false);
+                        notifier.commitTransientEdit('Rotate Group');
+                      },
+                      onPanCancel: () =>
+                          setState(() => _isRotatingHandle = false),
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.lightBorder,
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.sync_rounded,
+                            size: 18,
+                            color: AppColors.lightText,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Group Remote Move Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanStart: (d) => startGroupMove(d.globalPosition),
+                      onPanUpdate: (d) => updateGroupMove(d.globalPosition),
+                      onPanEnd: (_) => endGroupMove(),
+                      onPanCancel: () {
+                        if (_isMovingLayer) {
+                          setState(() => _isMovingLayer = false);
+                        }
+                        _clearSnapGuides();
+                      },
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.lightBorder,
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.open_with_rounded,
+                            size: 18,
+                            color: AppColors.lightText,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupCornerHandle({
+    required List<EditorLayer> members,
+    required Rect groupRect,
+    required Size canvasSize,
+    required int cornerX,
+    required int cornerY,
+  }) {
+    final notifier = ref.read(editorProvider.notifier);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
+      onPanStart: (details) {
+        HapticFeedback.selectionClick();
+        notifier.beginTransientEdit();
+        setState(() => _isResizingHandle = true);
+
+        // Pin the OPPOSITE corner of the entire group box!
+        _cornerAnchorCanvasPx = Offset(
+          cornerX > 0 ? groupRect.left : groupRect.right,
+          cornerY > 0 ? groupRect.top : groupRect.bottom,
+        );
+        final boxRO =
+            _artboardBoxKey.currentContext?.findRenderObject() as RenderBox?;
+        _cornerAnchorGlobalPx = boxRO != null
+            ? boxRO.localToGlobal(_cornerAnchorCanvasPx)
+            : details.globalPosition;
+        _handleStartDist = math.max(
+          24.0,
+          (details.globalPosition - _cornerAnchorGlobalPx).distance,
+        );
+        _multiBaseTransforms = {
+          for (final m in members)
+            m.id: (x: m.x, y: m.y, scale: m.scale, rotation: m.rotation),
+        };
+      },
+      onPanUpdate: (details) {
+        final dist = math.max(
+          18.0,
+          (details.globalPosition - _cornerAnchorGlobalPx).distance,
+        );
+        final ratio = (dist / _handleStartDist).clamp(0.20, 4.5).toDouble();
+        final invW = 1.0 / math.max(1.0, canvasSize.width);
+        final invH = 1.0 / math.max(1.0, canvasSize.height);
+
+        final nextMap = <String,
+            ({double x, double y, double scale, double rotation})>{};
+        _multiBaseTransforms.forEach((id, base) {
+          final basePx = Offset(
+            base.x * canvasSize.width,
+            base.y * canvasSize.height,
+          );
+          final nextPx =
+              _cornerAnchorCanvasPx + (basePx - _cornerAnchorCanvasPx) * ratio;
+          nextMap[id] = (
+            x: nextPx.dx * invW,
+            y: nextPx.dy * invH,
+            scale: (base.scale * ratio).clamp(0.15, 6.0).toDouble(),
+            rotation: base.rotation,
+          );
+        });
+        notifier.transformSelectedLayers(nextMap, commit: false);
+      },
+      onPanEnd: (_) {
+        _clearSnapGuides();
+        setState(() => _isResizingHandle = false);
+        notifier.commitTransientEdit('Resize Group');
+      },
+      onPanCancel: () {
+        _clearSnapGuides();
+        setState(() => _isResizingHandle = false);
+      },
+      child: Container(
+        width: 54,
+        height: 54,
+        alignment: Alignment.center,
+        child: Container(
+          width: 16,
+          height: 16,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.primaryViolet, width: 2.2),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.22),
+                blurRadius: 5,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2768,11 +3321,27 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final notifier = ref.read(editorProvider.notifier);
-    final box = _layerBoxSize(layer, scaleFactor, canvasSize);
-    final stageCx = padX + layer.x * canvasSize.width;
-    final stageCy = padY + layer.y * canvasSize.height;
-    final halfW = box.width * 0.5;
-    final halfH = box.height * 0.5;
+    final isMulti = state.selectedLayers.length >= 2;
+    final isGrouped = state.isSelectionGrouped;
+    final allLocked = isMulti
+        ? state.selectedLayers.every((m) => m.locked)
+        : layer.locked;
+
+    final Rect bounds = isMulti
+        ? _computeGroupBounds(state.selectedLayers, canvasSize, scaleFactor)
+        : Rect.fromCenter(
+            center: Offset(
+              layer.x * canvasSize.width,
+              layer.y * canvasSize.height,
+            ),
+            width: _layerBoxSize(layer, scaleFactor, canvasSize).width,
+            height: _layerBoxSize(layer, scaleFactor, canvasSize).height,
+          );
+
+    final stageCx = padX + bounds.center.dx;
+    final stageCy = padY + bounds.center.dy;
+    final halfW = bounds.width * 0.5;
+    final halfH = bounds.height * 0.5;
 
     final vCenter = MatrixUtils.transformPoint(
       viewMatrix,
@@ -2787,12 +3356,11 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       Offset(stageOriginX + stageCx + halfW, stageOriginY + stageCy + halfH),
     );
 
-    final isMulti = state.selectedCount > 1;
     final iconDefault = AppColors.textPrimary(isDark);
     final s = AppStrings.of(context);
 
-    // Compact Canva-style floating pill: ONLY Lock, Duplicate, Delete, and 3-dot More (⋮)
-    const double barW = 160.0;
+    // Compact Canva-style floating pill (+ 1-tap Group / Ungroup pill whenever 2+ items or a Group is selected!)
+    final double barW = isMulti ? 248.0 : 160.0;
     const double barH = 42.0;
 
     final vTop = vTopLeft.dy;
@@ -2870,18 +3438,74 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // 0. 1-Tap Canva Group / Ungroup pill when 2+ items or a Group is selected!
+                if (isMulti) ...[
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.mediumImpact();
+                      if (isGrouped) {
+                        notifier.ungroupSelectedLayers();
+                      } else {
+                        notifier.groupSelectedLayers();
+                      }
+                    },
+                    child: Container(
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      margin: const EdgeInsetsDirectional.only(end: 4),
+                      decoration: BoxDecoration(
+                        gradient: isGrouped ? null : AppColors.primaryGradient,
+                        color: isGrouped
+                            ? AppColors.primaryViolet.withValues(alpha: 0.14)
+                            : null,
+                        borderRadius: BorderRadius.circular(99),
+                        border: isGrouped
+                            ? Border.all(
+                                color: AppColors.primaryViolet
+                                    .withValues(alpha: 0.45),
+                              )
+                            : null,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isGrouped
+                                ? Icons.workspaces_outline
+                                : Icons.group_work_rounded,
+                            size: 14,
+                            color: isGrouped
+                                ? AppColors.primaryViolet
+                                : Colors.white,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            isGrouped
+                                ? (s.isAr ? 'فك التجميع' : 'Ungroup')
+                                : (s.isAr ? 'تجميع' : 'Group'),
+                            style: TextStyle(
+                              fontSize: 11.2,
+                              fontWeight: FontWeight.w800,
+                              color: isGrouped
+                                  ? AppColors.primaryViolet
+                                  : Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 // 1. Lock / Unlock
                 _miniBarButton(
-                  icon:
-                      layer.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  icon: allLocked
+                      ? Icons.lock_rounded
+                      : Icons.lock_open_rounded,
                   tooltip: s.isAr ? 'قفل' : 'Lock',
-                  color: layer.locked ? AppColors.proGold : iconDefault,
+                  color: allLocked ? AppColors.proGold : iconDefault,
                   onTap: () {
                     HapticFeedback.selectionClick();
-                    notifier.updateLayer(
-                      layer.id,
-                      (l) => l.copyWith(locked: !l.locked),
-                    );
+                    notifier.toggleLockSelectedLayers();
                   },
                 ),
                 // 2. Duplicate (Copy)
@@ -3289,10 +3913,28 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             notifier.toggleMultiSelectMode();
                           },
                         ),
-                        if (isMulti || state.layers.length > 1)
+                        if (state.isSelectionGrouped || layer.groupId != null)
+                          _moreListTile(
+                            icon: Icons.workspaces_outline,
+                            label: s.isAr ? 'فك التجميع' : 'Ungroup Elements',
+                            color: AppColors.primaryViolet,
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              HapticFeedback.mediumImpact();
+                              notifier.ungroupSelectedLayers();
+                            },
+                          )
+                        else if (isMulti || state.layers.length > 1)
                           _moreListTile(
                             icon: Icons.group_work_outlined,
-                            label: s.isAr ? 'تجميع العناصر' : 'Group Elements',
+                            label: isMulti
+                                ? (s.isAr
+                                    ? 'تجميع العناصر (${state.selectedCount})'
+                                    : 'Group Elements (${state.selectedCount})')
+                                : (s.isAr
+                                    ? 'تحديد وتجميع عناصر'
+                                    : 'Select & Group'),
                             isDark: isDark,
                             onTap: () {
                               Navigator.of(ctx).pop();

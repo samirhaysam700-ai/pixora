@@ -31,9 +31,34 @@ class LayersPanel extends ConsumerWidget {
             ),
             const Spacer(),
             TextButton.icon(
-              onPressed: state.layers.length < 2 ? null : notifier.groupVisibleLayers,
-              icon: const Icon(Icons.group_work_outlined, size: 15),
-              label: Text(s.groupSelected, style: const TextStyle(fontSize: 11.5)),
+              onPressed: state.layers.length < 2
+                  ? null
+                  : () {
+                      HapticFeedback.mediumImpact();
+                      if (state.isSelectionGrouped) {
+                        notifier.ungroupSelectedLayers();
+                      } else if (state.selectedCount >= 2) {
+                        notifier.groupSelectedLayers();
+                      } else {
+                        notifier.groupVisibleLayers();
+                      }
+                    },
+              icon: Icon(
+                state.isSelectionGrouped
+                    ? Icons.workspaces_outline
+                    : Icons.group_work_outlined,
+                size: 15,
+              ),
+              label: Text(
+                state.isSelectionGrouped
+                    ? (s.isAr ? 'فك التجميع' : 'Ungroup')
+                    : state.selectedCount >= 2
+                        ? (s.isAr
+                            ? 'تجميع (${state.selectedCount})'
+                            : 'Group (${state.selectedCount})')
+                        : (s.isAr ? 'تجميع الكل' : 'Group All'),
+                style: const TextStyle(fontSize: 11.5),
+              ),
             ),
             TextButton.icon(
               onPressed: state.layers.length < 2 ? null : notifier.mergeVisibleLayers,

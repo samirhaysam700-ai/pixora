@@ -166,6 +166,27 @@ class EditorState {
 
   int get selectedCount => effectiveSelectedIds.length;
 
+  /// All currently selected visible layers in stack order.
+  List<EditorLayer> get selectedLayers {
+    final ids = effectiveSelectedIds;
+    if (ids.isEmpty) return const [];
+    return layers.where((l) => ids.contains(l.id) && l.visible).toList();
+  }
+
+  /// Non-null when 2+ selected layers all share the exact same Canva `groupId`.
+  String? get activeGroupId {
+    final sel = selectedLayers;
+    if (sel.length < 2) return null;
+    final firstGid = sel.first.groupId;
+    if (firstGid == null || firstGid.isEmpty) return null;
+    for (final l in sel) {
+      if (l.groupId != firstGid) return null;
+    }
+    return firstGid;
+  }
+
+  bool get isSelectionGrouped => activeGroupId != null;
+
   EditorLayer? get innerCropLayer {
     if (innerCropLayerId == null) return null;
     for (final l in layers) {
