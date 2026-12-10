@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,9 @@ enum UpscaleAiModel {
 
   /// darktable RealPLKSR x2 — 28.2 MB! Ultra-natural studio photo 2x super-resolution!
   realplksrX2,
+
+  /// GPEN-BFR-256 — 72.3 MB! Studio AI Face Restoration (eyes, lashes, hair, skin, printed photos)!
+  gpenFace256,
 }
 
 class ImageEnhanceResult {
@@ -20,6 +24,7 @@ class ImageEnhanceResult {
   final int outWidth;
   final int outHeight;
   final String engine;
+  final int facesRestored;
 
   const ImageEnhanceResult({
     required this.outPath,
@@ -28,6 +33,7 @@ class ImageEnhanceResult {
     required this.outWidth,
     required this.outHeight,
     required this.engine,
+    this.facesRestored = 0,
   });
 }
 
@@ -51,9 +57,15 @@ class ImageEnhancerService {
   static const String _plksrFileName = 'realplksr_x2.onnx';
   static const int _plksrExpectedBytes = 29627920;
 
+  static const String _gpenUrl =
+      'https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gpen_bfr_256.onnx';
+  static const String _gpenFileName = 'gpen_bfr_256.onnx';
+  static const int _gpenExpectedBytes = 75792988;
+
   static HttpClient? _activeClient;
   static bool _downloadCancelled = false;
   static void Function(double progress, int done, int total)? _progressCb;
+  static void Function(double progress, String stage)? _restoreStageCb;
   static bool _handlerRegistered = false;
 
   static void _ensureMethodHandler() {
@@ -66,7 +78,11 @@ class ImageEnhancerService {
           final p = (args['progress'] as num?)?.toDouble() ?? 0.0;
           final done = (args['done'] as num?)?.toInt() ?? 0;
           final total = (args['total'] as num?)?.toInt() ?? 1;
+          final stage = args['stage'] as String?;
           _progressCb?.call(p, done, total);
+          if (stage != null) {
+            _restoreStageCb?.call(p, stage);
+          }
         }
       }
     });
@@ -83,13 +99,19 @@ class ImageEnhancerService {
 
   static Future<File> _modelFile(UpscaleAiModel model) async {
     final dir = await _modelsDir();
-    return File(
-      '${dir.path}/${model == UpscaleAiModel.realesrganX4 ? _esrganFileName : _plksrFileName}',
-    );
+    final name = switch (model) {
+      UpscaleAiModel.realesrganX4 => _esrganFileName,
+      UpscaleAiModel.realplksrX2 => _plksrFileName,
+      UpscaleAiModel.gpenFace256 => _gpenFileName,
+    };
+    return File('${dir.path}/$name');
   }
 
-  static int _minBytes(UpscaleAiModel model) =>
-      model == UpscaleAiModel.realesrganX4 ? 4 * 1024 * 1024 : 26 * 1024 * 1024;
+  static int _minBytes(UpscaleAiModel model) => switch (model) {
+        UpscaleAiModel.realesrganX4 => 4 * 1024 * 1024,
+        UpscaleAiModel.realplksrX2 => 26 * 1024 * 1024,
+        UpscaleAiModel.gpenFace256 => 68 * 1024 * 1024,
+      };
 
   static Future<bool> isModelReady(UpscaleAiModel model) async {
     try {
@@ -103,6 +125,7 @@ class ImageEnhancerService {
   static Future<void> cancelAll() async {
     _downloadCancelled = true;
     _progressCb = null;
+    _restoreStageCb = null;
     try {
       _activeClient?.close(force: true);
     } catch (_) {}
@@ -126,10 +149,16 @@ class ImageEnhancerService {
     IOSink? sink;
     HttpClient? client;
 
-    final url = model == UpscaleAiModel.realesrganX4 ? _esrganUrl : _plksrUrl;
-    final fallbackBytes = model == UpscaleAiModel.realesrganX4
-        ? _esrganExpectedBytes
-        : _plksrExpectedBytes;
+    final url = switch (model) {
+      UpscaleAiModel.realesrganX4 => _esrganUrl,
+      UpscaleAiModel.realplksrX2 => _plksrUrl,
+      UpscaleAiModel.gpenFace256 => _gpenUrl,
+    };
+    final fallbackBytes = switch (model) {
+      UpscaleAiModel.realesrganX4 => _esrganExpectedBytes,
+      UpscaleAiModel.realplksrX2 => _plksrExpectedBytes,
+      UpscaleAiModel.gpenFace256 => _gpenExpectedBytes,
+    };
 
     try {
       client = HttpClient()
@@ -280,6 +309,93 @@ class ImageEnhancerService {
       outHeight: (res['outHeight'] as num?)?.toInt() ?? 0,
       engine: (res['engine'] as String?) ?? 'studio_enhance',
     );
+  }
+
+  /// Auto-detects the 4 corners [TL, TR, BR, BL] (normalized 0..1) of a printed photo.
+  static Future<List<Offset>> detectPaperCorners(String imagePath) async {
+    try {
+      final res = await _channel.invokeMethod<List<dynamic>>(
+        'detectPaperCorners',
+        {'imagePath': imagePath},
+      );
+      if (res != null && res.length >= 8) {
+        return [
+          Offset((res[0] as num).toDouble(), (res[1] as num).toDouble()),
+          Offset((res[2] as num).toDouble(), (res[3] as num).toDouble()),
+          Offset((res[4] as num).toDouble(), (res[5] as num).toDouble()),
+          Offset((res[6] as num).toDouble(), (res[7] as num).toDouble()),
+        ];
+      }
+    } catch (_) {}
+    return const [
+      Offset(0.05, 0.05),
+      Offset(0.95, 0.05),
+      Offset(0.95, 0.95),
+      Offset(0.05, 0.95),
+    ];
+  }
+
+  /// Flattens a tilted printed paper photo using true 4-corner perspective homography!
+  static Future<String> applyPerspectiveCrop({
+    required String imagePath,
+    required List<Offset> corners,
+  }) async {
+    final outPath = await _createTempPreviewPath();
+    final flat = <double>[
+      corners[0].dx, corners[0].dy,
+      corners[1].dx, corners[1].dy,
+      corners[2].dx, corners[2].dy,
+      corners[3].dx, corners[3].dy,
+    ];
+    final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'applyPerspectiveCrop',
+      {
+        'imagePath': imagePath,
+        'outPath': outPath,
+        'corners': flat,
+      },
+    );
+    return (res?['outPath'] as String?) ?? outPath;
+  }
+
+  /// Full Printed-Photo & Face Restoration Pipeline:
+  /// - Optional Real-ESRGAN 4x Super-Resolution
+  /// - Studio Print Color, Glare & Crisp White-Balance Restoration
+  /// - Google ML Kit Face Detection + GPEN-BFR-256 AI Face Restoration!
+  static Future<ImageEnhanceResult> runPrintAndFaceRestoration({
+    required String imagePath,
+    String? gpenModelPath,
+    String? esrganModelPath,
+    bool restorePrintColors = true,
+    void Function(double progress, String stage)? onStageProgress,
+  }) async {
+    _ensureMethodHandler();
+    _restoreStageCb = onStageProgress;
+    final outPath = await _createTempPreviewPath();
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'restorePrintedAndFaces',
+        {
+          'imagePath': imagePath,
+          'outPath': outPath,
+          if (gpenModelPath != null) 'gpenModelPath': gpenModelPath,
+          if (esrganModelPath != null) 'esrganModelPath': esrganModelPath,
+          'restorePrintColors': restorePrintColors,
+        },
+      );
+      if (res == null) throw Exception('Empty restoration response');
+      return ImageEnhanceResult(
+        outPath: (res['outPath'] as String?) ?? outPath,
+        srcWidth: (res['srcWidth'] as num?)?.toInt() ?? 0,
+        srcHeight: (res['srcHeight'] as num?)?.toInt() ?? 0,
+        outWidth: (res['outWidth'] as num?)?.toInt() ?? 0,
+        outHeight: (res['outHeight'] as num?)?.toInt() ?? 0,
+        engine: (res['engine'] as String?) ?? 'print_gpen_ai',
+        facesRestored: (res['facesRestored'] as num?)?.toInt() ?? 0,
+      );
+    } finally {
+      _restoreStageCb = null;
+    }
   }
 
   /// Persists the final enhanced HD image (blended at exact [strength] 0.0..1.0)

@@ -9,6 +9,7 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/image_helper.dart';
 import '../services/image_enhancer_service.dart';
+import 'perspective_crop_screen.dart';
 
 /// Full-Screen Remini-Style AI Super-Resolution & Image Quality Enhancer Studio:
 /// - Real-ESRGAN General x4v3 ONNX (4.65 MB -> 4x 4K AI Super-Resolution, 100% offline after 1-time download)
@@ -33,6 +34,7 @@ class PhotoEnhancerStudioScreen extends StatefulWidget {
 class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
   final TransformationController _zoomCtrl = TransformationController();
 
+  late String _workingInputPath;
   double _aspectRatio = 1.0;
   int _srcW = 0;
   int _srcH = 0;
@@ -43,6 +45,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   bool _esrganReady = false;
   bool _plksrReady = false;
+  bool _gpenReady = false;
 
   bool _busy = false;
   String? _busyMessage;
@@ -66,12 +69,16 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
   @override
   void initState() {
     super.initState();
+    _workingInputPath = widget.imagePath;
     _loadSourceMeta();
     ImageEnhancerService.isModelReady(UpscaleAiModel.realesrganX4).then((r) {
       if (mounted) setState(() => _esrganReady = r);
     });
     ImageEnhancerService.isModelReady(UpscaleAiModel.realplksrX2).then((r) {
       if (mounted) setState(() => _plksrReady = r);
+    });
+    ImageEnhancerService.isModelReady(UpscaleAiModel.gpenFace256).then((r) {
+      if (mounted) setState(() => _gpenReady = r);
     });
   }
 
@@ -84,7 +91,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   Future<void> _loadSourceMeta() async {
     try {
-      final dim = await ImageHelper.readImageDimensions(widget.imagePath);
+      final dim = await ImageHelper.readImageDimensions(_workingInputPath);
       if (!mounted) return;
       setState(() {
         _srcW = dim.width;
@@ -92,6 +99,191 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         _aspectRatio = dim.aspectRatio.clamp(0.35, 2.5);
       });
     } catch (_) {}
+  }
+
+  Future<void> _openPerspectiveStraighten() async {
+    if (_busy) return;
+    HapticFeedback.lightImpact();
+    final flattened = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => PerspectiveCropScreen(imagePath: _workingInputPath),
+      ),
+    );
+    if (flattened == null || !mounted) return;
+    setState(() {
+      _workingInputPath = flattened;
+      _result = null;
+      _aiBasePath = null;
+      _activeEngineTag = null;
+      _enhanceStrength = 1.0;
+    });
+    await _loadSourceMeta();
+  }
+
+  Future<void> _runPrintAndFaceRestore({
+    required bool withFaceAndUpscaleAi,
+    required AppStrings s,
+  }) async {
+    if (_busy) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _busy = true;
+      _busyProgress = null;
+      _busySubtext = null;
+      _busyMessage = withFaceAndUpscaleAi
+          ? (s.isAr
+              ? 'جاري تجهيز محرك ترميم الوجوه والصور المطبوعة AI...'
+              : 'Preparing Print & AI Face Restoration...')
+          : (s.isAr
+              ? 'جاري ترميم ألوان وإضاءة الصورة المطبوعة...'
+              : 'Restoring printed photo lighting & colors...');
+    });
+
+    try {
+      String? esrganPath;
+      String? gpenPath;
+
+      if (withFaceAndUpscaleAi) {
+        // 1. Ensure Real-ESRGAN 4x (4.6 MB) is ready
+        if (!await ImageEnhancerService.isModelReady(
+            UpscaleAiModel.realesrganX4)) {
+          if (mounted) {
+            setState(() {
+              _busyMessage = s.isAr
+                  ? 'تحميل محرك رفع الدقة 4× (1/2 • مرة واحدة)...'
+                  : 'Downloading 4× Super-Res (1/2 • one-time)...';
+              _busyProgress = 0.0;
+              _busySubtext = '4.6 MB';
+            });
+          }
+          esrganPath = await ImageEnhancerService.ensureModelDownloaded(
+            UpscaleAiModel.realesrganX4,
+            onProgress: (p, rec, tot) {
+              if (!mounted) return;
+              final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
+              final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
+              setState(() {
+                _busyProgress = p;
+                _busySubtext = '${(p * 100).round()}% • $rMb / $tMb MB';
+              });
+            },
+          );
+          if (mounted) setState(() => _esrganReady = true);
+        } else {
+          esrganPath = await ImageEnhancerService.ensureModelDownloaded(
+            UpscaleAiModel.realesrganX4,
+          );
+        }
+
+        // 2. Ensure GPEN-BFR-256 Face Restoration AI (72.3 MB) is ready
+        if (!await ImageEnhancerService.isModelReady(
+            UpscaleAiModel.gpenFace256)) {
+          if (mounted) {
+            setState(() {
+              _busyMessage = s.isAr
+                  ? 'تحميل محرك ترميم الوجوه والملامح GPEN AI (2/2 • مرة واحدة)...'
+                  : 'Downloading GPEN Face AI (2/2 • one-time)...';
+              _busyProgress = 0.0;
+              _busySubtext = s.isAr
+                  ? '72 ميجا • يُحفظ للأبد ويعمل بعدها بدون نت'
+                  : '72 MB • Saved forever for 100% offline use';
+            });
+          }
+          gpenPath = await ImageEnhancerService.ensureModelDownloaded(
+            UpscaleAiModel.gpenFace256,
+            onProgress: (p, rec, tot) {
+              if (!mounted) return;
+              final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
+              final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
+              setState(() {
+                _busyProgress = p;
+                _busySubtext = '${(p * 100).round()}% • $rMb / $tMb MB';
+              });
+            },
+          );
+          if (mounted) setState(() => _gpenReady = true);
+        } else {
+          gpenPath = await ImageEnhancerService.ensureModelDownloaded(
+            UpscaleAiModel.gpenFace256,
+          );
+        }
+      }
+
+      if (!mounted) return;
+      final res = await ImageEnhancerService.runPrintAndFaceRestoration(
+        imagePath: _workingInputPath,
+        gpenModelPath: gpenPath,
+        esrganModelPath: esrganPath,
+        restorePrintColors: true,
+        onStageProgress: (p, stage) {
+          if (!mounted) return;
+          final msg = switch (stage) {
+            'upscaling' => s.isAr
+                ? '1/3 جاري رفع دقة الصورة 4× بالذكاء الاصطناعي...'
+                : '1/3 Upscaling photo 4× with AI...',
+            'print_restore' => s.isAr
+                ? '2/3 جاري إزالة وهج الورق وترميم ألوان الاستوديو...'
+                : '2/3 Restoring studio whites & vivid colors...',
+            'detecting_faces' || 'restoring_faces' => s.isAr
+                ? '3/3 جاري ترميم العيون والرموش وتفاصيل الوجه AI...'
+                : '3/3 Restoring crisp eyes, lashes & face details...',
+            _ => s.isAr ? 'جاري حفظ النتيجة عالية الدقة...' : 'Finalizing HD photo...',
+          };
+          setState(() {
+            _busyProgress = p;
+            _busyMessage = msg;
+            _busySubtext = '${(p * 100).round()}%';
+          });
+        },
+      );
+
+      if (!mounted) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        _result = res;
+        _aiBasePath = res.outPath;
+        _activeEngineTag = withFaceAndUpscaleAi ? 'print_gpen_ai' : 'print_studio';
+        _srcW = res.srcWidth > 0 ? res.srcWidth : _srcW;
+        _srcH = res.srcHeight > 0 ? res.srcHeight : _srcH;
+        _splitPos = 0.5;
+      });
+      if (withFaceAndUpscaleAi && res.facesRestored > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+            content: Text(
+              s.isAr
+                  ? 'تم ترميم ${res.facesRestored} وجه بدقة استوديو + رفع جودة الصورة ✨'
+                  : 'Restored ${res.facesRestored} face(s) + studio print quality ✨',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      if (!e.toString().contains('Cancelled')) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              s.isAr
+                  ? 'تعذر التحميل (تأكد من النت أول مرة) — يمكنك استخدام «ترميم ألوان مطبوعة» بدون نت'
+                  : 'Download/run failed — try offline Print Color Restore',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyMessage = null;
+          _busySubtext = null;
+          _busyProgress = null;
+        });
+      }
+    }
   }
 
   Future<void> _runAiUpscale(UpscaleAiModel model, AppStrings s) async {
@@ -174,7 +366,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
       });
 
       final res = await ImageEnhancerService.runAiUpscale(
-        imagePath: widget.imagePath,
+        imagePath: _workingInputPath,
         model: model,
         modelPath: modelPath,
         clarity: _clarity * 0.5,
@@ -250,7 +442,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
       final inputPath =
           (reuseAiBase && _aiBasePath != null && File(_aiBasePath!).existsSync())
               ? _aiBasePath!
-              : widget.imagePath;
+              : _workingInputPath;
       final res = await ImageEnhancerService.runInstantStudioEnhance(
         imagePath: inputPath,
         upscale2x: upscale2x && !reuseAiBase,
@@ -293,7 +485,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
     HapticFeedback.mediumImpact();
     try {
       final exportPath = await ImageEnhancerService.prepareBlendedForGallery(
-        originalPath: widget.imagePath,
+        originalPath: _workingInputPath,
         enhancedPath: res.outPath,
         strength: _enhanceStrength,
       );
@@ -321,7 +513,9 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   Future<void> _applyAndReturn(AppStrings s) async {
     final res = _result;
-    if (res == null || _busy) {
+    final hasPerspectiveOnly =
+        res == null && _workingInputPath != widget.imagePath;
+    if ((res == null && !hasPerspectiveOnly) || _busy) {
       Navigator.of(context).pop();
       return;
     }
@@ -331,11 +525,13 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
       _busyMessage = s.isAr ? 'جاري حفظ الصورة عالية الدقة...' : 'Saving HD image...';
     });
     try {
-      final permanentPath = await ImageEnhancerService.persistEnhancedImage(
-        res.outPath,
-        originalPath: widget.imagePath,
-        strength: _enhanceStrength,
-      );
+      final permanentPath = res != null
+          ? await ImageEnhancerService.persistEnhancedImage(
+              res.outPath,
+              originalPath: _workingInputPath,
+              strength: _enhanceStrength,
+            )
+          : await ImageEnhancerService.persistEnhancedImage(_workingInputPath);
       if (mounted) {
         Navigator.of(context).pop<String>(permanentPath);
       }
@@ -418,6 +614,15 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                         ],
                       ),
                     ),
+                    IconButton(
+                      tooltip: s.isAr ? 'تصحيح زاوية الصورة المطبوعة' : 'Straighten Printed Photo',
+                      icon: const Icon(
+                        Icons.crop_free_rounded,
+                        color: Colors.white,
+                        size: 21,
+                      ),
+                      onPressed: _busy ? null : _openPerspectiveStraighten,
+                    ),
                     if (hasResult)
                       IconButton(
                         tooltip: s.isAr ? 'حفظ في المعرض' : 'Save to Gallery',
@@ -430,11 +635,16 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                       ),
                     if (!widget.standaloneMode)
                       GestureDetector(
-                        onTap: (_busy || !hasResult)
+                        onTap: (_busy ||
+                                (!hasResult &&
+                                    _workingInputPath == widget.imagePath))
                             ? null
                             : () => _applyAndReturn(s),
                         child: Opacity(
-                          opacity: hasResult ? 1.0 : 0.45,
+                          opacity: (hasResult ||
+                                  _workingInputPath != widget.imagePath)
+                              ? 1.0
+                              : 0.45,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 14, vertical: 7),
@@ -510,7 +720,8 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
                                 if (!hasResult) {
                                   return Image.file(
-                                    File(widget.imagePath),
+                                    File(_workingInputPath),
+                                    key: ValueKey(_workingInputPath),
                                     fit: BoxFit.fill,
                                   );
                                 }
@@ -520,7 +731,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                                   children: [
                                     // Original base underneath the "After" side for 60fps real-time 0..100% strength blending!
                                     Image.file(
-                                      File(widget.imagePath),
+                                      File(_workingInputPath),
                                       fit: BoxFit.fill,
                                       gaplessPlayback: true,
                                     ),
@@ -538,7 +749,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                                     ClipRect(
                                       clipper: _SplitClipper(_splitPos),
                                       child: Image.file(
-                                        File(widget.imagePath),
+                                        File(_workingInputPath),
                                         fit: BoxFit.fill,
                                         gaplessPlayback: true,
                                       ),
@@ -799,18 +1010,18 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                     const SizedBox(height: 6),
                   ],
 
-                  // 4 One-Tap Studio / AI Engines
+                  // Flagship Studio Restoration + AI Upscale Engines
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        // 1. Real-ESRGAN 4x AI Super-Resolution (Primary!)
+                        // 0. Flagship Studio Print + AI Face Restoration (Real-ESRGAN 4x + Print Color Revive + GPEN Face AI!)
                         GestureDetector(
                           onTap: _busy
                               ? null
-                              : () => _runAiUpscale(
-                                    UpscaleAiModel.realesrganX4,
-                                    s,
+                              : () => _runPrintAndFaceRestore(
+                                    withFaceAndUpscaleAi: true,
+                                    s: s,
                                   ),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -831,19 +1042,19 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 const Icon(
-                                  Icons.auto_awesome_rounded,
+                                  Icons.face_retouching_natural_rounded,
                                   size: 16,
                                   color: Colors.white,
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  _esrganReady
+                                  (_gpenReady && _esrganReady)
                                       ? (s.isAr
-                                          ? 'رفع الدقة AI 4× ✓'
-                                          : 'AI 4× Super-Res ✓')
+                                          ? 'ترميم وجوه ومطبوع AI ✓'
+                                          : 'Face & Print AI ✓')
                                       : (s.isAr
-                                          ? 'رفع الدقة AI 4× (4.6M)'
-                                          : 'AI 4× Super-Res'),
+                                          ? 'ترميم وجوه ومطبوع AI ✨'
+                                          : 'Face & Print AI ✨'),
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 12,
@@ -853,6 +1064,42 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                               ],
                             ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+
+                        // 0b. 4-Corner Perspective Straighten for Printed Photos
+                        _engineChip(
+                          icon: Icons.crop_free_rounded,
+                          label: s.isAr ? 'تسطيح الزاوية' : 'Straighten',
+                          active: _workingInputPath != widget.imagePath,
+                          isDark: isDark,
+                          onTap: _openPerspectiveStraighten,
+                        ),
+                        const SizedBox(width: 8),
+
+                        // 0c. Instant Print Color & Glare Restore (100% Offline, zero download!)
+                        _engineChip(
+                          icon: Icons.photo_filter_rounded,
+                          label: s.isAr ? 'ترميم ألوان مطبوعة' : 'Print Colors',
+                          active: _activeEngineTag == 'print_studio',
+                          isDark: isDark,
+                          onTap: () => _runPrintAndFaceRestore(
+                            withFaceAndUpscaleAi: false,
+                            s: s,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+
+                        // 1. Real-ESRGAN 4x AI Super-Resolution
+                        _engineChip(
+                          icon: Icons.auto_awesome_rounded,
+                          label: _esrganReady
+                              ? (s.isAr ? 'رفع الدقة 4× ✓' : 'AI 4× ✓')
+                              : (s.isAr ? 'رفع الدقة 4× (4.6M)' : 'AI 4×'),
+                          active: _activeEngineTag == 'realesrgan_x4',
+                          isDark: isDark,
+                          onTap: () =>
+                              _runAiUpscale(UpscaleAiModel.realesrganX4, s),
                         ),
                         const SizedBox(width: 8),
 

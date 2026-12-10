@@ -521,6 +521,89 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "detectPaperCorners" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    if (imagePath.isNullOrBlank()) {
+                        result.error("INVALID_PATH", "Image path is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val corners = FaceAndPrintRestoreHelper.detectPaperCorners(imagePath)
+                            runOnUiThread { result.success(corners) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("CORNERS_FAILED", e.message, null)
+                            }
+                        }
+                    }.start()
+                }
+
+                "applyPerspectiveCrop" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outPath = call.argument<String>("outPath")
+                    val rawCorners = call.argument<List<*>>("corners")
+                    val corners = rawCorners?.mapNotNull { (it as? Number)?.toDouble() }
+                    if (imagePath.isNullOrBlank() || outPath.isNullOrBlank() || corners == null || corners.size < 8) {
+                        result.error("INVALID_ARGS", "Missing perspective arguments", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val res = FaceAndPrintRestoreHelper.applyPerspectiveCrop(
+                                imagePath = imagePath,
+                                outPath = outPath,
+                                cornersNorm = corners
+                            )
+                            runOnUiThread { result.success(res) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("PERSPECTIVE_FAILED", e.message, null)
+                            }
+                        }
+                    }.start()
+                }
+
+                "restorePrintedAndFaces" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outPath = call.argument<String>("outPath")
+                    val gpenModelPath = call.argument<String>("gpenModelPath")
+                    val esrganModelPath = call.argument<String>("esrganModelPath")
+                    val restorePrintColors = call.argument<Boolean>("restorePrintColors") ?: true
+                    if (imagePath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing path arguments", null)
+                        return@setMethodCallHandler
+                    }
+                    FaceAndPrintRestoreHelper.restorePrintedAndFaces(
+                        imagePath = imagePath,
+                        outPath = outPath,
+                        gpenModelPath = gpenModelPath,
+                        esrganModelPath = esrganModelPath,
+                        restorePrintColors = restorePrintColors,
+                        onProgress = { progress, stage ->
+                            runOnUiThread {
+                                try {
+                                    bgChannel.invokeMethod(
+                                        "onEnhanceProgress",
+                                        mapOf(
+                                            "progress" to progress,
+                                            "done" to (progress * 100).toInt(),
+                                            "total" to 100,
+                                            "stage" to stage
+                                        )
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        onSuccess = { res ->
+                            runOnUiThread { result.success(res) }
+                        },
+                        onError = { msg ->
+                            runOnUiThread { result.error("RESTORE_FAILED", msg, null) }
+                        }
+                    )
+                }
+
                 "blendEnhancedImage" -> {
                     val originalPath = call.argument<String>("originalPath")
                     val enhancedPath = call.argument<String>("enhancedPath")
