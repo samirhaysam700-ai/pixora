@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -51,6 +52,155 @@ class BackgroundRemovalService {
   static const MethodChannel _channel = MethodChannel('com.pixora.app/bg_remover');
   static const int workingMaxDim = 1080;
 
+  // imgly/background-removal-js official ISNet 1024x1024 quantized ONNX model (44.3 MB)
+  static const String _imglyBaseUrl =
+      'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/';
+  static const String _isnetModelKey = '/models/isnet_quint8';
+  static const String _isnetFileName = 'isnet_quint8.onnx';
+  static HttpClient? _activeModelClient;
+  static bool _modelDownloadCancelled = false;
+
+  static Future<File> _isnetModelFile() async {
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory('${docs.path}/warda_ai_models');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return File('${dir.path}/$_isnetFileName');
+  }
+
+  /// Returns true if the 1024x1024 ISNet ONNX model is already cached permanently offline.
+  static Future<bool> isIsnetModelReady() async {
+    try {
+      final f = await _isnetModelFile();
+      return await f.exists() && await f.length() > 40 * 1024 * 1024;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Immediately aborts an active ISNet model download if the user exits Cutout Studio.
+  static void cancelModelDownload() {
+    _modelDownloadCancelled = true;
+    try {
+      _activeModelClient?.close(force: true);
+    } catch (_) {}
+    _activeModelClient = null;
+  }
+
+  /// Downloads the official 1024x1024 ISNet ONNX model from imgly CDN once and stores
+  /// it permanently on device storage so every future cutout works 100% OFFLINE!
+  static Future<String> ensureIsnetModelDownloaded({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) async {
+    final target = await _isnetModelFile();
+    if (await target.exists() && await target.length() > 40 * 1024 * 1024) {
+      return target.path;
+    }
+
+    _modelDownloadCancelled = false;
+    final tmpFile = File('${target.path}.tmp');
+    IOSink? sink;
+
+    try {
+      // 1. Fetch imgly chunk manifest (22 KB)
+      final metaClient = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15);
+      _activeModelClient = metaClient;
+      final metaReq = await metaClient.getUrl(
+        Uri.parse('${_imglyBaseUrl}resources.json'),
+      );
+      metaReq.headers.set(HttpHeaders.userAgentHeader, 'WardaEditor-AI/2.20');
+      final metaResp = await metaReq.close().timeout(const Duration(seconds: 20));
+      if (metaResp.statusCode != 200) {
+        await metaResp.drain<void>();
+        throw Exception('Manifest HTTP ${metaResp.statusCode}');
+      }
+      final metaBody = await metaResp.transform(utf8.decoder).join();
+      metaClient.close(force: true);
+      _activeModelClient = null;
+
+      if (_modelDownloadCancelled) throw Exception('Cancelled');
+
+      final manifest = jsonDecode(metaBody) as Map<String, dynamic>;
+      final entry = manifest[_isnetModelKey] as Map<String, dynamic>?;
+      if (entry == null) {
+        throw Exception('ISNet model entry not found in manifest');
+      }
+      final expectedSize = (entry['size'] as num?)?.toInt() ?? 44348940;
+      final rawChunks = (entry['chunks'] as List<dynamic>? ?? const []);
+      final chunkNames = rawChunks
+          .whereType<Map<String, dynamic>>()
+          .map((c) => (c['name'] ?? '').toString().trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      if (chunkNames.isEmpty) {
+        throw Exception('No model chunks in manifest');
+      }
+
+      if (await tmpFile.exists()) await tmpFile.delete();
+      sink = tmpFile.openWrite();
+
+      int received = 0;
+      DateTime lastEmit = DateTime.now();
+
+      for (final chunkName in chunkNames) {
+        if (_modelDownloadCancelled) throw Exception('Cancelled');
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 20)
+          ..idleTimeout = const Duration(seconds: 40);
+        _activeModelClient = client;
+        try {
+          final req = await client.getUrl(Uri.parse('$_imglyBaseUrl$chunkName'));
+          req.headers.set(HttpHeaders.userAgentHeader, 'WardaEditor-AI/2.20');
+          final resp = await req.close().timeout(const Duration(seconds: 45));
+          if (resp.statusCode != 200) {
+            await resp.drain<void>();
+            throw Exception('Chunk HTTP ${resp.statusCode}');
+          }
+          await for (final data in resp) {
+            if (_modelDownloadCancelled) throw Exception('Cancelled');
+            sink.add(data);
+            received += data.length;
+            final now = DateTime.now();
+            if (now.difference(lastEmit).inMilliseconds >= 100 ||
+                received >= expectedSize) {
+              lastEmit = now;
+              final p = expectedSize > 0
+                  ? (received / expectedSize).clamp(0.0, 1.0).toDouble()
+                  : 0.0;
+              onProgress?.call(p, received, expectedSize);
+            }
+          }
+        } finally {
+          client.close(force: true);
+          _activeModelClient = null;
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      final finalLen = await tmpFile.length();
+      if (finalLen < (expectedSize * 0.98).round()) {
+        throw Exception('Incomplete model ($finalLen / $expectedSize bytes)');
+      }
+      if (await target.exists()) await target.delete();
+      await tmpFile.rename(target.path);
+      onProgress?.call(1.0, finalLen, expectedSize);
+      return target.path;
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (await tmpFile.exists()) await tmpFile.delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   /// Normalizes any photo (respecting Android EXIF rotation) into an upright working PNG
   /// and decodes its raw RGBA bytes using Flutter's fast native Skia/Impeller decoder.
   static Future<NormalizedPhotoData> loadNormalizedPhoto(
@@ -98,11 +248,12 @@ class BackgroundRemovalService {
     );
   }
 
-  /// Runs on-device Google ML Kit AI segmentation via native Kotlin.
-  /// [mode]: `'subject'` (any object/person) or `'person'` (bundled offline portrait).
+  /// Runs on-device AI segmentation via native Kotlin.
+  /// [mode]: `'isnet'` (1024x1024 studio ONNX), `'subject'` (ML Kit), or `'person'` (offline portrait).
   static Future<AiSegmentationResult> segmentWithAi({
     required String imagePath,
     required String mode,
+    String? modelPath,
     int maxDim = workingMaxDim,
   }) async {
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
@@ -110,6 +261,7 @@ class BackgroundRemovalService {
       {
         'imagePath': imagePath,
         'mode': mode,
+        if (modelPath != null) 'modelPath': modelPath,
         'maxDim': maxDim,
       },
     );

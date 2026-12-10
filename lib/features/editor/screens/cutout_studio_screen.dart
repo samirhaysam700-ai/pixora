@@ -46,6 +46,9 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   bool _loadingPhoto = true;
   bool _busy = false;
   String? _busyMessage;
+  double? _busyProgress;
+  String? _busySubtext;
+  bool _isnetReady = false;
   String? _statusBadge;
   bool _comparingOriginal = false;
 
@@ -78,10 +81,14 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
   void initState() {
     super.initState();
     _initStudio();
+    BackgroundRemovalService.isIsnetModelReady().then((ready) {
+      if (mounted) setState(() => _isnetReady = ready);
+    });
   }
 
   @override
   void dispose() {
+    BackgroundRemovalService.cancelModelDownload();
     _viewerCtrl.dispose();
     _originalUiImage?.dispose();
     _previewUiImage?.dispose();
@@ -196,14 +203,83 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
     HapticFeedback.mediumImpact();
     setState(() {
       _busy = true;
-      _busyMessage = mode == 'person'
-          ? (s.isAr ? 'جاري عزل الشخص بالذكاء الاصطناعي...' : 'Isolating person...')
-          : (s.isAr ? 'جاري إزالة الخلفية بالذكاء الاصطناعي...' : 'AI removing background...');
+      _busyProgress = null;
+      _busySubtext = null;
+      _busyMessage = mode == 'isnet'
+          ? (s.isAr
+              ? 'جاري العزل الاحترافي فائق الدقة (HD)...'
+              : 'Running Studio HD AI Cutout...')
+          : mode == 'person'
+              ? (s.isAr
+                  ? 'جاري عزل الشخص بالذكاء الاصطناعي...'
+                  : 'Isolating person...')
+              : (s.isAr
+                  ? 'جاري إزالة الخلفية بالذكاء الاصطناعي...'
+                  : 'AI removing background...');
     });
     try {
+      String effectiveMode = mode;
+      String? modelPath;
+
+      if (mode == 'isnet') {
+        final alreadyReady = await BackgroundRemovalService.isIsnetModelReady();
+        if (!alreadyReady) {
+          if (mounted) {
+            setState(() {
+              _busyMessage = s.isAr
+                  ? 'جاري تحميل نموذج العزل الاحترافي (مرة واحدة فقط)...'
+                  : 'Downloading Studio HD AI model (one-time)...';
+              _busyProgress = 0.0;
+              _busySubtext = s.isAr
+                  ? 'سيُحفظ على هاتفك ويعمل بعدها بدون إنترنت'
+                  : 'Saved permanently on device for 100% offline use';
+            });
+          }
+          try {
+            modelPath = await BackgroundRemovalService.ensureIsnetModelDownloaded(
+              onProgress: (p, rec, tot) {
+                if (!mounted) return;
+                final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
+                final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
+                setState(() {
+                  _busyProgress = p;
+                  _busySubtext = '${(p * 100).round()}% • $rMb / $tMb MB';
+                });
+              },
+            );
+            if (mounted) {
+              setState(() {
+                _isnetReady = true;
+                _busyProgress = null;
+                _busySubtext = null;
+                _busyMessage = s.isAr
+                    ? 'جاري العزل الاحترافي فائق الدقة (HD)...'
+                    : 'Running Studio HD AI Cutout...';
+              });
+            }
+          } catch (_) {
+            // Offline on first try -> gracefully fall back to built-in ML Kit!
+            effectiveMode = 'subject';
+            if (mounted) {
+              setState(() {
+                _busyProgress = null;
+                _busySubtext = null;
+                _busyMessage = s.isAr
+                    ? 'لا يوجد إنترنت — جاري العزل السريع المحلي...'
+                    : 'Offline — running fast built-in AI cutout...';
+              });
+            }
+          }
+        } else {
+          modelPath = await BackgroundRemovalService.ensureIsnetModelDownloaded();
+        }
+      }
+
+      if (!mounted) return;
       final res = await BackgroundRemovalService.segmentWithAi(
         imagePath: photo.normalizedPngPath,
-        mode: mode,
+        mode: effectiveMode,
+        modelPath: modelPath,
       );
       final alignedMask = BackgroundRemovalService.resizeMask(
         res.mask,
@@ -214,9 +290,11 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
       );
       _pushUndo();
       _mask = alignedMask;
-      _statusBadge = res.engine == 'subject'
-          ? (s.isAr ? 'تم العزل الذكي ✓' : 'AI Subject Cutout ✓')
-          : (s.isAr ? 'تم عزل البورتريه ✓' : 'AI Portrait Cutout ✓');
+      _statusBadge = res.engine == 'isnet'
+          ? (s.isAr ? 'عزل احترافي HD (بدون نت) ✓' : 'Studio HD Cutout ✓')
+          : res.engine == 'subject'
+              ? (s.isAr ? 'تم العزل السريع ✓' : 'Fast AI Cutout ✓')
+              : (s.isAr ? 'تم عزل البورتريه ✓' : 'AI Portrait Cutout ✓');
       await _rebuildPreview();
       if (mounted) {
         HapticFeedback.lightImpact();
@@ -227,8 +305,8 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
           SnackBar(
             content: Text(
               s.isAr
-                  ? 'تعذر العزل التلقائي، جرب «خلفية سادة» أو «العصا السحرية»'
-                  : 'AI segmentation unavailable — try Solid BG or Magic Wand',
+                  ? 'تعذر العزل التلقائي، جرب «خلفية سادة» أو «إزالة لون»'
+                  : 'AI segmentation unavailable — try Solid BG or Color tool',
             ),
           ),
         );
@@ -238,6 +316,8 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
         setState(() {
           _busy = false;
           _busyMessage = null;
+          _busyProgress = null;
+          _busySubtext = null;
         });
       }
     }
@@ -682,8 +762,9 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                       color: Colors.black.withValues(alpha: 0.42),
                       child: Center(
                         child: Container(
+                          constraints: const BoxConstraints(maxWidth: 290),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 22, vertical: 16),
+                              horizontal: 22, vertical: 18),
                           decoration: BoxDecoration(
                             color: AppColors.cardSurface(isDark),
                             borderRadius: BorderRadius.circular(20),
@@ -691,18 +772,47 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const CircularProgressIndicator(
-                                color: AppColors.primaryViolet,
-                              ),
+                              if (_busyProgress != null) ...[
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(99),
+                                  child: LinearProgressIndicator(
+                                    value: _busyProgress! > 0
+                                        ? _busyProgress
+                                        : null,
+                                    minHeight: 7,
+                                    backgroundColor: AppColors.chipFill(isDark),
+                                    valueColor:
+                                        const AlwaysStoppedAnimation<Color>(
+                                      AppColors.primaryViolet,
+                                    ),
+                                  ),
+                                ),
+                              ] else
+                                const CircularProgressIndicator(
+                                  color: AppColors.primaryViolet,
+                                ),
                               const SizedBox(height: 12),
                               Text(
                                 _busyMessage ?? '',
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w800,
                                   color: AppColors.textPrimary(isDark),
                                 ),
                               ),
+                              if (_busySubtext != null) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  _busySubtext!,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textMuted(isDark),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -846,7 +956,17 @@ class _CutoutStudioScreenState extends State<CutoutStudioScreen> {
                 children: [
                   _primaryChip(
                     Icons.auto_awesome_rounded,
-                    s.isAr ? 'إزالة تلقائية (AI)' : 'AI Auto Remove',
+                    _isnetReady
+                        ? (s.isAr ? 'عزل احترافي HD ✓' : 'Studio HD ✓')
+                        : (s.isAr ? 'عزل احترافي HD' : 'Studio HD AI'),
+                    () => _runAiRemoval('isnet', s),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionChip(
+                    Icons.bolt_rounded,
+                    s.isAr ? 'عزل سريع' : 'Fast AI',
+                    false,
+                    isDark,
                     () => _runAiRemoval('subject', s),
                   ),
                   const SizedBox(width: 8),

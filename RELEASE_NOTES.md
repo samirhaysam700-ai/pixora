@@ -1,9 +1,9 @@
 ### بالعربية
-- إضافة **اقتراحات ذكية مخصّصة** فور فتح **بنترست** و**بيكس ارت** و**العناصر** تتعلّم تلقائياً مع الوقت من عمليات بحثك والمفضلة والعناصر التي تستخدمها (مع زر «تبديل»)
-- توفير ذكي للإنترنت والبيانات: لا يتم تحميل أي شيء إلا عند فتح الزر فعلياً، وبمجرد خروجك من القسم تتوقف وتتلغي كل اتصالات الشبكة فوراً بدون سحب أي نت في الخلفية
-- تحسين **سلاسة التحكم في العناصر** بشكل كبير: تكبير منطقة اللمس لمقابض الزوايا والجوانب والتدوير والتحريك، مع استجابة فورية من أول لمسة بدون الحاجة للتنشين الدقيق على النقطة، ومنع تعارض السحب مع التنقل بين الصفحات أثناء تحديد أي عنصر
+- تطوير جذري لمحرّك **إزالة الخلفية** بإضافة نموذج الذكاء الاصطناعي الاحترافي **ISNet 1024×1024 (ONNX)** المستوحى من `imgly/background-removal-js` لعزل استوديو فائق الدقة للشعر والمنتجات والزجاج والحواف الدقيقة
+- يتم تحميل النموذج تلقائياً لمرة واحدة فقط (42 ميجا مع شريط تقدم) وحفظه دائماً على الهاتف ليعمل بعدها **بدون إنترنت 100%** بسرعة عالية
+- الإبقاء على أوضاع العزل السريع وعزل الأشخاص بدون إنترنت وخلفية سادة والممحاة والعدسة المكبّرة (2.6×)
 
 ### English
-- Added **smart personalized suggestions** on open across **Pinterest**, **Picsart**, and **Elements** that learn locally over time from your searches, favorites, and used designs (with a 1-tap Shuffle button)
-- Strict zero-waste network control: nothing loads until you actually open a tool, and every in-flight search/discovery connection is immediately aborted the instant you exit
-- Major **element manipulation smoothness** upgrade: expanded forgiving touch hitboxes on all corner, edge, rotate & move handles with instant zero-slop drag response and zero gesture conflict with page swiping while an element is selected
+- Major **Background Removal** upgrade powered by a native Android ONNX Runtime **ISNet 1024×1024** engine (same architecture & model family as `imgly/background-removal-js`) for studio-grade hair, fur & product edge matting
+- One-time automatic model download (42 MB with progress bar) stored permanently on device for fast **100% offline** studio cutouts
+- Keeps Fast AI, Offline Portrait, Solid BG, Magic Eraser & 2.6× Magnifying Loupe right alongside Studio HD

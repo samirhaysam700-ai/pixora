@@ -1,5 +1,8 @@
 package com.pixora.app
 
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -12,6 +15,7 @@ import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.FloatBuffer
 import kotlin.math.max
 import kotlin.math.min
 
@@ -29,6 +33,156 @@ object BackgroundRemoverHelper {
         val maskBytes: ByteArray,
         val engineUsed: String
     )
+
+    private const val ISNET_RES = 1024
+    private val onnxLock = Any()
+    @Volatile
+    private var cachedOrtSession: OrtSession? = null
+    @Volatile
+    private var cachedModelPath: String? = null
+
+    private fun getOrCreateIsnetSession(modelPath: String): OrtSession {
+        synchronized(onnxLock) {
+            val existing = cachedOrtSession
+            if (existing != null && cachedModelPath == modelPath) {
+                return existing
+            }
+            try {
+                existing?.close()
+            } catch (_: Exception) {}
+            cachedOrtSession = null
+            cachedModelPath = null
+
+            val env = OrtEnvironment.getEnvironment()
+            val opts = OrtSession.SessionOptions().apply {
+                val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+                setIntraOpNumThreads(cores)
+                setInterOpNumThreads(1)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            }
+            val session = env.createSession(modelPath, opts)
+            cachedOrtSession = session
+            cachedModelPath = modelPath
+            return session
+        }
+    }
+
+    /**
+     * Studio-Grade 1024x1024 ONNX ISNet Background Removal — exact inference pipeline
+     * from imgly/background-removal-js running natively on ARM64 Android!
+     * - Input:  [1, 3, 1024, 1024] Float32 BCHW normalized as (channel - 128) / 256
+     * - Output: [1, 1, 1024, 1024] Float32 alpha matte in [0.0, 1.0]
+     * - Resamples smoothly back to photo dimensions preserving fine hair/fur/product edges!
+     */
+    fun segmentWithOnnxIsnet(
+        imagePath: String,
+        modelPath: String,
+        maxDim: Int,
+        onSuccess: (SegmentOutcome) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        Thread {
+            var bitmap: Bitmap? = null
+            try {
+                val modelFile = File(modelPath)
+                if (!modelFile.exists() || modelFile.length() < 10 * 1024 * 1024) {
+                    onError("ISNet model file missing or incomplete")
+                    return@Thread
+                }
+
+                bitmap = decodeUprightBitmap(imagePath, maxDim)
+                val srcW = bitmap.width
+                val srcH = bitmap.height
+
+                val resized = Bitmap.createScaledBitmap(bitmap, ISNET_RES, ISNET_RES, true)
+                val stride = ISNET_RES * ISNET_RES
+                val pixels = IntArray(stride)
+                resized.getPixels(pixels, 0, ISNET_RES, 0, 0, ISNET_RES, ISNET_RES)
+                if (resized != bitmap) resized.recycle()
+
+                // Exact imgly BCHW normalization: mean=[128,128,128], std=[256,256,256]
+                val inputData = FloatArray(3 * stride)
+                val stride2 = stride * 2
+                val invStd = 1f / 256f
+                for (i in 0 until stride) {
+                    val px = pixels[i]
+                    val r = (px shr 16) and 0xFF
+                    val g = (px shr 8) and 0xFF
+                    val b = px and 0xFF
+                    inputData[i] = (r - 128f) * invStd
+                    inputData[i + stride] = (g - 128f) * invStd
+                    inputData[i + stride2] = (b - 128f) * invStd
+                }
+
+                val session = getOrCreateIsnetSession(modelPath)
+                val env = OrtEnvironment.getEnvironment()
+                val inputName = session.inputNames.iterator().next()
+                val outputName = session.outputNames.iterator().next()
+                val shape = longArrayOf(1L, 3L, ISNET_RES.toLong(), ISNET_RES.toLong())
+
+                val outFloats = FloatArray(stride)
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(inputData), shape).use { inputTensor ->
+                    session.run(mapOf(inputName to inputTensor), setOf(outputName)).use { results ->
+                        val outTensor = results.get(0) as OnnxTensor
+                        val buf = outTensor.floatBuffer
+                        buf.rewind()
+                        buf.get(outFloats, 0, min(stride, buf.remaining()))
+                    }
+                }
+
+                // Smooth bilinear resample from 1024x1024 -> (srcW, srcH) preserving true hair/edge alpha!
+                val outMask = ByteArray(srcW * srcH)
+                val scaleX = ISNET_RES.toFloat() / max(1, srcW).toFloat()
+                val scaleY = ISNET_RES.toFloat() / max(1, srcH).toFloat()
+
+                for (y in 0 until srcH) {
+                    val fy = ((y + 0.5f) * scaleY - 0.5f).coerceIn(0f, (ISNET_RES - 1).toFloat())
+                    val y0 = fy.toInt()
+                    val y1 = min(ISNET_RES - 1, y0 + 1)
+                    val dy = fy - y0
+                    val row0 = y0 * ISNET_RES
+                    val row1 = y1 * ISNET_RES
+                    val outRow = y * srcW
+
+                    for (x in 0 until srcW) {
+                        val fx = ((x + 0.5f) * scaleX - 0.5f).coerceIn(0f, (ISNET_RES - 1).toFloat())
+                        val x0 = fx.toInt()
+                        val x1 = min(ISNET_RES - 1, x0 + 1)
+                        val dx = fx - x0
+
+                        val c00 = outFloats[row0 + x0]
+                        val c10 = outFloats[row0 + x1]
+                        val c01 = outFloats[row1 + x0]
+                        val c11 = outFloats[row1 + x1]
+
+                        val top = c00 + (c10 - c00) * dx
+                        val bot = c01 + (c11 - c01) * dx
+                        val v = (top + (bot - top) * dy).coerceIn(0f, 1f)
+                        var a = (v * 255f + 0.5f).toInt().coerceIn(0, 255)
+                        // Gentle noise-floor cleanup while preserving soft anti-aliased hair & glass edges
+                        if (a < 6) a = 0 else if (a > 249) a = 255
+                        outMask[outRow + x] = a.toByte()
+                    }
+                }
+
+                bitmap.recycle()
+                bitmap = null
+                onSuccess(
+                    SegmentOutcome(
+                        width = srcW,
+                        height = srcH,
+                        maskBytes = outMask,
+                        engineUsed = "isnet"
+                    )
+                )
+            } catch (e: Exception) {
+                try {
+                    bitmap?.recycle()
+                } catch (_: Exception) {}
+                onError(e.message ?: "ISNet segmentation failed")
+            }
+        }.start()
+    }
 
     private fun decodeUprightBitmap(path: String, maxDim: Int): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

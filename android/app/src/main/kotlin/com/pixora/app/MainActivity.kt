@@ -327,34 +327,48 @@ class MainActivity : FlutterActivity() {
                 "segmentBackground" -> {
                     val imagePath = call.argument<String>("imagePath")
                     val mode = call.argument<String>("mode") ?: "subject"
+                    val modelPath = call.argument<String>("modelPath")
                     val maxDim = call.argument<Int>("maxDim") ?: 1280
                     if (imagePath.isNullOrBlank()) {
                         result.error("INVALID_PATH", "Image path is empty", null)
                         return@setMethodCallHandler
                     }
-                    BackgroundRemoverHelper.segmentImage(
-                        context = this,
-                        imagePath = imagePath,
-                        mode = mode,
-                        maxDim = maxDim,
-                        onSuccess = { outcome ->
-                            runOnUiThread {
-                                result.success(
-                                    mapOf(
-                                        "width" to outcome.width,
-                                        "height" to outcome.height,
-                                        "mask" to outcome.maskBytes,
-                                        "engine" to outcome.engineUsed
-                                    )
+                    val onSuccess: (BackgroundRemoverHelper.SegmentOutcome) -> Unit = { outcome ->
+                        runOnUiThread {
+                            result.success(
+                                mapOf(
+                                    "width" to outcome.width,
+                                    "height" to outcome.height,
+                                    "mask" to outcome.maskBytes,
+                                    "engine" to outcome.engineUsed
                                 )
-                            }
-                        },
-                        onError = { msg ->
-                            runOnUiThread {
-                                result.error("SEGMENT_FAILED", msg, null)
-                            }
+                            )
                         }
-                    )
+                    }
+                    val onError: (String) -> Unit = { msg ->
+                        runOnUiThread {
+                            result.error("SEGMENT_FAILED", msg, null)
+                        }
+                    }
+
+                    if (mode == "isnet" && !modelPath.isNullOrBlank()) {
+                        BackgroundRemoverHelper.segmentWithOnnxIsnet(
+                            imagePath = imagePath,
+                            modelPath = modelPath,
+                            maxDim = maxDim,
+                            onSuccess = onSuccess,
+                            onError = onError
+                        )
+                    } else {
+                        BackgroundRemoverHelper.segmentImage(
+                            context = this,
+                            imagePath = imagePath,
+                            mode = mode,
+                            maxDim = maxDim,
+                            onSuccess = onSuccess,
+                            onError = onError
+                        )
+                    }
                 }
 
                 "normalizeImage" -> {
