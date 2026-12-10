@@ -53,6 +53,9 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
   double _splitPos = 0.5;
   bool _draggingSplit = false;
 
+  // Picsart-style live Enhance Strength / Intensity slider (0..100%)
+  double _enhanceStrength = 1.0;
+
   // Studio finish fine-tuning sliders
   double _clarity = 0.35;
   double _denoise = 0.20;
@@ -289,15 +292,21 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
     if (res == null || _busy) return;
     HapticFeedback.mediumImpact();
     try {
-      await Gal.putImage(res.outPath, album: 'warda editor');
+      final exportPath = await ImageEnhancerService.prepareBlendedForGallery(
+        originalPath: widget.imagePath,
+        enhancedPath: res.outPath,
+        strength: _enhanceStrength,
+      );
+      await Gal.putImage(exportPath, album: 'warda editor');
       if (!mounted) return;
+      final pct = (_enhanceStrength * 100).round();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
           content: Text(
             s.isAr
-                ? 'تم حفظ الصورة المحسّنة (${res.outWidth}×${res.outHeight}) في المعرض ✓'
-                : 'Saved enhanced HD photo (${res.outWidth}×${res.outHeight}) to gallery ✓',
+                ? 'تم حفظ الصورة المحسّنة (${res.outWidth}×${res.outHeight} • $pct%) في المعرض ✓'
+                : 'Saved enhanced HD photo (${res.outWidth}×${res.outHeight} • $pct%) ✓',
           ),
         ),
       );
@@ -322,8 +331,11 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
       _busyMessage = s.isAr ? 'جاري حفظ الصورة عالية الدقة...' : 'Saving HD image...';
     });
     try {
-      final permanentPath =
-          await ImageEnhancerService.persistEnhancedImage(res.outPath);
+      final permanentPath = await ImageEnhancerService.persistEnhancedImage(
+        res.outPath,
+        originalPath: widget.imagePath,
+        strength: _enhanceStrength,
+      );
       if (mounted) {
         Navigator.of(context).pop<String>(permanentPath);
       }
@@ -506,12 +518,21 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                                 return Stack(
                                   fit: StackFit.expand,
                                   children: [
-                                    // Enhanced HD Result (Right / Full base)
+                                    // Original base underneath the "After" side for 60fps real-time 0..100% strength blending!
                                     Image.file(
-                                      File(_result!.outPath),
-                                      key: ValueKey(_result!.outPath),
+                                      File(widget.imagePath),
                                       fit: BoxFit.fill,
                                       gaplessPlayback: true,
+                                    ),
+                                    // Enhanced HD Result blended live at _enhanceStrength (0..100%)
+                                    Opacity(
+                                      opacity: _enhanceStrength.clamp(0.0, 1.0),
+                                      child: Image.file(
+                                        File(_result!.outPath),
+                                        key: ValueKey(_result!.outPath),
+                                        fit: BoxFit.fill,
+                                        gaplessPlayback: true,
+                                      ),
                                     ),
                                     // Original Before (Clipped to left of split curtain)
                                     ClipRect(
@@ -535,7 +556,9 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                                       top: 10,
                                       right: 10,
                                       child: _tagPill(
-                                        s.isAr ? 'بعد HD ✨' : 'AFTER HD ✨',
+                                        s.isAr
+                                            ? 'بعد HD • ${(_enhanceStrength * 100).round()}%'
+                                            : 'AFTER • ${(_enhanceStrength * 100).round()}%',
                                         AppColors.primaryViolet
                                             .withValues(alpha: 0.90),
                                       ),
@@ -714,6 +737,68 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Picsart-style Live Enhance Strength Slider (0 .. 100%)
+                  if (hasResult) ...[
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.auto_fix_high_rounded,
+                          size: 16,
+                          color: AppColors.primaryViolet,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          s.isAr ? 'مدى التحسين' : 'Intensity',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary(isDark),
+                          ),
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              activeTrackColor: AppColors.primaryViolet,
+                              thumbColor: AppColors.primaryViolet,
+                              inactiveTrackColor: AppColors.primaryViolet
+                                  .withValues(alpha: 0.18),
+                              trackHeight: 4,
+                            ),
+                            child: Slider(
+                              value: (_enhanceStrength * 100).roundToDouble(),
+                              min: 0,
+                              max: 100,
+                              divisions: 100,
+                              onChanged: (v) {
+                                setState(() => _enhanceStrength = v / 100.0);
+                              },
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 44,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryViolet
+                                .withValues(alpha: isDark ? 0.28 : 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${(_enhanceStrength * 100).round()}%',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.primaryViolet,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+
                   // 4 One-Tap Studio / AI Engines
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,

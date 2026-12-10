@@ -356,6 +356,95 @@ object ImageEnhancerHelper {
         }.start()
     }
 
+    /**
+     * Pixel-accurate Picsart-style strength blend (0.0 .. 1.0):
+     * Blends the upright original photo (upscaled smoothly to enhanced dimensions) with
+     * the AI-enhanced HD result at [strength], preserving full HD resolution & alpha!
+     */
+    fun blendWithOriginal(
+        originalPath: String,
+        enhancedPath: String,
+        outPath: String,
+        strength: Double,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        Thread {
+            var enhBmp: Bitmap? = null
+            var origBmp: Bitmap? = null
+            var scaledOrig: Bitmap? = null
+            var outBmp: Bitmap? = null
+            try {
+                val s = strength.coerceIn(0.0, 1.0).toFloat()
+                if (s >= 0.995f) {
+                    val outFile = File(outPath)
+                    outFile.parentFile?.mkdirs()
+                    File(enhancedPath).copyTo(outFile, overwrite = true)
+                    onSuccess(outPath)
+                    return@Thread
+                }
+
+                val eBmp = BitmapFactory.decodeFile(
+                    enhancedPath,
+                    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                ) ?: throw IllegalStateException("Could not decode enhanced image")
+                enhBmp = eBmp
+                val w = eBmp.width
+                val h = eBmp.height
+
+                val oBmp = decodeUprightBitmap(originalPath, max(w, h))
+                origBmp = oBmp
+                val oScaled = if (oBmp.width != w || oBmp.height != h) {
+                    Bitmap.createScaledBitmap(oBmp, w, h, true)
+                } else {
+                    oBmp
+                }
+                if (oScaled != oBmp) scaledOrig = oScaled
+
+                val total = w * h
+                val ePx = IntArray(total)
+                val oPx = IntArray(total)
+                eBmp.getPixels(ePx, 0, w, 0, 0, w, h)
+                oScaled.getPixels(oPx, 0, w, 0, 0, w, h)
+
+                val inv = 1f - s
+                val blended = IntArray(total)
+                for (i in 0 until total) {
+                    val ep = ePx[i]
+                    val op = oPx[i]
+                    val a = (((op ushr 24) and 0xFF) * inv + ((ep ushr 24) and 0xFF) * s).roundToInt().coerceIn(0, 255)
+                    val r = (((op shr 16) and 0xFF) * inv + ((ep shr 16) and 0xFF) * s).roundToInt().coerceIn(0, 255)
+                    val g = (((op shr 8) and 0xFF) * inv + ((ep shr 8) and 0xFF) * s).roundToInt().coerceIn(0, 255)
+                    val b = ((op and 0xFF) * inv + (ep and 0xFF) * s).roundToInt().coerceIn(0, 255)
+                    blended[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+
+                val finalBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                outBmp = finalBmp
+                finalBmp.setPixels(blended, 0, w, 0, 0, w, h)
+
+                val outFile = File(outPath)
+                outFile.parentFile?.mkdirs()
+                FileOutputStream(outFile).use { fos ->
+                    finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                }
+
+                finalBmp.recycle(); outBmp = null
+                scaledOrig?.recycle(); scaledOrig = null
+                oBmp.recycle(); origBmp = null
+                eBmp.recycle(); enhBmp = null
+
+                onSuccess(outPath)
+            } catch (e: Exception) {
+                try { outBmp?.recycle() } catch (_: Exception) {}
+                try { scaledOrig?.recycle() } catch (_: Exception) {}
+                try { origBmp?.recycle() } catch (_: Exception) {}
+                try { enhBmp?.recycle() } catch (_: Exception) {}
+                onError(e.message ?: "Blend failed")
+            }
+        }.start()
+    }
+
     private fun applyStudioFinishInPlace(
         pixels: IntArray,
         w: Int,

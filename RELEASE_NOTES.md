@@ -1,13 +1,9 @@
 ### بالعربية
-- إضافة استوديو **«تحسين جودة الصورة ورفع دقتها HD»** بالذكاء الاصطناعي (متاح داخل المحرر عند تحديد أي صورة ومن الشاشة الرئيسية):
-  - محرك **Real-ESRGAN 4× AI** (حجم 4.6 ميجا فقط — يُحمّل مرة واحدة ويعمل بعدها **بدون نت** لرفع دقة الصور المشوّشة والقديمة حتى 4 أضعاف بدقة فائقة)
-  - محرك **RealPLKSR 2× AI** الاحترافي لرفع دقة الصور الفوتوغرافية بتفاصيل طبيعية واقعية بدون تشويه
-  - وضع **التحسين الفوري 2× (بدون نت وبدون تحميل)** لتنعيم التشويش وضبط الإضاءة والتباين الذكي والوضوح وحيوية الألوان
-  - شاشة مقارنة **قبل / بعد (Split Slider)** احترافية تفاعلية مع تقريب بالإصبعين، وحفظ مباشر في المعرض أو تطبيق فوري على التصميم مع الحفاظ الكامل على شفافية الصور المفرّغة
+- إضافة شريط **«مدى التحسين» (`0%` إلى `100%`)** داخل استوديو تحسين الجودة HD (مثل بيكس ارت):
+  - تحكّم فوري ومباشر في نسبة تطبيق التحسين على الصورة بالمعاينة الحية السلسة أثناء سحب الشريط
+  - دمج دقيق بكسل-ببكسل بين الصورة الأصلية والمحسّنة بنفس النسبة المحددة عند التطبيق على التصميم أو الحفظ في المعرض مع الحفاظ على الدقة العالية HD
 
 ### English
-- Added **AI Image Quality Enhancer & HD Upscaler Studio** (available on any selected image in the editor and right from Home):
-  - **Real-ESRGAN General 4× AI** (only 4.6 MB one-time download -> 100% offline 4× super-resolution for blurry & low-res photos)
-  - **darktable RealPLKSR 2× AI** for natural photographic 2× super-resolution with zero plastic artifacts
-  - **Instant Offline 2× Studio Enhancer** (edge-preserving denoise, adaptive auto-tone, multi-scale clarity/sharpening, and skin-safe vibrance)
-  - Interactive **Before / After split-curtain comparison slider** with pinch-zoom, direct Save-to-Gallery, and full transparency preservation for cutout PNGs
+- Added a Picsart-style **Enhance Intensity Slider (`0%` – `100%`)** inside the AI HD Enhancer Studio:
+  - Smooth real-time live blending preview as you adjust strength from 0% to 100%
+  - Pixel-accurate HD blending applied when saving to Gallery or applying back to your design

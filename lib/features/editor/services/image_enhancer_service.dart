@@ -282,15 +282,52 @@ class ImageEnhancerService {
     );
   }
 
-  /// Persists the final enhanced HD image into permanent app storage so designs never lose it.
-  static Future<String> persistEnhancedImage(String tempPath) async {
+  /// Persists the final enhanced HD image (blended at exact [strength] 0.0..1.0)
+  /// into permanent app storage so designs never lose it.
+  static Future<String> persistEnhancedImage(
+    String enhancedPath, {
+    String? originalPath,
+    double strength = 1.0,
+  }) async {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/warda_enhanced');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
     final dest = '${dir.path}/hd_${const Uuid().v4()}.png';
-    await File(tempPath).copy(dest);
+    if (originalPath != null && strength < 0.995) {
+      await _channel.invokeMethod<String>(
+        'blendEnhancedImage',
+        {
+          'originalPath': originalPath,
+          'enhancedPath': enhancedPath,
+          'outPath': dest,
+          'strength': strength.clamp(0.0, 1.0),
+        },
+      );
+      return dest;
+    }
+    await File(enhancedPath).copy(dest);
     return dest;
+  }
+
+  /// Creates a temporary blended PNG at exact [strength] (0.0..1.0) for Gallery export.
+  static Future<String> prepareBlendedForGallery({
+    required String originalPath,
+    required String enhancedPath,
+    required double strength,
+  }) async {
+    if (strength >= 0.995) return enhancedPath;
+    final outPath = await _createTempPreviewPath();
+    await _channel.invokeMethod<String>(
+      'blendEnhancedImage',
+      {
+        'originalPath': originalPath,
+        'enhancedPath': enhancedPath,
+        'outPath': outPath,
+        'strength': strength.clamp(0.0, 1.0),
+      },
+    );
+    return outPath;
   }
 }

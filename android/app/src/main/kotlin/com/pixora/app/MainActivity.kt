@@ -521,6 +521,25 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "blendEnhancedImage" -> {
+                    val originalPath = call.argument<String>("originalPath")
+                    val enhancedPath = call.argument<String>("enhancedPath")
+                    val outPath = call.argument<String>("outPath")
+                    val strength = call.argument<Double>("strength") ?: 1.0
+                    if (originalPath.isNullOrBlank() || enhancedPath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing path arguments", null)
+                        return@setMethodCallHandler
+                    }
+                    ImageEnhancerHelper.blendWithOriginal(
+                        originalPath = originalPath,
+                        enhancedPath = enhancedPath,
+                        outPath = outPath,
+                        strength = strength,
+                        onSuccess = { path -> runOnUiThread { result.success(path) } },
+                        onError = { msg -> runOnUiThread { result.error("BLEND_FAILED", msg, null) } }
+                    )
+                }
+
                 "cancelEnhance" -> {
                     ImageEnhancerHelper.cancelActive()
                     result.success(true)
