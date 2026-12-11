@@ -566,9 +566,9 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
       final localPath = await _serviceDownloadLocal(pin);
       // If this item is in the user's Favorites (e.g. synced lazily from cloud),
       // cache its local path now that the user actually used it!
-      if (ref.read(_favoritesProvider.notifier).isFavorite(pin.id)) {
+      if (ref.read(_favProvider.notifier).isFavorite(pin.id)) {
         await ref
-            .read(_favoritesProvider.notifier)
+            .read(_favProvider.notifier)
             .cacheLocalPath(pin.id, localPath);
       }
       // Used list keeps a link-only history entry (no offline copy).
