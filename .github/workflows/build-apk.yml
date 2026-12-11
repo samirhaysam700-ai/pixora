@@ -62,6 +62,7 @@ jobs:
           mkdir -p android/gradle/wrapper
           cp -n /tmp/pixora_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar || true
           cp -f /tmp/pixora_scaffold/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's|gradle-[0-9.]*-all.zip|gradle-8.7-all.zip|g' android/gradle/wrapper/gradle-wrapper.properties
           cp -n /tmp/pixora_scaffold/android/settings.gradle android/settings.gradle || true
           cp -n /tmp/pixora_scaffold/android/build.gradle android/build.gradle || true
           chmod +x android/gradlew
