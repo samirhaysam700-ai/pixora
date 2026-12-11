@@ -129,21 +129,49 @@ object TableauAnalyzerHelper {
         val topColor = if (topN > 0) Color.rgb((topR / topN).toInt(), (topG / topN).toInt(), (topB / topN).toInt()) else bgColorInt
         val botColor = if (botN > 0) Color.rgb((botR / botN).toInt(), (botG / botN).toInt(), (botB / botN).toInt()) else bgColorInt
 
-        // 2. Build raw foreground mask (distance from background color)
+        // 2. Build gradient-aware foreground mask + Sobel edge walls so framed photos
+        //    NEVER break apart even when their interior matches the background color!
         val sens = sensitivity.coerceIn(0.15, 0.85)
-        // Higher sensitivity -> lower threshold to separate subtle frames from background
-        val bgThresh = (56.0 - sens * 34.0).toFloat() // ~27..51
+        val bgThresh = (54.0 - sens * 32.0).toFloat() // ~27..49
         val bgThreshSq = bgThresh * bgThresh
+        val topBotDist = colorDist(topColor, botColor)
+        val useVertGradBg = topBotDist > 32.0
 
+        val tR = Color.red(topColor); val tG = Color.green(topColor); val tB = Color.blue(topColor)
+        val bR = Color.red(botColor); val bG = Color.green(botColor); val bB = Color.blue(botColor)
+
+        val lumaArr = IntArray(total)
         val rawFg = ByteArray(total)
-        for (i in 0 until total) {
-            val p = px[i]
-            val dr = ((p shr 16) and 0xFF) - bgR
-            val dg = ((p shr 8) and 0xFF) - bgG
-            val db = (p and 0xFF) - bgB
-            val distSq = dr * dr * 0.30f + dg * dg * 0.59f + db * db * 0.11f
-            if (distSq * 3.0f > bgThreshSq) {
-                rawFg[i] = 1
+        for (y in 0 until h) {
+            val row = y * w
+            val frac = y.toFloat() / max(1, h - 1).toFloat()
+            val refR = if (useVertGradBg) (tR + (bR - tR) * frac).toInt() else bgR
+            val refG = if (useVertGradBg) (tG + (bG - tG) * frac).toInt() else bgG
+            val refB = if (useVertGradBg) (tB + (bB - tB) * frac).toInt() else bgB
+
+            for (x in 0 until w) {
+                val i = row + x
+                val p = px[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                lumaArr[i] = (r * 77 + g * 150 + b * 29) shr 8
+
+                val dr = r - refR
+                val dg = g - refG
+                val db = b - refB
+                val distSq = dr * dr * 0.30f + dg * dg * 0.59f + db * db * 0.11f
+
+                // Also check distance from global dominant bg (handles gradients with solid margin)
+                val gdr = r - bgR
+                val gdg = g - bgG
+                val gdb = b - bgB
+                val gDistSq = gdr * gdr * 0.30f + gdg * gdg * 0.59f + gdb * gdb * 0.11f
+                val bestDistSq = if (useVertGradBg) min(distSq, gDistSq) else gDistSq
+
+                if (bestDistSq * 3.0f > bgThreshSq) {
+                    rawFg[i] = 1
+                }
             }
         }
 
@@ -159,10 +187,9 @@ object TableauAnalyzerHelper {
                         val r = (p shr 16) and 0xFF
                         val g = (p shr 8) and 0xFF
                         val b = p and 0xFF
-                        val luma = (r * 77 + g * 150 + b * 29) shr 8
+                        val luma = lumaArr[idx]
                         val sat = max(r, max(g, b)) - min(r, min(g, b))
                         if (luma > 140 && sat < 45) {
-                            // Check if surrounded mostly by dark background at radius 3
                             var darkRing = 0
                             if (rawFg[idx - 3].toInt() == 0) darkRing++
                             if (rawFg[idx + 3].toInt() == 0) darkRing++
@@ -175,14 +202,14 @@ object TableauAnalyzerHelper {
             }
         }
         val isStarry = bgLuma < 50 && starSpeckles >= 14
-        val topBotDist = colorDist(topColor, botColor)
         val bgType = when {
             isStarry -> "starryNight"
             topBotDist > 52.0 && !isStarry -> "gradient"
             else -> "solid"
         }
 
-        // 3. Morphological Opening (erode 1px -> dilate 1px) to strip starlight noise cleanly!
+        // 3. Morphological Opening (erode 1px -> dilate 1px) to strip starlight speckles cleanly,
+        //    THEN reinforce strong frame borders with Sobel edge walls + fill enclosed interior holes!
         val eroded = ByteArray(total)
         for (y in 1 until h - 1) {
             val row = y * w
@@ -210,6 +237,68 @@ object TableauAnalyzerHelper {
                     eroded[idx + w].toInt() == 1
                 ) {
                     cleanFg[idx] = 1
+                }
+            }
+        }
+
+        // Reinforce crisp frame edges (helps white-on-light or subtle-border frames close cleanly!)
+        val edgeThresh = (95 - (sens * 40).toInt()).coerceIn(50, 100)
+        for (y in 2 until h - 2) {
+            val row = y * w
+            for (x in 2 until w - 2) {
+                val idx = row + x
+                if (cleanFg[idx].toInt() == 1) continue
+                val gx = -lumaArr[idx - w - 1] + lumaArr[idx - w + 1] -
+                    2 * lumaArr[idx - 1] + 2 * lumaArr[idx + 1] -
+                    lumaArr[idx + w - 1] + lumaArr[idx + w + 1]
+                val gy = -lumaArr[idx - w - 1] - 2 * lumaArr[idx - w] - lumaArr[idx - w + 1] +
+                    lumaArr[idx + w - 1] + 2 * lumaArr[idx + w] + lumaArr[idx + w + 1]
+                if (abs(gx) + abs(gy) > edgeThresh * 3) {
+                    // Only bridge when adjacent to existing foreground (never amplify background noise!)
+                    if (cleanFg[idx - 1].toInt() == 1 || cleanFg[idx + 1].toInt() == 1 ||
+                        cleanFg[idx - w].toInt() == 1 || cleanFg[idx + w].toInt() == 1
+                    ) {
+                        cleanFg[idx] = 1
+                    }
+                }
+            }
+        }
+
+        // Exterior BFS Flood-Fill from the 4 outer borders -> fills ALL enclosed interior holes
+        // inside framed photos (e.g. dark clothes on black starry BG, white sky on white BG)!
+        val exteriorBg = ByteArray(total)
+        val bfsQ = IntArray(total)
+        var qHead = 0
+        var qTail = 0
+        fun seedBg(idx: Int) {
+            if (cleanFg[idx].toInt() == 0 && exteriorBg[idx].toInt() == 0) {
+                exteriorBg[idx] = 1
+                bfsQ[qTail++] = idx
+            }
+        }
+        for (x in 0 until w) {
+            seedBg(x)
+            seedBg((h - 1) * w + x)
+        }
+        for (y in 0 until h) {
+            seedBg(y * w)
+            seedBg(y * w + (w - 1))
+        }
+        while (qHead < qTail) {
+            val cur = bfsQ[qHead++]
+            val cx = cur % w
+            val cy = cur / w
+            if (cx > 0) seedBg(cur - 1)
+            if (cx + 1 < w) seedBg(cur + 1)
+            if (cy > 0) seedBg(cur - w)
+            if (cy + 1 < h) seedBg(cur + w)
+        }
+        // Guard against posters with a closed decorative frame around all 4 edges:
+        // only apply enclosed-hole filling when exterior background reaches >= 8% of canvas.
+        if (qTail >= (total * 0.08).toInt()) {
+            for (i in 0 until total) {
+                if (exteriorBg[i].toInt() == 0) {
+                    cleanFg[i] = 1
                 }
             }
         }
@@ -278,13 +367,14 @@ object TableauAnalyzerHelper {
             }
         }
 
-        // 5. Split any merged giant photo-grid component via internal gutter lines
+        // 5. Split any merged multi-photo component (even 2 touching frames > 10% area!)
+        //    via BOTH background gutters AND uniform white/border divider seams!
         val comps = mutableListOf<RawComp>()
         for (c in rawComps) {
             val bw = c.maxX - c.minX + 1
             val bh = c.maxY - c.minY + 1
             val areaFrac = (bw.toDouble() * bh.toDouble()) / total.toDouble()
-            if (areaFrac > 0.36) {
+            if (areaFrac > 0.10) {
                 val split = trySplitMergedGrid(c, px, w, h, bgR, bgG, bgB)
                 comps.addAll(split)
             } else {
@@ -458,6 +548,27 @@ object TableauAnalyzerHelper {
                 textPieces.add(c)
             }
         }
+
+        // 6b. Non-Maximum Suppression (NMS) on photos to remove overlapping/nested duplicates!
+        val dedupPhotos = mutableListOf<DetectedElement>()
+        val sortedByArea = photos.sortedByDescending { it.w * it.h }
+        for (cand in sortedByArea) {
+            val duplicate = dedupPhotos.any { kept ->
+                val ix0 = max(cand.x - cand.w / 2, kept.x - kept.w / 2)
+                val iy0 = max(cand.y - cand.h / 2, kept.y - kept.h / 2)
+                val ix1 = min(cand.x + cand.w / 2, kept.x + kept.w / 2)
+                val iy1 = min(cand.y + cand.h / 2, kept.y + kept.h / 2)
+                val inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+                val candArea = max(1e-6, cand.w * cand.h)
+                val keptArea = max(1e-6, kept.w * kept.h)
+                val iou = inter / max(1e-6, candArea + keptArea - inter)
+                // Suppress if >48% IoU or >78% contained inside an already-kept frame
+                iou > 0.48 || (inter / candArea) > 0.78
+            }
+            if (!duplicate) dedupPhotos.add(cand)
+        }
+        photos.clear()
+        photos.addAll(dedupPhotos)
 
         // 7. Cluster nearby floating text pieces into clean Arabic/English quote zones
         val textZones = clusterTextPieces(textPieces, w, h, photos, bgLuma)
@@ -677,37 +788,40 @@ object TableauAnalyzerHelper {
             }
         }
 
+        fun isGutterOrSeam(isVertical: Boolean, pos: Int): Boolean {
+            val cross = if (isVertical) bh else bw
+            var bgHits = 0
+            var whiteHits = 0
+            var samples = 0
+            for (j in 0 until cross step 2) {
+                val x = c.minX + if (isVertical) pos else j
+                val y = c.minY + if (isVertical) j else pos
+                val p = px[y * w + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val dr = r - bgR
+                val dg = g - bgG
+                val db = b - bgB
+                if (dr * dr + dg * dg + db * db < 2800) bgHits++
+                val luma = (r * 77 + g * 150 + b * 29) shr 8
+                val sat = max(r, max(g, b)) - min(r, min(g, b))
+                if (luma > 220 && sat < 26) whiteHits++
+                samples++
+            }
+            val denom = max(1, samples).toDouble()
+            return (bgHits / denom > 0.62) || (whiteHits / denom > 0.78)
+        }
+
         fun findCuts(isVertical: Boolean): List<Int> {
             val len = if (isVertical) bw else bh
-            val cross = if (isVertical) bh else bw
             val cuts = mutableListOf<Int>()
-            val margin = max(12, (len * 0.12).toInt())
+            val margin = max(12, (len * 0.14).toInt())
             var i = margin
             while (i < len - margin) {
-                var bgHits = 0
-                for (j in 0 until cross step 2) {
-                    val x = c.minX + if (isVertical) i else j
-                    val y = c.minY + if (isVertical) j else i
-                    val p = px[y * w + x]
-                    val dr = ((p shr 16) and 0xFF) - bgR
-                    val dg = ((p shr 8) and 0xFF) - bgG
-                    val db = (p and 0xFF) - bgB
-                    if (dr * dr + dg * dg + db * db < 2800) bgHits++
-                }
-                if (bgHits.toDouble() / max(1, cross / 2) > 0.62) {
+                if (isGutterOrSeam(isVertical, i)) {
                     val start = i
-                    while (i < len - margin) {
-                        var hits2 = 0
-                        for (j in 0 until cross step 2) {
-                            val x = c.minX + if (isVertical) i else j
-                            val y = c.minY + if (isVertical) j else i
-                            val p = px[y * w + x]
-                            val dr = ((p shr 16) and 0xFF) - bgR
-                            val dg = ((p shr 8) and 0xFF) - bgG
-                            val db = (p and 0xFF) - bgB
-                            if (dr * dr + dg * dg + db * db < 2800) hits2++
-                        }
-                        if (hits2.toDouble() / max(1, cross / 2) <= 0.55) break
+                    while (i < len - margin && isGutterOrSeam(isVertical, i)) {
                         i++
                     }
                     cuts.add((start + i) / 2)

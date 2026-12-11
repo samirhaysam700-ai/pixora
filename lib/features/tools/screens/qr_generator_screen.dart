@@ -105,7 +105,12 @@ class _QrStyleConfig {
 /// - 16 crisp built-in Social/Brand vector logos + Custom Gallery Logo in center!
 /// - Exports razor-sharp 2048x2048 PNG to Gallery, Share, or straight into warda Editor!
 class QrGeneratorScreen extends ConsumerStatefulWidget {
-  const QrGeneratorScreen({super.key});
+  final bool returnForEditorInsert;
+
+  const QrGeneratorScreen({
+    super.key,
+    this.returnForEditorInsert = false,
+  });
 
   @override
   ConsumerState<QrGeneratorScreen> createState() => _QrGeneratorScreenState();
@@ -471,9 +476,15 @@ class _QrGeneratorScreenState extends ConsumerState<QrGeneratorScreen> {
         '${dir.path}/qr_${DateTime.now().millisecondsSinceEpoch}.png',
       );
       await file.writeAsBytes(png, flush: true);
+      if (!mounted) return;
+
+      if (widget.returnForEditorInsert) {
+        Navigator.of(context).pop<String>(file.path);
+        return;
+      }
+
       final hasBanner = _frameStyle == QrFrameStyle.bannerBottom ||
           _frameStyle == QrFrameStyle.badgeTop;
-      if (!mounted) return;
       ref.read(editorProvider.notifier).startFromPhoto(
             previewPath: file.path,
             fullResPath: file.path,
@@ -734,9 +745,16 @@ class _QrGeneratorScreenState extends ConsumerState<QrGeneratorScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    icon: const Icon(Icons.brush_rounded, size: 17),
+                    icon: Icon(
+                      widget.returnForEditorInsert
+                          ? Icons.add_circle_outline_rounded
+                          : Icons.brush_rounded,
+                      size: 17,
+                    ),
                     label: Text(
-                      isAr ? 'فتح في المحرر' : 'Open in Editor',
+                      widget.returnForEditorInsert
+                          ? (isAr ? 'إضافة للتصميم' : 'Add to Design')
+                          : (isAr ? 'فتح في المحرر' : 'Open in Editor'),
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 12.5,

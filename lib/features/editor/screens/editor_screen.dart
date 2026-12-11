@@ -18,6 +18,7 @@ import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/services/collaboration_service.dart';
 import '../../projects/widgets/share_collaborate_sheet.dart';
+import '../../tools/screens/qr_generator_screen.dart';
 import '../models/background_state.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
@@ -339,6 +340,268 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         );
   }
 
+  /// Opens Pro QR Studio and inserts the created QR code directly onto the current design!
+  Future<void> _insertQrCodeIntoDesign() async {
+    ref.read(editorProvider.notifier).closeTool();
+    if (_sheetOpen) setState(() => _sheetOpen = false);
+    final qrPath = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => const QrGeneratorScreen(returnForEditorInsert: true),
+      ),
+    );
+    if (qrPath == null || !mounted) return;
+    final dim = await ImageHelper.readImageDimensions(qrPath);
+    if (!mounted) return;
+    ref.read(editorProvider.notifier).addMultipleImageLayers([
+      (
+        path: qrPath,
+        pixelW: dim.width,
+        pixelH: dim.height,
+        aspectRatio: dim.aspectRatio,
+      ),
+    ]);
+  }
+
+  /// Picks a photo from gallery, removes its background in Cutout Studio, and inserts
+  /// the transparent cutout directly onto the current design!
+  Future<void> _pickPhotoAndInsertCutout() async {
+    try {
+      final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      final cutoutPath = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => CutoutStudioScreen(imagePath: picked.path),
+        ),
+      );
+      if (cutoutPath == null || !mounted) return;
+      final dim = await ImageHelper.readImageDimensions(cutoutPath);
+      if (!mounted) return;
+      ref.read(editorProvider.notifier).addMultipleImageLayers([
+        (
+          path: cutoutPath,
+          pixelW: dim.width,
+          pixelH: dim.height,
+          aspectRatio: dim.aspectRatio,
+        ),
+      ]);
+    } catch (_) {}
+  }
+
+  /// Unified Editor Bottom-Bar "أدوات" (Tools) Sheet containing QR, HD Enhance,
+  /// Remove BG, Photo Templates, Collage, Draw, Filters & Effects!
+  void _openEditorToolsSheet() {
+    final s = AppStrings.of(context);
+    final isAr = s.isAr;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (_sheetOpen) setState(() => _sheetOpen = false);
+
+    final items = <({
+      String title,
+      String subtitle,
+      IconData icon,
+      List<Color> colors,
+      VoidCallback onTap,
+    })>[
+      (
+        title: isAr ? 'باركود QR' : 'QR Code',
+        subtitle: isAr ? 'إنشاء وإضافة للتصميم' : 'Create & Insert',
+        icon: Icons.qr_code_2_rounded,
+        colors: const [Color(0xFF6D28D9), Color(0xFFEC4899)],
+        onTap: _insertQrCodeIntoDesign,
+      ),
+      (
+        title: isAr ? 'تحسين الجودة HD' : 'HD Upscale',
+        subtitle: isAr ? 'رفع جودة التصميم كله' : 'Enhance Design 4×',
+        icon: Icons.hd_rounded,
+        colors: const [Color(0xFF0EA5E9), Color(0xFF6366F1)],
+        onTap: _enhanceWholeDesign,
+      ),
+      (
+        title: isAr ? 'إزالة الخلفية' : 'Remove BG',
+        subtitle: isAr ? 'تفريغ صورة وإضافتها' : 'AI Cutout Layer',
+        icon: Icons.auto_fix_high_rounded,
+        colors: const [Color(0xFFEC4899), Color(0xFF7C3AED)],
+        onTap: _pickPhotoAndInsertCutout,
+      ),
+      (
+        title: isAr ? 'قوالب صور' : 'Templates',
+        subtitle: isAr ? 'قوالب وتابلوهات' : 'Frame Templates',
+        icon: Icons.dashboard_customize_outlined,
+        colors: const [Color(0xFFF59E0B), Color(0xFFEC4899)],
+        onTap: () => _openGlobalOverlay(EditorTool.templates),
+      ),
+      (
+        title: s.toolCollage,
+        subtitle: isAr ? 'شبكات صور منظّمة' : 'Photo Grids',
+        icon: Icons.grid_view_rounded,
+        colors: const [Color(0xFF9333EA), Color(0xFFC026D3)],
+        onTap: () => _openGlobalOverlay(EditorTool.collage),
+      ),
+      (
+        title: s.toolDraw,
+        subtitle: isAr ? 'فرشاة ورسم حر' : 'Freehand Brush',
+        icon: Icons.brush_outlined,
+        colors: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+        onTap: () => _openGlobalOverlay(EditorTool.draw),
+      ),
+      (
+        title: s.toolFilters,
+        subtitle: isAr ? 'فلاتر ألوان احترافية' : 'Color Filters',
+        icon: Icons.auto_awesome_outlined,
+        colors: const [Color(0xFFE11D48), Color(0xFFF97316)],
+        onTap: () => _openGlobalOverlay(EditorTool.filters),
+      ),
+      (
+        title: s.toolEffects,
+        subtitle: isAr ? 'تأثيرات بصرية وإضاءة' : 'Visual Effects',
+        icon: Icons.blur_on_rounded,
+        colors: const [Color(0xFF2563EB), Color(0xFF7C3AED)],
+        onTap: () => _openGlobalOverlay(EditorTool.effects),
+      ),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          18 + MediaQuery.paddingOf(ctx).bottom,
+        ),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          border: Border(
+            top: BorderSide(color: AppColors.borderSubtle(isDark)),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.borderSubtle(isDark),
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(Icons.handyman_rounded,
+                      size: 18, color: Colors.white),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  isAr ? 'أدوات التصميم' : 'Design Tools',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.textPrimary(isDark),
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.25,
+              ),
+              itemCount: items.length,
+              itemBuilder: (_, i) {
+                final it = items[i];
+                return GestureDetector(
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    it.onTap();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppColors.chipFill(isDark),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: AppColors.borderSubtle(isDark),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: it.colors,
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(it.icon, color: Colors.white, size: 20),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                it.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary(isDark),
+                                ),
+                              ),
+                              Text(
+                                it.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textMuted(isDark),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Captures a fast crisp PNG thumbnail of the clean artboard (without handles).
   Future<Uint8List?> _captureThumbnailBytes() async {
     try {
@@ -657,24 +920,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: _openPixabayElements,
         ),
         BottomBarToolItem(
-          id: 'design_hd_enhance',
-          label: s.isAr ? 'تحسين الجودة' : 'HD Upscale',
-          icon: Icons.hd_rounded,
-          onTap: _enhanceWholeDesign,
-        ),
-        BottomBarToolItem(
-          id: 'collage',
-          label: s.toolCollage,
-          icon: Icons.grid_view_rounded,
-          active: activeTool == EditorTool.collage,
-          onTap: () => _openGlobalOverlay(EditorTool.collage),
-        ),
-        BottomBarToolItem(
-          id: 'photo_templates',
-          label: s.isAr ? 'قوالب صور' : 'Templates',
-          icon: Icons.dashboard_customize_outlined,
-          active: activeTool == EditorTool.templates,
-          onTap: () => _openGlobalOverlay(EditorTool.templates),
+          id: 'editor_tools_hub',
+          label: s.isAr ? 'أدوات' : 'Tools',
+          icon: Icons.handyman_rounded,
+          active: activeTool == EditorTool.collage ||
+              activeTool == EditorTool.templates ||
+              activeTool == EditorTool.draw ||
+              activeTool == EditorTool.filters ||
+              activeTool == EditorTool.effects,
+          onTap: _openEditorToolsSheet,
         ),
         BottomBarToolItem(
           id: 'favorites_lib',
@@ -705,27 +959,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           icon: Icons.emoji_emotions_outlined,
           active: activeTool == EditorTool.stickers,
           onTap: () => _openGlobalOverlay(EditorTool.stickers),
-        ),
-        BottomBarToolItem(
-          id: 'draw',
-          label: s.toolDraw,
-          icon: Icons.brush_outlined,
-          active: activeTool == EditorTool.draw,
-          onTap: () => _openGlobalOverlay(EditorTool.draw),
-        ),
-        BottomBarToolItem(
-          id: 'filters',
-          label: s.toolFilters,
-          icon: Icons.auto_awesome_outlined,
-          active: activeTool == EditorTool.filters,
-          onTap: () => _openGlobalOverlay(EditorTool.filters),
-        ),
-        BottomBarToolItem(
-          id: 'effects',
-          label: s.toolEffects,
-          icon: Icons.blur_on_rounded,
-          active: activeTool == EditorTool.effects,
-          onTap: () => _openGlobalOverlay(EditorTool.effects),
         ),
         BottomBarToolItem(
           id: 'layers',
