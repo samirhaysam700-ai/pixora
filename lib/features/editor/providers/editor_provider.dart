@@ -586,6 +586,73 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _commit('Add Blank Page', _loadPageIntoState(state, updated, insertIdx));
   }
 
+  /// Applies an AI-enhanced / upscaled full-design image either as a new page
+  /// (preserving original editable layers) or directly onto the current page (undoable!).
+  void applyEnhancedWholePage(
+    String enhancedPath, {
+    required double aspectRatio,
+    required bool asNewPage,
+    String? pageName,
+  }) {
+    const double refW = 360.0;
+    final double canvasAspect = state.canvasWidth / math.max(1, state.canvasHeight);
+    final double refH = refW / canvasAspect;
+    final enhancedLayer = EditorLayer(
+      id: const Uuid().v4(),
+      name: pageName ?? 'Enhanced HD Design',
+      type: LayerType.image,
+      imagePath: enhancedPath,
+      fullResImagePath: enhancedPath,
+      imageAspectRatio: aspectRatio,
+      x: 0.5,
+      y: 0.5,
+      width: refW,
+      height: refH,
+      cornerRadius: 0,
+    );
+
+    final pages = state.resolvedPages;
+    if (asNewPage) {
+      final newPage = EditorPage(
+        id: const Uuid().v4(),
+        name: pageName ?? 'HD ${pages.length + 1}',
+        background: const BackgroundState(
+          type: BackgroundType.solid,
+          solidColor: 0xFFFFFFFF,
+        ),
+        layers: [enhancedLayer],
+      );
+      final insertIdx = (state.currentPageIndex + 1).clamp(0, pages.length);
+      final updated = [...pages]..insert(insertIdx, newPage);
+      _commit(
+        'Enhance Whole Design (New Page)',
+        _loadPageIntoState(state, updated, insertIdx),
+      );
+      return;
+    }
+
+    final safeIdx = state.currentPageIndex.clamp(0, pages.length - 1);
+    final replacedPage = pages[safeIdx].copyWith(
+      clearBaseImage: true,
+      background: const BackgroundState(
+        type: BackgroundType.solid,
+        solidColor: 0xFFFFFFFF,
+      ),
+      adjustments: const AdjustmentState(),
+      activeFilterId: 'original',
+      filterIntensity: 1.0,
+      effects: const EffectState(),
+      layers: [enhancedLayer],
+      strokes: const [],
+      clearCollageLayout: true,
+    );
+    final updated = [...pages]..[safeIdx] = replacedPage;
+    _commit(
+      'Enhance Whole Design',
+      _loadPageIntoState(state, updated, safeIdx),
+    );
+  }
+
   void addCollagePage(
     CollageLayout layout, {
     double spacing = 8.0,

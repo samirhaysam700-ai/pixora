@@ -18,10 +18,11 @@ import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/services/collaboration_service.dart';
 import '../../projects/widgets/share_collaborate_sheet.dart';
-import '../../tools/widgets/warda_quick_tools_sheet.dart';
+import '../models/background_state.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../providers/editor_provider.dart';
+import '../services/export_service.dart';
 import '../services/google_fonts_library_service.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/export_sheet.dart';
@@ -211,43 +212,131 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     notifier.startInlineTextEdit(selected.id);
   }
 
-  Future<void> _openQuickToolsForProject() async {
-    final state = ref.read(editorProvider);
-    final selected = state.selectedLayer;
-    String? targetPath;
-    String targetTitle = state.projectName;
+  /// Renders the ENTIRE current design page cleanly at high resolution and opens
+  /// the AI Super-Resolution / HD Quality Enhancer Studio (`Real-ESRGAN 4×`,
+  /// `RealPLKSR 2×`, `GPEN Face Restore`, Instant 2× HD + 0–100% Strength slider).
+  Future<void> _enhanceWholeDesign() async {
+    final notifier = ref.read(editorProvider.notifier);
+    final s = AppStrings.of(context);
+    FocusScope.of(context).unfocus();
+    if (ref.read(editorProvider).editingTextLayerId != null) {
+      notifier.finishInlineTextEdit(removeIfEmpty: false);
+    }
+    notifier.exitInnerCrop();
+    notifier.closeTool();
+    if (ref.read(editorProvider).selectedLayerId != null) {
+      notifier.selectLayer(null);
+    }
+    if (_sheetOpen) {
+      setState(() => _sheetOpen = false);
+    }
 
-    // If an image layer is selected (or base image exists), run quick tools on that original photo!
-    if (selected != null && selected.type == LayerType.image) {
-      final candidate = selected.fullResImagePath ?? selected.imagePath;
-      if (candidate != null && File(candidate).existsSync()) {
-        targetPath = candidate;
-        targetTitle = selected.name;
-      }
-    }
-    if (targetPath == null &&
-        state.baseFullResPath != null &&
-        File(state.baseFullResPath!).existsSync()) {
-      targetPath = state.baseFullResPath;
-    }
-    // Otherwise snapshot the current canvas cleanly into a temp PNG so Quick Tools work on ANY project!
-    if (targetPath == null) {
-      final bytes = await _captureThumbnailBytes();
-      if (bytes != null) {
-        final tmp = await getTemporaryDirectory();
-        final snap = File(
-          '${tmp.path}/warda_quick_snap_${DateTime.now().millisecondsSinceEpoch}.png',
-        );
-        await snap.writeAsBytes(bytes, flush: true);
-        targetPath = snap.path;
-      }
-    }
-    if (targetPath == null || !mounted) return;
-    await showWardaQuickToolsForImage(
-      context,
-      imagePath: targetPath,
-      title: targetTitle,
+    // Wait a frame so selection outlines/handles disappear cleanly before capture
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted) return;
+
+    final state = ref.read(editorProvider);
+    final bytes = await ExportService.captureCleanPng(
+      boundaryKey: _exportKey,
+      options: ExportOptions(
+        format: ExportFormat.png,
+        quality: 100,
+        scaleMultiplier: 1,
+        transparentBackground: state.background.type == BackgroundType.transparent,
+      ),
+      designWidth: state.canvasWidth,
+      designHeight: state.canvasHeight,
     );
+    if (bytes == null || !mounted) return;
+
+    final tmp = await getTemporaryDirectory();
+    final snap = File(
+      '${tmp.path}/warda_whole_design_${DateTime.now().millisecondsSinceEpoch}.png',
+    );
+    await snap.writeAsBytes(bytes, flush: true);
+    if (!mounted) return;
+
+    final enhancedPath = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => PhotoEnhancerStudioScreen(imagePath: snap.path),
+      ),
+    );
+    if (enhancedPath == null || !mounted) return;
+
+    final ratio = await ImageHelper.readAspectRatio(enhancedPath);
+    if (!mounted) return;
+
+    // Ask cleanly whether to add as a new HD page (keeps editable layers!) or replace current page
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.cardSurface(isDark),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.borderSubtle(isDark),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                s.isAr
+                    ? 'كيف تريد تطبيق التصميم المحسّن HD؟'
+                    : 'How to apply the enhanced HD design?',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary(isDark),
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'new_page'),
+                icon: const Icon(Icons.note_add_rounded, size: 19),
+                label: Text(
+                  s.isAr
+                      ? 'إضافة كصفحة محسّنة جديدة (يحفظ الطبقات الأصلية)'
+                      : 'Add as new HD page (keeps original layers)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'replace'),
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 19),
+                label: Text(
+                  s.isAr
+                      ? 'تطبيق على الصفحة الحالية (قابل للتراجع)'
+                      : 'Apply to current page (undoable)',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (choice == null || !mounted) return;
+    ref.read(editorProvider.notifier).applyEnhancedWholePage(
+          enhancedPath,
+          aspectRatio: ratio,
+          asNewPage: choice == 'new_page',
+          pageName: s.isAr ? 'تصميم محسّن HD' : 'Enhanced HD',
+        );
   }
 
   /// Captures a fast crisp PNG thumbnail of the clean artboard (without handles).
@@ -566,6 +655,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           icon: Icons.category_outlined,
           active: activeTool == EditorTool.shapes,
           onTap: _openPixabayElements,
+        ),
+        BottomBarToolItem(
+          id: 'design_hd_enhance',
+          label: s.isAr ? 'تحسين الجودة' : 'HD Upscale',
+          icon: Icons.hd_rounded,
+          onTap: _enhanceWholeDesign,
         ),
         BottomBarToolItem(
           id: 'collage',
@@ -1228,17 +1323,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           ],
                         ),
                         onPressed: _openCollabShareSheet,
-                      ),
-                      // Quick Tools (Convert / Compress / 4x6 / Scanner / PDF)
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: s.isAr ? 'أدوات سريعة' : 'Quick Tools',
-                        icon: const Icon(
-                          Icons.bolt_rounded,
-                          size: 21,
-                          color: Colors.white,
-                        ),
-                        onPressed: _openQuickToolsForProject,
                       ),
                       // Clean Canva-style Export / Download button
                       IconButton(
