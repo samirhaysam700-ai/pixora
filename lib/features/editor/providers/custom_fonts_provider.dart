@@ -6,6 +6,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../auth/providers/auth_provider.dart';
+import '../../auth/services/account_data_cloud_sync.dart';
+import '../../projects/data/atomic_project_storage.dart';
+
 /// Metadata for a permanently imported user TTF / OTF custom font.
 class CustomFontAsset {
   final String id;
@@ -40,22 +44,36 @@ class CustomFontAsset {
       );
 }
 
-/// Manages permanent user-imported TTF / OTF fonts:
-/// - Copies each font file into `<appDocDir>/warda_custom_fonts/`
-/// - Registers it natively into Flutter via [FontLoader] both on import AND at startup
-/// - Tracks [loadedFamilies] so [resolvePixoraFont] renders custom fonts natively!
+/// Manages permanent user-imported TTF / OTF fonts, strictly isolated per account
+/// AND synced to Firebase so custom fonts follow you to every device!
 class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
   static const String boxName = 'warda_custom_fonts';
 
   /// Global fast-lookup set of all custom font family names registered via FontLoader.
   static final Set<String> loadedFamilies = <String>{};
 
-  CustomFontsNotifier() : super(const []) {
+  final Ref _ref;
+  String _scope;
+
+  CustomFontsNotifier(this._ref)
+      : _scope = AtomicProjectStorage.scopeForUid(_ref.read(authProvider).uid),
+        super(const []) {
     _loadFromBox();
+    _ref.listen<String?>(
+      authProvider.select((a) => a.uid),
+      (prevUid, nextUid) {
+        if (prevUid != nextUid) {
+          _scope = AtomicProjectStorage.scopeForUid(nextUid);
+          _loadFromBox();
+        }
+      },
+    );
   }
 
   Box<String>? get _box =>
       Hive.isBoxOpen(boxName) ? Hive.box<String>(boxName) : null;
+
+  String _scopedKey(String id) => '$_scope::$id';
 
   /// Called once in `main()` right after Hive opens so every imported font is
   /// ready before any saved project renders.
@@ -66,12 +84,12 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
       try {
         final item = CustomFontAsset.fromJson(
             jsonDecode(raw) as Map<String, dynamic>);
-        await _registerWithEngine(item.familyName, item.filePath);
+        await registerWithEngine(item.familyName, item.filePath);
       } catch (_) {}
     }
   }
 
-  static Future<bool> _registerWithEngine(
+  static Future<bool> registerWithEngine(
       String familyName, String filePath) async {
     try {
       final f = File(filePath);
@@ -91,15 +109,39 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
   void _loadFromBox() {
     final box = _box;
     if (box == null) return;
+    final loadScope = _scope;
+
+    // One-time safe migration of pre-v2.34 un-scoped custom fonts into active scope
+    final legacyKeys = box.keys
+        .whereType<String>()
+        .where((k) => !k.contains('::'))
+        .toList();
+    if (legacyKeys.isNotEmpty) {
+      for (final k in legacyKeys) {
+        final raw = box.get(k);
+        if (raw != null) {
+          final nextKey = '$loadScope::$k';
+          if (!box.containsKey(nextKey)) {
+            box.put(nextKey, raw);
+          }
+        }
+        box.delete(k);
+      }
+    }
+
+    final prefix = '$loadScope::';
     final list = <CustomFontAsset>[];
-    for (final raw in box.values) {
+    for (final key in box.keys) {
+      if (key is! String || !key.startsWith(prefix)) continue;
+      final raw = box.get(key);
+      if (raw == null) continue;
       try {
         final item = CustomFontAsset.fromJson(
             jsonDecode(raw) as Map<String, dynamic>);
         if (File(item.filePath).existsSync()) {
           list.add(item);
           if (!loadedFamilies.contains(item.familyName)) {
-            _registerWithEngine(item.familyName, item.filePath);
+            registerWithEngine(item.familyName, item.filePath);
           }
         }
       } catch (_) {}
@@ -111,8 +153,9 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
   /// Imports one or more `.ttf` / `.otf` files permanently and loads them immediately.
   Future<List<CustomFontAsset>> importFontFiles(List<String> sourcePaths) async {
     if (sourcePaths.isEmpty) return const [];
+    final sc = _scope;
     final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/warda_custom_fonts');
+    final dir = Directory('${docs.path}/warda_custom_fonts/$sc');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
@@ -142,7 +185,7 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
         final destPath = '${dir.path}/$id.$ext';
         await srcFile.copy(destPath);
 
-        final ok = await _registerWithEngine(familyName, destPath);
+        final ok = await registerWithEngine(familyName, destPath);
         if (!ok) {
           try {
             await File(destPath).delete();
@@ -157,12 +200,13 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
           filePath: destPath,
           createdAt: DateTime.now(),
         );
-        await box?.put(id, jsonEncode(asset.toJson()));
+        await box?.put('$sc::$id', jsonEncode(asset.toJson()));
         added.add(asset);
+        AccountDataCloudSync.uploadCustomFontInBackground(_ref, asset);
       } catch (_) {}
     }
 
-    if (added.isNotEmpty) {
+    if (added.isNotEmpty && mounted && _scope == sc) {
       state = [...added, ...state];
     }
     return added;
@@ -176,12 +220,40 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
         if (await file.exists()) await file.delete();
       } catch (_) {}
     }
-    await _box?.delete(id);
+    await _box?.delete(_scopedKey(id));
     state = state.where((f) => f.id != id).toList();
+    AccountDataCloudSync.deleteCustomFontInBackground(_ref, id);
+  }
+
+  /// Registers and saves custom fonts restored from Firebase for [expectedScope].
+  Future<void> mergeFromCloud(
+    List<CustomFontAsset> cloudFonts, {
+    required String expectedScope,
+  }) async {
+    if (cloudFonts.isEmpty || _scope != expectedScope) return;
+    final box = _box;
+    final existingIds = {for (final f in state) f.id};
+    final added = <CustomFontAsset>[];
+
+    for (final cf in cloudFonts) {
+      if (_scope != expectedScope) return;
+      if (existingIds.contains(cf.id)) continue;
+      final ok = await registerWithEngine(cf.familyName, cf.filePath);
+      if (ok) {
+        await box?.put('$expectedScope::${cf.id}', jsonEncode(cf.toJson()));
+        added.add(cf);
+        existingIds.add(cf.id);
+      }
+    }
+    if (added.isNotEmpty && mounted && _scope == expectedScope) {
+      final merged = [...added, ...state]
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      state = merged;
+    }
   }
 }
 
 final customFontsProvider =
     StateNotifierProvider<CustomFontsNotifier, List<CustomFontAsset>>(
-  (_) => CustomFontsNotifier(),
+  (ref) => CustomFontsNotifier(ref),
 );

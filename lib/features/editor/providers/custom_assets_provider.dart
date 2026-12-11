@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/utils/image_helper.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/services/account_data_cloud_sync.dart';
 import '../../projects/data/atomic_project_storage.dart';
 import '../../templates/models/template_model.dart';
 import '../models/editor_layer.dart';
@@ -317,6 +318,9 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
 
     if (added.isNotEmpty) {
       state = state.copyWith(elements: [...added, ...state.elements]);
+      for (final a in added) {
+        AccountDataCloudSync.uploadCustomElementInBackground(_ref, a);
+      }
     }
     return added;
   }
@@ -333,6 +337,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     state = state.copyWith(
       elements: state.elements.where((e) => e.id != id).toList(),
     );
+    AccountDataCloudSync.deleteCustomLibraryItemInBackground(_ref, 'img_$id');
   }
 
   Future<SavedTextAsset> saveTextFromLayer(EditorLayer layer) async {
@@ -354,6 +359,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     );
     await _box?.put(_scopedKey('txt_$id'), jsonEncode(asset.toJson()));
     state = state.copyWith(texts: [asset, ...state.texts]);
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
     return asset;
   }
 
@@ -380,6 +386,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     state = state.copyWith(
       texts: state.texts.where((t) => t.id != id).toList(),
     );
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
   }
 
   // ==================== UNIVERSAL CANVAS ELEMENT FAVORITES ====================
@@ -470,6 +477,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     );
     await _box?.put(_scopedKey('fav_$id'), jsonEncode(item.toJson()));
     state = state.copyWith(favorites: [item, ...state.favorites]);
+    AccountDataCloudSync.uploadCanvasFavoriteInBackground(_ref, item);
     return item;
   }
 
@@ -489,6 +497,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     state = state.copyWith(
       favorites: state.favorites.where((f) => f.id != id).toList(),
     );
+    AccountDataCloudSync.deleteCustomLibraryItemInBackground(_ref, 'fav_$id');
   }
 
   // ==================== SAVED CUSTOM / CLONED TEMPLATES («قوالبي ★») ====================
@@ -503,6 +512,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     await _box?.put(_scopedKey('tpl_$id'), jsonEncode(entry.toJson()));
     final filtered = state.customTemplates.where((t) => t.id != id).toList();
     state = state.copyWith(customTemplates: [entry, ...filtered]);
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
     return entry;
   }
 
@@ -512,6 +522,78 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
       customTemplates:
           state.customTemplates.where((t) => t.id != id).toList(),
     );
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
+  }
+
+  /// Merges texts, templates, custom elements, and canvas favorites restored from Firebase.
+  Future<void> mergeFromCloud({
+    required String expectedScope,
+    List<SavedTextAsset> cloudTexts = const [],
+    List<SavedCustomTemplate> cloudTemplates = const [],
+    List<CustomElementAsset> cloudElements = const [],
+    List<FavoriteCanvasItem> cloudFavorites = const [],
+  }) async {
+    if (_scope != expectedScope) return;
+    final box = _box;
+
+    final nextTexts = [...state.texts];
+    final textIds = {for (final t in nextTexts) t.id};
+    bool textsChanged = false;
+    for (final ct in cloudTexts) {
+      if (textIds.add(ct.id)) {
+        await box?.put('$expectedScope::txt_${ct.id}', jsonEncode(ct.toJson()));
+        nextTexts.add(ct);
+        textsChanged = true;
+      }
+    }
+
+    final nextTemplates = [...state.customTemplates];
+    final tplIds = {for (final t in nextTemplates) t.id};
+    bool tplChanged = false;
+    for (final ct in cloudTemplates) {
+      if (tplIds.add(ct.id)) {
+        await box?.put('$expectedScope::tpl_${ct.id}', jsonEncode(ct.toJson()));
+        nextTemplates.add(ct);
+        tplChanged = true;
+      }
+    }
+
+    final nextElements = [...state.elements];
+    final elemIds = {for (final e in nextElements) e.id};
+    bool elemChanged = false;
+    for (final ce in cloudElements) {
+      if (elemIds.add(ce.id) && File(ce.filePath).existsSync()) {
+        await box?.put('$expectedScope::img_${ce.id}', jsonEncode(ce.toJson()));
+        nextElements.add(ce);
+        elemChanged = true;
+      }
+    }
+
+    final nextFavs = [...state.favorites];
+    final favIds = {for (final f in nextFavs) f.id};
+    bool favChanged = false;
+    for (final cf in cloudFavorites) {
+      if (favIds.add(cf.id)) {
+        await box?.put('$expectedScope::fav_${cf.id}', jsonEncode(cf.toJson()));
+        nextFavs.add(cf);
+        favChanged = true;
+      }
+    }
+
+    if ((textsChanged || tplChanged || elemChanged || favChanged) &&
+        mounted &&
+        _scope == expectedScope) {
+      nextTexts.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      nextTemplates.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      nextElements.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      nextFavs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      state = CustomAssetsState(
+        elements: nextElements,
+        texts: nextTexts,
+        favorites: nextFavs,
+        customTemplates: nextTemplates,
+      );
+    }
   }
 }
 

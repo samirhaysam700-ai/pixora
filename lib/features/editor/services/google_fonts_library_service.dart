@@ -6,6 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../auth/providers/auth_provider.dart';
+import '../../auth/services/account_data_cloud_sync.dart';
+import '../../projects/data/atomic_project_storage.dart';
 import '../providers/custom_fonts_provider.dart';
 
 /// Metadata for a font in the Google Fonts library (1,900+ Arabic & Latin fonts).
@@ -494,13 +497,16 @@ class GoogleFontsLibraryService {
 
 /// Riverpod notifier tracking downloaded offline Google Font families so UI badges update live!
 class DownloadedGoogleFontsNotifier extends StateNotifier<Set<String>> {
-  DownloadedGoogleFontsNotifier()
+  final Ref _ref;
+
+  DownloadedGoogleFontsNotifier(this._ref)
       : super(Set<String>.from(GoogleFontsLibraryService.downloadedFamilies));
 
   Future<bool> ensureDownloaded(String family) async {
     final ok = await GoogleFontsLibraryService.downloadAndLoadFont(family);
     if (ok && !state.contains(family)) {
       state = {...state, family};
+      AccountDataCloudSync.scheduleWorkspaceSync(_ref);
     }
     return ok;
   }
@@ -510,32 +516,71 @@ class DownloadedGoogleFontsNotifier extends StateNotifier<Set<String>> {
     if (state.contains(family)) {
       final next = Set<String>.from(state)..remove(family);
       state = next;
+      AccountDataCloudSync.scheduleWorkspaceSync(_ref);
     }
   }
 
   void syncFromDisk() {
     state = Set<String>.from(GoogleFontsLibraryService.downloadedFamilies);
   }
+
+  /// Restores downloaded Google Fonts from cloud onto a new device cleanly.
+  Future<void> ensureCloudFontsDownloaded(List<String> families) async {
+    for (final fam in families) {
+      if (state.contains(fam)) continue;
+      final ok = await GoogleFontsLibraryService.downloadAndLoadFont(fam);
+      if (ok && mounted) {
+        state = {...state, fam};
+      }
+    }
+  }
 }
 
 final downloadedGoogleFontsProvider =
     StateNotifierProvider<DownloadedGoogleFontsNotifier, Set<String>>(
-  (_) => DownloadedGoogleFontsNotifier(),
+  (ref) => DownloadedGoogleFontsNotifier(ref),
 );
 
-/// Persists and exposes Most-Recently-Used (MRU) font families across restarts
-/// so the latest font used by the user is ALWAYS at index 0 (very top of every font list!).
+/// Persists and exposes Most-Recently-Used (MRU) font families across restarts,
+/// strictly isolated per account and synced to Firebase!
 class RecentUsedFontsNotifier extends StateNotifier<List<String>> {
   static const String _settingsBoxName = 'pixora_settings';
   static const String _storageKey = 'recent_used_fonts';
   static const int _maxRecent = 60;
 
-  RecentUsedFontsNotifier() : super(_loadInitial());
+  final Ref _ref;
+  String _scope;
 
-  static List<String> _loadInitial() {
+  RecentUsedFontsNotifier(this._ref)
+      : _scope = AtomicProjectStorage.scopeForUid(_ref.read(authProvider).uid),
+        super(const []) {
+    state = _loadForScope(_scope);
+    _ref.listen<String?>(
+      authProvider.select((a) => a.uid),
+      (prevUid, nextUid) {
+        if (prevUid != nextUid) {
+          _scope = AtomicProjectStorage.scopeForUid(nextUid);
+          state = _loadForScope(_scope);
+        }
+      },
+    );
+  }
+
+  static String _scopedKey(String scope) => '$scope::$_storageKey';
+
+  static List<String> _loadForScope(String scope) {
     try {
       if (!Hive.isBoxOpen(_settingsBoxName)) return const [];
-      final raw = Hive.box(_settingsBoxName).get(_storageKey);
+      final box = Hive.box(_settingsBoxName);
+      if (box.containsKey(_storageKey)) {
+        final legacy = box.get(_storageKey);
+        final sk = _scopedKey(scope);
+        if (legacy != null && !box.containsKey(sk)) {
+          box.put(sk, legacy);
+        }
+        box.delete(_storageKey);
+      }
+      final raw = box.get(_scopedKey(scope));
       if (raw is List) {
         final out = <String>[];
         final seen = <String>{};
@@ -554,6 +599,7 @@ class RecentUsedFontsNotifier extends StateNotifier<List<String>> {
   Future<void> recordUsed(String family) async {
     final clean = family.trim();
     if (clean.isEmpty) return;
+    final sc = _scope;
     final lower = clean.toLowerCase();
     final next = <String>[
       clean,
@@ -568,11 +614,13 @@ class RecentUsedFontsNotifier extends StateNotifier<List<String>> {
       final box = Hive.isBoxOpen(_settingsBoxName)
           ? Hive.box(_settingsBoxName)
           : await Hive.openBox(_settingsBoxName);
-      await box.put(_storageKey, next);
+      await box.put(_scopedKey(sc), next);
     } catch (_) {}
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
   }
 
   Future<void> removeFont(String family) async {
+    final sc = _scope;
     final lower = family.trim().toLowerCase();
     if (lower.isEmpty) return;
     final next = state.where((f) => f.toLowerCase() != lower).toList();
@@ -580,13 +628,41 @@ class RecentUsedFontsNotifier extends StateNotifier<List<String>> {
     state = next;
     try {
       if (Hive.isBoxOpen(_settingsBoxName)) {
-        await Hive.box(_settingsBoxName).put(_storageKey, next);
+        await Hive.box(_settingsBoxName).put(_scopedKey(sc), next);
       }
     } catch (_) {}
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
+  }
+
+  Future<void> mergeFromCloud(
+    List<String> cloudFonts, {
+    required String expectedScope,
+  }) async {
+    if (cloudFonts.isEmpty || _scope != expectedScope) return;
+    final seen = <String>{for (final f in state) f.toLowerCase()};
+    final merged = <String>[...state];
+    bool changed = false;
+    for (final fam in cloudFonts) {
+      final clean = fam.trim();
+      if (clean.isNotEmpty && seen.add(clean.toLowerCase())) {
+        merged.add(clean);
+        changed = true;
+      }
+    }
+    if (changed && mounted && _scope == expectedScope) {
+      final capped = merged.take(_maxRecent).toList();
+      state = capped;
+      try {
+        if (Hive.isBoxOpen(_settingsBoxName)) {
+          await Hive.box(_settingsBoxName)
+              .put(_scopedKey(expectedScope), capped);
+        }
+      } catch (_) {}
+    }
   }
 }
 
 final recentUsedFontsProvider =
     StateNotifierProvider<RecentUsedFontsNotifier, List<String>>(
-  (_) => RecentUsedFontsNotifier(),
+  (ref) => RecentUsedFontsNotifier(ref),
 );

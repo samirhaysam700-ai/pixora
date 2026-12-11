@@ -1,9 +1,11 @@
 ### بالعربية
-- **عزل كامل لمشاريعك وكل شغلك لكل حساب مستقل مثل كانفا**:
-  - لكل حساب (Gmail أو بريد إلكتروني) مساحة عمل معزولة تماماً تشمل **مشاريعك، الفلاتر المخصصة، مكتبتي ★، القوالب المخصصة، والمفضلة**
-  - عند تسجيل الخروج تختفي مشاريع وبيانات الحساب فوراً وتظل محفوظة بأمان على حسابك السحابي، وعند تسجيل الدخول بحساب آخر تظهر بيانات ومشاريع الحساب الجديد فقط (أو مساحة فارغة تماماً إذا كان حساباً جديداً بدون مشاريع)، وعند العودة لحسابك الأول يعود كل شغلك فوراً
+- **مزامنة سحابية شاملة لكل استخدامك وبيانات حسابك عبر جميع الأجهزة**:
+  - حفظ ومزامنة **سجل البحث** و**العناصر المستخدمة** و**المفضلة** في **Pinterest و Picsart و Pixabay** مع حسابك (مما يحافظ أيضاً على الاقتراحات الذكية الخاصة بذوقك تلقائياً)
+  - حفظ ومزامنة **الخطوط المستوردة (`.ttf` / `.otf`)** و**الخطوط المستخدمة مؤخراً** و**خطوط Google المحمّلة**، بالإضافة إلى **الفلاتر المخصصة** و**مكتبتي ★** (العناصر المستوردة، النصوص المحفوظة، القوالب المخصصة، ومفضلة اللوحة)
+  - كل هذه البيانات معزولة تماماً لكل حساب، وتُستعاد تلقائياً بالكامل بمجرد تسجيل الدخول بحسابك على أي جهاز آخر
 
 ### English
-- **Canva-Style Complete Per-Account Workspace Isolation**:
-  - Every account (Gmail or Email) now has a fully isolated workspace covering **projects, custom filters, custom library assets, custom templates, and favorites**
-  - Signing out immediately hides that account's work while keeping it safely stored in the cloud; signing into another account displays only that account's own projects and data (or a clean empty workspace if brand new)
+- **Complete Cross-Device Cloud Sync for All Account Data & History**:
+  - Two-way Firebase sync for **search history**, **used items**, and **favorites** across **Pinterest, Picsart, and Pixabay** (preserving your personalized smart suggestions across devices)
+  - Full cloud backup & restore for **imported custom fonts (`.ttf` / `.otf`)**, **recently used fonts**, **downloaded Google Fonts**, **custom filters**, and **My Library ★** (imported elements, saved styled texts, custom templates, and canvas favorites)
+  - Strictly isolated per account so signing into your account on another phone restores your entire studio automatically

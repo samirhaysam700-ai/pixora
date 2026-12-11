@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/services/firebase_bootstrap.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/services/account_data_cloud_sync.dart';
 import '../models/project_model.dart';
 import '../providers/projects_provider.dart';
 
@@ -571,6 +572,7 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
       if (nextUid != prevUid) {
         // Invalidate any in-flight sync and cancel pending uploads from previous account!
         _syncEpoch++;
+        AccountDataCloudSync.cancelPending();
         for (final t in _debounceTimers.values) {
           t.cancel();
         }
@@ -649,6 +651,16 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
           syncedIds.add(p.id);
         }
       }
+
+      if (!stillValid()) return false;
+
+      // 3. Sync ALL personal account data (search history, used history, favorites,
+      //    custom & recent fonts, custom filters, custom elements/texts/templates/favorites)
+      await AccountDataCloudSync.syncAllAccountData(
+        _ref,
+        uid,
+        isStillValid: stillValid,
+      );
 
       if (!stillValid()) return false;
       state = state.copyWith(

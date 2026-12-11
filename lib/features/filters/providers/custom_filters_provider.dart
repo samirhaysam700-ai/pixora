@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../auth/services/account_data_cloud_sync.dart';
 import '../../projects/data/atomic_project_storage.dart';
 import '../models/pixora_filter.dart';
 
@@ -64,6 +65,7 @@ class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
       Hive.box<String>(_boxName)
           .put('$_scope::${filter.id}', jsonEncode(filter.toJson()));
     }
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
     return filter;
   }
 
@@ -71,6 +73,26 @@ class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
     state = state.where((f) => f.id != id).toList();
     if (Hive.isBoxOpen(_boxName)) {
       Hive.box<String>(_boxName).delete('$_scope::$id');
+    }
+    AccountDataCloudSync.scheduleWorkspaceSync(_ref);
+  }
+
+  Future<void> mergeFromCloud(
+    List<PixoraFilter> cloudFilters, {
+    required String expectedScope,
+  }) async {
+    if (cloudFilters.isEmpty || _scope != expectedScope) return;
+    final existingIds = {for (final f in state) f.id};
+    final added = <PixoraFilter>[];
+    final box = Hive.isBoxOpen(_boxName) ? Hive.box<String>(_boxName) : null;
+    for (final cf in cloudFilters) {
+      if (existingIds.contains(cf.id)) continue;
+      await box?.put('$expectedScope::${cf.id}', jsonEncode(cf.toJson()));
+      added.add(cf);
+      existingIds.add(cf.id);
+    }
+    if (added.isNotEmpty && mounted && _scope == expectedScope) {
+      state = [...added, ...state];
     }
   }
 }
