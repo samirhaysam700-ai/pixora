@@ -2,12 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/editor/providers/editor_provider.dart';
+import '../../features/editor/screens/cutout_studio_screen.dart';
+import '../../features/editor/screens/editor_screen.dart';
+import '../../features/editor/screens/photo_enhancer_studio_screen.dart';
 import '../../features/pdf/screens/pdf_reader_screen.dart';
 import '../../features/projects/services/project_share_service.dart';
+import '../../features/tools/screens/id_card_scanner_screen.dart';
+import '../utils/image_helper.dart';
 
-/// Listens to Android `ACTION_VIEW` & `ACTION_SEND` intents forwarded from `MainActivity.kt`
-/// so tapping any `.pdf` or `.warda` file anywhere on the phone (WhatsApp, Files, Chrome...)
-/// opens it directly inside **warda editor**!
+/// Listens to Android `ACTION_VIEW`, `ACTION_SEND`, and `QuickShareActivity` deep-link
+/// intents forwarded from `MainActivity.kt` so shared photos, PDFs, and `.warda` files
+/// launch directly into the exact **warda editor** studio requested!
 class IncomingFileService {
   IncomingFileService._();
 
@@ -16,8 +22,6 @@ class IncomingFileService {
   static BuildContext? _activeContext;
   static WidgetRef? _activeRef;
 
-  /// Attaches live listener and returns `true` if the app was launched directly
-  /// by opening an external `.pdf` or `.warda` file!
   static Future<bool> attachAndCheckInitial(
     BuildContext context,
     WidgetRef ref,
@@ -57,17 +61,154 @@ class IncomingFileService {
     WidgetRef ref,
     Map<String, dynamic> payload,
   ) async {
+    final action = (payload['action'] as String?)?.trim().toLowerCase() ?? '';
     final path = (payload['path'] as String?)?.trim() ?? '';
     final name = (payload['name'] as String?)?.trim();
     final kind = (payload['kind'] as String?)?.trim().toLowerCase() ?? '';
-    if (path.isEmpty || !context.mounted) return;
+    final rawPaths = payload['paths'];
+    final paths = <String>[
+      if (rawPaths is List)
+        ...rawPaths.map((e) => e.toString().trim()).where((s) => s.isNotEmpty),
+      if (path.isNotEmpty) path,
+    ].toSet().toList();
 
-    if (kind == 'pdf' || path.toLowerCase().endsWith('.pdf')) {
+    if (paths.isEmpty || !context.mounted) return;
+    final firstPath = paths.first;
+
+    // 1. Open image(s) straight inside warda editor canvas!
+    if (action == 'open_editor') {
+      final dim = await ImageHelper.readImageDimensions(firstPath);
+      if (!context.mounted) return;
+      final notifier = ref.read(editorProvider.notifier);
+      if (paths.length == 1) {
+        notifier.startFromPhoto(
+          previewPath: firstPath,
+          fullResPath: firstPath,
+          name: name ?? 'Shared Photo',
+          width: dim.width,
+          height: dim.height,
+        );
+      } else {
+        notifier.startBlank(
+          name: 'Shared Photos (${paths.length})',
+          width: 2480,
+          height: 3508,
+        );
+        final items = <({
+          String path,
+          int pixelW,
+          int pixelH,
+          double aspectRatio,
+        })>[];
+        for (final p in paths) {
+          final d = await ImageHelper.readImageDimensions(p);
+          items.add((
+            path: p,
+            pixelW: d.width,
+            pixelH: d.height,
+            aspectRatio: d.aspectRatio,
+          ));
+        }
+        notifier.addMultipleImageLayers(items);
+      }
+      if (context.mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EditorScreen()),
+        );
+      }
+      return;
+    }
+
+    // 2. Open directly in CamScanner Document & Card Scanner
+    if (action == 'open_scanner') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => IdCardScannerScreen(
+            initialImagePath: firstPath,
+            initialPresetIndex: 0,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 3. Open directly in Personal 4x6 cm ID Photo Maker
+    if (action == 'open_4x6') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => IdCardScannerScreen(
+            initialImagePath: firstPath,
+            initialPresetIndex: 2,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 4. Open directly in AI Background Remover -> Editor
+    if (action == 'open_cutout') {
+      final outPath = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CutoutStudioScreen(imagePath: firstPath),
+        ),
+      );
+      if (outPath != null && context.mounted) {
+        final dim = await ImageHelper.readImageDimensions(outPath);
+        if (!context.mounted) return;
+        ref.read(editorProvider.notifier).startFromPhoto(
+              previewPath: outPath,
+              fullResPath: outPath,
+              name: 'Cutout',
+              width: dim.width,
+              height: dim.height,
+            );
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EditorScreen()),
+        );
+      }
+      return;
+    }
+
+    // 5. Open directly in HD Photo Enhancer -> Editor
+    if (action == 'open_enhancer') {
+      final outPath = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PhotoEnhancerStudioScreen(imagePath: firstPath),
+        ),
+      );
+      if (outPath != null && context.mounted) {
+        final dim = await ImageHelper.readImageDimensions(outPath);
+        if (!context.mounted) return;
+        ref.read(editorProvider.notifier).startFromPhoto(
+              previewPath: outPath,
+              fullResPath: outPath,
+              name: 'HD Enhanced',
+              width: dim.width,
+              height: dim.height,
+            );
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EditorScreen()),
+        );
+      }
+      return;
+    }
+
+    // 6. PDF Reader
+    if (action == 'open_pdf' ||
+        kind == 'pdf' ||
+        firstPath.toLowerCase().endsWith('.pdf')) {
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => PdfReaderScreen(
-            filePath: path,
+            filePath: firstPath,
             displayName: name,
           ),
         ),
@@ -75,8 +216,11 @@ class IncomingFileService {
       return;
     }
 
-    if (kind == 'warda' || path.toLowerCase().endsWith('.warda')) {
-      await ProjectShareService.importAndOpenWithDialog(context, ref, path);
+    // 7. Portable .warda Project Import
+    if (action == 'open_warda' ||
+        kind == 'warda' ||
+        firstPath.toLowerCase().endsWith('.warda')) {
+      await ProjectShareService.importAndOpenWithDialog(context, ref, firstPath);
     }
   }
 }

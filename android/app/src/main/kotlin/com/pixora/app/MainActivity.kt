@@ -32,7 +32,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private var filesChannel: MethodChannel? = null
-    private var pendingIncomingFile: Map<String, String>? = null
+    private var pendingIncomingFile: Map<String, Any>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +47,28 @@ class MainActivity : FlutterActivity() {
 
     private fun handleIncomingIntent(intent: Intent?, notifyLive: Boolean) {
         if (intent == null) return
+
+        // 1. Direct deep-link handoff from QuickShareActivity floating overlay!
+        val quickAction = intent.getStringExtra(QuickShareActivity.EXTRA_WARDA_ACTION)
+        val quickPaths = intent.getStringArrayListExtra(QuickShareActivity.EXTRA_WARDA_PATHS)
+        if (!quickAction.isNullOrBlank() && !quickPaths.isNullOrEmpty()) {
+            val firstPath = quickPaths[0]
+            val payload: Map<String, Any> = mapOf(
+                "action" to quickAction,
+                "paths" to quickPaths.toList(),
+                "path" to firstPath,
+                "name" to File(firstPath).name,
+                "kind" to when (quickAction) {
+                    "open_pdf" -> "pdf"
+                    "open_warda" -> "warda"
+                    else -> "image"
+                }
+            )
+            dispatchIncomingPayload(payload, notifyLive)
+            return
+        }
+
+        // 2. Direct Android ACTION_VIEW / ACTION_SEND intents
         val action = intent.action
         val uri: Uri? = when (action) {
             Intent.ACTION_VIEW -> intent.data
@@ -64,16 +86,20 @@ class MainActivity : FlutterActivity() {
 
         val mime = intent.type ?: contentResolver.getType(uri) ?: ""
         val copied = copyIncomingUriToCache(uri, mime) ?: return
+        dispatchIncomingPayload(copied, notifyLive)
+    }
+
+    private fun dispatchIncomingPayload(payload: Map<String, Any>, notifyLive: Boolean) {
         if (notifyLive && filesChannel != null) {
             runOnUiThread {
                 try {
-                    filesChannel?.invokeMethod("onFileOpened", copied)
+                    filesChannel?.invokeMethod("onFileOpened", payload)
                 } catch (_: Exception) {
-                    pendingIncomingFile = copied
+                    pendingIncomingFile = payload
                 }
             }
         } else {
-            pendingIncomingFile = copied
+            pendingIncomingFile = payload
         }
     }
 

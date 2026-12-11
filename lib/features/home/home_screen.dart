@@ -319,9 +319,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         () => PdfReaderScreen.pickAndOpenPdf(context),
       ),
       (
-        s.isAr ? 'كروت وبطاقات' : 'ID & Cards',
-        s.isAr ? 'ماسح CamScanner' : 'Card Scanner',
-        Icons.credit_card_rounded,
+        s.isAr ? 'ماسح وكروت 4×6' : 'Scan • ID • 4×6',
+        s.isAr ? 'مستندات • كروت • 4×6' : 'Docs • Cards • 4×6',
+        Icons.document_scanner_rounded,
         const [Color(0xFF2563EB), Color(0xFF7C3AED)],
         () => Navigator.push(
           context,

@@ -16,6 +16,7 @@ import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
+import '../../tools/widgets/warda_quick_tools_sheet.dart';
 import '../services/pdf_native_service.dart';
 
 /// Built-in high-speed PDF Reader for warda editor:
@@ -548,6 +549,19 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: s.isAr ? 'أدوات سريعة (ضغط / تحويل)' : 'Quick Tools',
+            onPressed: () => showWardaQuickToolsForPdf(
+              context,
+              pdfPath: widget.filePath,
+              title: _title,
+            ),
+            icon: const Icon(
+              Icons.bolt_rounded,
+              size: 22,
+              color: AppColors.primaryViolet,
+            ),
+          ),
           if (info != null && info.pageCount > 1)
             IconButton(
               tooltip: s.isAr ? 'عرض الصفحات' : 'Pages Grid',

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="warda_updates" path="updates/" />
+    <cache-path name="warda_quick" path="warda_quick/" />
+    <cache-path name="warda_incoming" path="warda_incoming/" />
     <external-cache-path name="warda_ext_updates" path="updates/" />
+    <files-path name="warda_files" path="." />
+    <external-path name="warda_downloads" path="Download/warda_editor/" />
 </paths>

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
@@ -12,6 +13,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/image_helper.dart';
 import '../../pinterest/widgets/pinterest_search_view.dart';
+import '../../tools/widgets/warda_quick_tools_sheet.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
 import '../providers/editor_provider.dart';
@@ -130,6 +132,45 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     final notifier = ref.read(editorProvider.notifier);
     notifier.closeTool();
     notifier.startInlineTextEdit(selected.id);
+  }
+
+  Future<void> _openQuickToolsForProject() async {
+    final state = ref.read(editorProvider);
+    final selected = state.selectedLayer;
+    String? targetPath;
+    String targetTitle = state.projectName;
+
+    // If an image layer is selected (or base image exists), run quick tools on that original photo!
+    if (selected != null && selected.type == LayerType.image) {
+      final candidate = selected.fullResImagePath ?? selected.imagePath;
+      if (candidate != null && File(candidate).existsSync()) {
+        targetPath = candidate;
+        targetTitle = selected.name;
+      }
+    }
+    if (targetPath == null &&
+        state.baseFullResPath != null &&
+        File(state.baseFullResPath!).existsSync()) {
+      targetPath = state.baseFullResPath;
+    }
+    // Otherwise snapshot the current canvas cleanly into a temp PNG so Quick Tools work on ANY project!
+    if (targetPath == null) {
+      final bytes = await _captureThumbnailBytes();
+      if (bytes != null) {
+        final tmp = await getTemporaryDirectory();
+        final snap = File(
+          '${tmp.path}/warda_quick_snap_${DateTime.now().millisecondsSinceEpoch}.png',
+        );
+        await snap.writeAsBytes(bytes, flush: true);
+        targetPath = snap.path;
+      }
+    }
+    if (targetPath == null || !mounted) return;
+    await showWardaQuickToolsForImage(
+      context,
+      imagePath: targetPath,
+      title: targetTitle,
+    );
   }
 
   /// Captures a fast crisp PNG thumbnail of the clean artboard (without handles).
@@ -1015,6 +1056,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         onPressed: () {
                           notifier.toggleGrid();
                         },
+                      ),
+                      // Quick Tools (Convert / Compress / 4x6 / Scanner / PDF)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: s.isAr ? 'أدوات سريعة' : 'Quick Tools',
+                        icon: const Icon(
+                          Icons.bolt_rounded,
+                          size: 21,
+                          color: Colors.white,
+                        ),
+                        onPressed: _openQuickToolsForProject,
                       ),
                       // Clean Canva-style Export / Download button
                       IconButton(
