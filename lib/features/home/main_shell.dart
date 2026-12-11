@@ -13,6 +13,7 @@ import '../editor/screens/editor_screen.dart';
 import '../projects/data/atomic_project_storage.dart';
 import '../projects/providers/projects_provider.dart';
 import '../projects/screens/projects_screen.dart';
+import '../tools/screens/tools_hub_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 
@@ -198,8 +199,10 @@ class _MainShellState extends ConsumerState<MainShell> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pages = [
       HomeScreen(
-        onOpenProjectsTab: () => setState(() => _index = 1),
+        onOpenProjectsTab: () => setState(() => _index = 2),
+        onOpenToolsTab: () => setState(() => _index = 1),
       ),
+      const ToolsHubScreen(),
       const ProjectsScreen(),
       const ProfileScreen(),
     ];
@@ -230,10 +233,12 @@ class _MainShellState extends ConsumerState<MainShell> {
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _navItem(Icons.home_rounded, Icons.home_outlined, s.navHome, 0, isDark),
+                _navItem(Icons.handyman_rounded, Icons.handyman_outlined,
+                    s.isAr ? 'أدوات' : 'Tools', 1, isDark),
                 _navItem(Icons.folder_rounded, Icons.folder_outlined,
-                    s.isAr ? 'تصاميمك' : s.navProjects, 1, isDark),
+                    s.isAr ? 'تصاميمك' : s.navProjects, 2, isDark),
                 _navItem(Icons.settings_rounded, Icons.settings_outlined,
-                    s.navProfile, 2, isDark),
+                    s.navProfile, 3, isDark),
               ],
             ),
           ),

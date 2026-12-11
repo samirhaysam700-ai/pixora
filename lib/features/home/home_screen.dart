@@ -14,17 +14,10 @@ import '../../shared/widgets/update_notice_widgets.dart';
 import '../auth/widgets/account_cloud_widgets.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
-import '../editor/screens/cutout_studio_screen.dart';
 import '../editor/screens/editor_screen.dart';
-import '../editor/screens/photo_enhancer_studio_screen.dart';
-import '../pdf/screens/pdf_reader_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
-import '../projects/services/project_share_service.dart';
 import '../projects/widgets/share_collaborate_sheet.dart';
-import '../tools/screens/file_converter_screen.dart';
-import '../tools/screens/id_card_scanner_screen.dart';
-import '../tools/screens/pdf_tools_screen.dart';
 
 /// Signature Royal-Violet Home Studio for warda editor:
 /// - Soft floral lavender wash + bold "خلينا نشوف ابداعك" greeting
@@ -33,10 +26,12 @@ import '../tools/screens/pdf_tools_screen.dart';
 /// - "بدء التصميم" quick format tiles + exact 300 DPI print/social catalog
 class HomeScreen extends ConsumerStatefulWidget {
   final VoidCallback onOpenProjectsTab;
+  final VoidCallback onOpenToolsTab;
 
   const HomeScreen({
     super.key,
     required this.onOpenProjectsTab,
+    required this.onOpenToolsTab,
   });
 
   @override
@@ -75,74 +70,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _pickPhotoAndEnhanceHd() async {
-    try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: ImageSource.gallery);
-      if (picked == null || !mounted) return;
-      final enhancedPath = await Navigator.of(context).push<String>(
-        MaterialPageRoute(
-          builder: (_) => PhotoEnhancerStudioScreen(imagePath: picked.path),
-        ),
-      );
-      if (enhancedPath == null || !mounted) return;
-      final dim = await ImageHelper.readImageDimensions(enhancedPath);
-      ref.read(editorProvider.notifier).startFromPhoto(
-            previewPath: enhancedPath,
-            fullResPath: enhancedPath,
-            name: 'HD Enhanced',
-            width: dim.width,
-            height: dim.height,
-          );
-      if (mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const EditorScreen()),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open photo: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _pickPhotoAndRemoveBg() async {
-    try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: ImageSource.gallery);
-      if (picked == null || !mounted) return;
-      final savedCutoutPath = await Navigator.of(context).push<String>(
-        MaterialPageRoute(
-          builder: (_) => CutoutStudioScreen(imagePath: picked.path),
-        ),
-      );
-      if (savedCutoutPath == null || !mounted) return;
-      final dim = await ImageHelper.readImageDimensions(savedCutoutPath);
-      ref.read(editorProvider.notifier).startFromPhoto(
-            previewPath: savedCutoutPath,
-            fullResPath: savedCutoutPath,
-            name: 'Cutout Edit',
-            width: dim.width,
-            height: dim.height,
-          );
-      if (mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const EditorScreen()),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open photo: $e')),
-        );
-      }
-    }
   }
 
   Future<void> _pickAndEditPhoto() async {
@@ -282,8 +209,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final bool matchesCollageQuery = isSearching &&
         ('كولاج شبكات صور collage grid'.contains(q) || q.contains('كولاج'));
 
-    // Quick colorful format tiles (Royal Violet & rich jewel tones — distinct from Canva!)
+    // Quick colorful format tiles + unified "أدوات" (Tools) button!
     final startTiles = [
+      (
+        s.isAr ? 'أدوات' : 'Tools',
+        s.isAr ? 'QR • AI • PDF' : 'QR • AI • PDF',
+        Icons.handyman_rounded,
+        const [Color(0xFF6D28D9), Color(0xFFEC4899)],
+        widget.onOpenToolsTab,
+      ),
       (
         s.isAr ? 'مستند A4' : 'A4 Doc',
         '21×29.7 cm',
@@ -297,64 +231,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.grid_view_rounded,
         const [Color(0xFF9333EA), Color(0xFFC026D3)],
         () => _openSizeSheet(collageMode: true),
-      ),
-      (
-        s.isAr ? 'إزالة خلفية' : 'Remove BG',
-        s.isAr ? 'ذكاء AI' : 'AI Cutout',
-        Icons.auto_fix_high_rounded,
-        const [Color(0xFFEC4899), Color(0xFF7C3AED)],
-        _pickPhotoAndRemoveBg,
-      ),
-      (
-        s.isAr ? 'تحسين الجودة' : 'HD Upscale',
-        s.isAr ? 'رفع 4× AI' : '4× AI HD',
-        Icons.hd_rounded,
-        const [Color(0xFF0EA5E9), Color(0xFF6366F1)],
-        _pickPhotoAndEnhanceHd,
-      ),
-      (
-        s.isAr ? 'قارئ PDF' : 'PDF Reader',
-        s.isAr ? 'فتح وتعديل' : 'Read & Edit',
-        Icons.picture_as_pdf_rounded,
-        const [Color(0xFFDC2626), Color(0xFFEC4899)],
-        () => PdfReaderScreen.pickAndOpenPdf(context),
-      ),
-      (
-        s.isAr ? 'ماسح وكروت 4×6' : 'Scan • ID • 4×6',
-        s.isAr ? 'مستندات • كروت • 4×6' : 'Docs • Cards • 4×6',
-        Icons.document_scanner_rounded,
-        const [Color(0xFF2563EB), Color(0xFF7C3AED)],
-        () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const IdCardScannerScreen()),
-        ),
-      ),
-      (
-        s.isAr ? 'أدوات PDF' : 'PDF Tools',
-        s.isAr ? 'إنشاء • دمج • ضغط' : 'Create • Edit',
-        Icons.picture_as_pdf_outlined,
-        const [Color(0xFFE11D48), Color(0xFFF97316)],
-        () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const PdfToolsScreen()),
-        ),
-      ),
-      (
-        s.isAr ? 'محوّل الصيغ' : 'Converter',
-        'IMG • DOCX • ZIP',
-        Icons.transform_rounded,
-        const [Color(0xFF059669), Color(0xFF0D9488)],
-        () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const FileConverterScreen()),
-        ),
-      ),
-      (
-        s.isAr ? 'استيراد مشروع' : 'Import .warda',
-        '.warda',
-        Icons.folder_zip_outlined,
-        const [Color(0xFF0D9488), Color(0xFF2563EB)],
-        () => ProjectShareService.pickAndImportWardaFile(context, ref),
       ),
       (
         s.editPhoto,

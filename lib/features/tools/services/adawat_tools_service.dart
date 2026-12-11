@@ -170,6 +170,30 @@ class AdawatToolsService {
     return res ?? '';
   }
 
+  /// Extracts text page-by-page for [pageIndices] (0-based), or all pages if null/empty.
+  static Future<List<({int pageNumber, String text})>> extractPdfTextByPages(
+    String inputPath, {
+    List<int>? pageIndices,
+  }) async {
+    final res = await _channel.invokeMethod<List<Object?>>(
+      'extractPdfTextByPages',
+      {
+        'inputPath': inputPath,
+        if (pageIndices != null && pageIndices.isNotEmpty)
+          'pageIndices': pageIndices,
+      },
+    );
+    final out = <({int pageNumber, String text})>[];
+    for (final item in (res ?? const [])) {
+      if (item is Map) {
+        final pageNum = (item['pageNumber'] as num?)?.toInt() ?? (out.length + 1);
+        final text = (item['text'] as String?) ?? '';
+        out.add((pageNumber: pageNum, text: text));
+      }
+    }
+    return out;
+  }
+
   static Future<List<String>> pdfToImages({
     required String inputPath,
     required String outputDir,

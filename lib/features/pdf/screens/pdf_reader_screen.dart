@@ -1,7 +1,9 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,6 +18,7 @@ import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
+import '../../tools/screens/pdf_tools_screen.dart';
 import '../../tools/widgets/warda_quick_tools_sheet.dart';
 import '../services/pdf_native_service.dart';
 
@@ -71,10 +74,24 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
   String? _error;
   bool _loading = true;
   bool _nightMode = false;
+  bool _chromeVisible = true;
   int _currentPage = 0;
 
+  // Smooth conflict-free 2-finger pinch-zoom + 2D scroll state
   final ScrollController _scrollCtrl = ScrollController();
+  final ScrollController _hScrollCtrl = ScrollController();
+  double _zoom = 1.0;
+  bool _isPinching = false;
+  final Map<int, Offset> _activePointers = {};
+  double _pinchStartSpan = 1.0;
+  double _pinchStartZoom = 1.0;
+  Offset _pinchStartFocal = Offset.zero;
+  double _pinchStartScrollX = 0.0;
+  double _pinchStartScrollY = 0.0;
+  Offset _lastTapDownLocal = Offset.zero;
+
   final Map<int, String> _renderedPaths = {};
+  final Map<int, int> _renderedWidths = {};
   final Set<int> _renderingPages = {};
   final Map<int, GlobalKey> _pageKeys = {};
 
@@ -101,8 +118,77 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
 
   @override
   void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _scrollCtrl.dispose();
+    _hScrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _toggleChrome() {
+    final next = !_chromeVisible;
+    setState(() => _chromeVisible = next);
+    if (next) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
+  }
+
+  void _applyZoomAround({
+    required double nextZoom,
+    required Offset focal,
+    required double baseZoom,
+    required double baseScrollX,
+    required double baseScrollY,
+    required double viewW,
+  }) {
+    final clamped = nextZoom.clamp(1.0, 5.0).toDouble();
+    final ratio = clamped / math.max(0.1, baseZoom);
+    final targetX = ((baseScrollX + focal.dx) * ratio - focal.dx)
+        .clamp(0.0, math.max(0.0, viewW * clamped - viewW))
+        .toDouble();
+    final targetY = math.max(0.0, (baseScrollY + focal.dy) * ratio - focal.dy);
+
+    setState(() => _zoom = clamped);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_hScrollCtrl.hasClients) {
+        final maxH = _hScrollCtrl.position.maxScrollExtent;
+        _hScrollCtrl.jumpTo(targetX.clamp(0.0, maxH));
+      }
+      if (_scrollCtrl.hasClients) {
+        final maxV = _scrollCtrl.position.maxScrollExtent;
+        _scrollCtrl.jumpTo(targetY.clamp(0.0, maxV));
+      }
+    });
+
+    if (clamped >= 1.85) {
+      _ensurePageRendered(_currentPage, targetWidth: 2200);
+    }
+  }
+
+  void _handleDoubleTapZoom(double viewW) {
+    final curX = _hScrollCtrl.hasClients ? _hScrollCtrl.offset : 0.0;
+    final curY = _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+    final targetZoom = _zoom > 1.35 ? 1.0 : 2.35;
+    _applyZoomAround(
+      nextZoom: targetZoom,
+      focal: _lastTapDownLocal,
+      baseZoom: _zoom,
+      baseScrollX: curX,
+      baseScrollY: curY,
+      viewW: viewW,
+    );
+  }
+
+  void _resetZoom() {
+    setState(() => _zoom = 1.0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _hScrollCtrl.hasClients) {
+        _hScrollCtrl.jumpTo(0.0);
+      }
+    });
   }
 
   Future<void> _loadDocument() async {
@@ -132,8 +218,10 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
     }
   }
 
-  Future<void> _ensurePageRendered(int index) async {
-    if (_renderedPaths.containsKey(index) || _renderingPages.contains(index)) {
+  Future<void> _ensurePageRendered(int index, {int targetWidth = 1350}) async {
+    final existingW = _renderedWidths[index] ?? 0;
+    if ((_renderedPaths.containsKey(index) && existingW >= targetWidth) ||
+        _renderingPages.contains(index)) {
       return;
     }
     _renderingPages.add(index);
@@ -141,11 +229,12 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
       final rendered = await PdfNativeService.renderPage(
         path: widget.filePath,
         pageIndex: index,
-        targetWidth: 1350,
+        targetWidth: targetWidth,
       );
       if (!mounted) return;
       setState(() {
         _renderedPaths[index] = rendered.path;
+        _renderedWidths[index] = targetWidth;
       });
     } catch (_) {
     } finally {
@@ -514,340 +603,552 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final info = _info;
+    final padTop = MediaQuery.paddingOf(context).top;
+    final padBottom = MediaQuery.paddingOf(context).bottom;
+    final topBarHeight = padTop + 56.0;
+    final bottomBarHeight = padBottom + 66.0;
+    final hasPages = !_loading && _error == null && info != null && info.pageCount > 0;
 
     return Scaffold(
       backgroundColor: _nightMode
           ? const Color(0xFF101016)
           : (isDark ? const Color(0xFF161622) : const Color(0xFFECEAF4)),
-      appBar: AppBar(
-        backgroundColor: AppColors.cardSurface(isDark),
-        elevation: 0.5,
-        titleSpacing: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            if (info != null)
-              Text(
-                s.isAr
-                    ? 'صفحة ${_currentPage + 1} من ${info.pageCount} • ${_formatFileSize(info.fileSize)}'
-                    : 'Page ${_currentPage + 1} of ${info.pageCount} • ${_formatFileSize(info.fileSize)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textMuted(isDark),
-                  fontWeight: FontWeight.w600,
+      body: Stack(
+        children: [
+          // 1. FULL-BLEED PDF READER VIEWPORT (1-Tap Immersive + Silky 2-Finger Pinch Zoom + Double-Tap Zoom!)
+          if (_loading)
+            const Center(child: CircularProgressIndicator())
+          else if (_error != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.picture_as_pdf_rounded,
+                        size: 56, color: AppColors.danger),
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!.contains('PASSWORD_PROTECTED')
+                          ? (s.isAr
+                              ? 'ملف PDF محمي بكلمة مرور ولا يمكن فتحه مباشرة.'
+                              : 'This PDF is password-protected.')
+                          : (s.isAr
+                              ? 'تعذّر فتح ملف PDF.'
+                              : 'Could not open PDF file.'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _loadDocument,
+                      child: Text(s.isAr ? 'إعادة المحاولة' : 'Retry'),
+                    ),
+                  ],
                 ),
               ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: s.isAr ? 'أدوات سريعة (ضغط / تحويل)' : 'Quick Tools',
-            onPressed: () => showWardaQuickToolsForPdf(
-              context,
-              pdfPath: widget.filePath,
-              title: _title,
-            ),
-            icon: const Icon(
-              Icons.bolt_rounded,
-              size: 22,
-              color: AppColors.primaryViolet,
-            ),
-          ),
-          if (info != null && info.pageCount > 1)
-            IconButton(
-              tooltip: s.isAr ? 'عرض الصفحات' : 'Pages Grid',
-              onPressed: _openPagesGridSheet,
-              icon: const Icon(Icons.grid_view_rounded, size: 21),
-            ),
-          IconButton(
-            tooltip: s.isAr ? 'الوضع الليلي للقراءة' : 'Night Reading Mode',
-            onPressed: () => setState(() => _nightMode = !_nightMode),
-            icon: Icon(
-              _nightMode ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
-              size: 21,
-              color: _nightMode ? AppColors.primaryViolet : null,
-            ),
-          ),
-          IconButton(
-            tooltip: s.isAr ? 'مشاركة PDF' : 'Share PDF',
-            onPressed: () {
-              Share.shareXFiles(
-                [XFile(widget.filePath, mimeType: 'application/pdf')],
-                subject: _title,
-              );
-            },
-            icon: const Icon(Icons.share_rounded, size: 20),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.picture_as_pdf_rounded,
-                            size: 56, color: AppColors.danger),
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!.contains('PASSWORD_PROTECTED')
-                              ? (s.isAr
-                                  ? 'ملف PDF محمي بكلمة مرور ولا يمكن فتحه مباشرة.'
-                                  : 'This PDF is password-protected.')
-                              : (s.isAr
-                                  ? 'تعذّر فتح ملف PDF.'
-                                  : 'Could not open PDF file.'),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: _loadDocument,
-                          child: Text(s.isAr ? 'إعادة المحاولة' : 'Retry'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : (info == null || info.pageCount == 0)
-                  ? Center(
-                      child: Text(
-                        s.isAr ? 'ملف PDF فارغ' : 'Empty PDF document',
-                      ),
-                    )
-                  : Stack(
-                      children: [
-                        NotificationListener<ScrollNotification>(
+            )
+          else if (!hasPages)
+            Center(
+              child: Text(
+                s.isAr ? 'ملف PDF فارغ' : 'Empty PDF document',
+              ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final viewW = math.max(200.0, constraints.maxWidth);
+                final contentW = viewW * _zoom;
+                final pagePadH = 10.0 * _zoom;
+
+                return Listener(
+                  onPointerDown: (e) {
+                    _activePointers[e.pointer] = e.localPosition;
+                    if (_activePointers.length == 2) {
+                      final pts = _activePointers.values.toList();
+                      _pinchStartSpan =
+                          math.max(16.0, (pts[0] - pts[1]).distance);
+                      _pinchStartZoom = _zoom;
+                      _pinchStartFocal = (pts[0] + pts[1]) * 0.5;
+                      _pinchStartScrollX =
+                          _hScrollCtrl.hasClients ? _hScrollCtrl.offset : 0.0;
+                      _pinchStartScrollY =
+                          _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+                      if (!_isPinching) {
+                        setState(() => _isPinching = true);
+                      }
+                    }
+                  },
+                  onPointerMove: (e) {
+                    if (!_activePointers.containsKey(e.pointer)) return;
+                    _activePointers[e.pointer] = e.localPosition;
+                    if (_isPinching && _activePointers.length >= 2) {
+                      final pts = _activePointers.values.take(2).toList();
+                      final span = math.max(16.0, (pts[0] - pts[1]).distance);
+                      final focal = (pts[0] + pts[1]) * 0.5;
+                      final nextZoom =
+                          (_pinchStartZoom * (span / _pinchStartSpan))
+                              .clamp(1.0, 5.0)
+                              .toDouble();
+                      final ratio = nextZoom / math.max(0.1, _pinchStartZoom);
+                      final dxFocal = focal.dx - _pinchStartFocal.dx;
+                      final dyFocal = focal.dy - _pinchStartFocal.dy;
+
+                      final targetX = ((_pinchStartScrollX + _pinchStartFocal.dx) *
+                                  ratio -
+                              _pinchStartFocal.dx -
+                              dxFocal)
+                          .clamp(0.0, math.max(0.0, viewW * nextZoom - viewW))
+                          .toDouble();
+                      final targetY = math.max(
+                        0.0,
+                        (_pinchStartScrollY + _pinchStartFocal.dy) * ratio -
+                            _pinchStartFocal.dy -
+                            dyFocal,
+                      );
+
+                      setState(() => _zoom = nextZoom);
+                      if (_hScrollCtrl.hasClients) {
+                        _hScrollCtrl.jumpTo(
+                          targetX.clamp(0.0, _hScrollCtrl.position.maxScrollExtent),
+                        );
+                      }
+                      if (_scrollCtrl.hasClients) {
+                        _scrollCtrl.jumpTo(
+                          targetY.clamp(0.0, _scrollCtrl.position.maxScrollExtent),
+                        );
+                      }
+                    }
+                  },
+                  onPointerUp: (e) {
+                    _activePointers.remove(e.pointer);
+                    if (_isPinching && _activePointers.length < 2) {
+                      setState(() => _isPinching = false);
+                      if (_zoom >= 1.85) {
+                        _ensurePageRendered(_currentPage, targetWidth: 2200);
+                      }
+                    }
+                  },
+                  onPointerCancel: (e) {
+                    _activePointers.remove(e.pointer);
+                    if (_isPinching && _activePointers.length < 2) {
+                      setState(() => _isPinching = false);
+                    }
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapDown: (d) => _lastTapDownLocal = d.localPosition,
+                    onTap: _toggleChrome,
+                    onDoubleTap: () => _handleDoubleTapZoom(viewW),
+                    child: SingleChildScrollView(
+                      controller: _hScrollCtrl,
+                      scrollDirection: Axis.horizontal,
+                      physics: (_isPinching || _zoom <= 1.02)
+                          ? const NeverScrollableScrollPhysics()
+                          : const ClampingScrollPhysics(),
+                      child: SizedBox(
+                        width: contentW,
+                        height: constraints.maxHeight,
+                        child: NotificationListener<ScrollNotification>(
                           onNotification: (n) {
                             if (n is ScrollUpdateNotification) {
                               _updateCurrentPageFromScroll();
                             }
                             return false;
                           },
-                          child: InteractiveViewer(
-                            minScale: 1.0,
-                            maxScale: 5.0,
-                            panEnabled: true,
-                            child: ListView.builder(
-                              controller: _scrollCtrl,
-                              padding:
-                                  const EdgeInsets.fromLTRB(12, 12, 12, 100),
-                              itemCount: info.pageCount,
-                              itemBuilder: (_, idx) {
-                                _ensurePageRendered(idx);
-                                if (idx + 1 < info.pageCount) {
-                                  _ensurePageRendered(idx + 1);
-                                }
-                                final dim = idx < info.pages.length
-                                    ? info.pages[idx]
-                                    : PdfPageDim(
-                                        index: idx, width: 595, height: 842);
-                                final imgPath = _renderedPaths[idx];
+                          child: ListView.builder(
+                            controller: _scrollCtrl,
+                            physics: _isPinching
+                                ? const NeverScrollableScrollPhysics()
+                                : const ClampingScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(
+                              pagePadH,
+                              _chromeVisible ? topBarHeight + 10 : padTop + 10,
+                              pagePadH,
+                              _chromeVisible ? bottomBarHeight + 22 : padBottom + 22,
+                            ),
+                            itemCount: info.pageCount,
+                            itemBuilder: (_, idx) {
+                              final reqW = _zoom >= 1.85 ? 2200 : 1350;
+                              _ensurePageRendered(idx, targetWidth: reqW);
+                              if (idx + 1 < info.pageCount) {
+                                _ensurePageRendered(idx + 1);
+                              }
+                              final dim = idx < info.pages.length
+                                  ? info.pages[idx]
+                                  : PdfPageDim(index: idx, width: 595, height: 842);
+                              final imgPath = _renderedPaths[idx];
 
-                                return Container(
-                                  key: _pageKeys[idx],
-                                  margin: const EdgeInsets.only(bottom: 14),
-                                  decoration: BoxDecoration(
-                                    color: _nightMode
-                                        ? const Color(0xFF1E1E24)
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(10),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.14),
-                                        blurRadius: 12,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: Column(
-                                    children: [
-                                      AspectRatio(
-                                        aspectRatio: dim.aspectRatio,
-                                        child: imgPath != null &&
-                                                File(imgPath).existsSync()
-                                            ? (_nightMode
-                                                ? ColorFiltered(
-                                                    colorFilter:
-                                                        const ColorFilter.matrix(
-                                                            _nightMatrix),
-                                                    child: Image.file(
-                                                      File(imgPath),
-                                                      fit: BoxFit.contain,
-                                                      filterQuality:
-                                                          FilterQuality.medium,
-                                                    ),
-                                                  )
-                                                : Image.file(
+                              return Container(
+                                key: _pageKeys[idx],
+                                margin: EdgeInsets.only(bottom: 12 * _zoom),
+                                decoration: BoxDecoration(
+                                  color: _nightMode
+                                      ? const Color(0xFF1E1E24)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.14),
+                                      blurRadius: 12,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  children: [
+                                    AspectRatio(
+                                      aspectRatio: dim.aspectRatio,
+                                      child: imgPath != null &&
+                                              File(imgPath).existsSync()
+                                          ? (_nightMode
+                                              ? ColorFiltered(
+                                                  colorFilter:
+                                                      const ColorFilter.matrix(
+                                                          _nightMatrix),
+                                                  child: Image.file(
                                                     File(imgPath),
                                                     fit: BoxFit.contain,
+                                                    gaplessPlayback: true,
                                                     filterQuality:
                                                         FilterQuality.medium,
-                                                  ))
-                                            : const Center(
-                                                child: SizedBox(
-                                                  width: 24,
-                                                  height: 24,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                    strokeWidth: 2.2,
                                                   ),
+                                                )
+                                              : Image.file(
+                                                  File(imgPath),
+                                                  fit: BoxFit.contain,
+                                                  gaplessPlayback: true,
+                                                  filterQuality:
+                                                      FilterQuality.medium,
+                                                ))
+                                          : const Center(
+                                              child: SizedBox(
+                                                width: 24,
+                                                height: 24,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2.2,
                                                 ),
                                               ),
-                                      ),
-                                      Container(
-                                        width: double.infinity,
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 10, vertical: 4),
-                                        color: _nightMode
-                                            ? const Color(0xFF181820)
-                                            : const Color(0xFFF6F5FA),
-                                        child: Text(
-                                          '${idx + 1} / ${info.pageCount}',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.textMuted(
-                                                _nightMode || isDark),
-                                          ),
+                                            ),
+                                    ),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 4),
+                                      color: _nightMode
+                                          ? const Color(0xFF181820)
+                                          : const Color(0xFFF6F5FA),
+                                      child: Text(
+                                        '${idx + 1} / ${info.pageCount}',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textMuted(
+                                              _nightMode || isDark),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-
-                        // Floating page indicator chip (tap to open grid overview!)
-                        if (info.pageCount > 1)
-                          Positioned(
-                            top: 10,
-                            left: 0,
-                            right: 0,
-                            child: Center(
-                              child: GestureDetector(
-                                onTap: _openPagesGridSheet,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.65),
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.layers_rounded,
-                                          size: 13, color: Colors.white),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        '${_currentPage + 1} / ${info.pageCount}',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           ),
-                      ],
-                    ),
-      bottomNavigationBar: (info == null || info.pageCount == 0)
-          ? null
-          : Container(
-              padding: EdgeInsets.fromLTRB(
-                14,
-                10,
-                14,
-                10 + MediaQuery.paddingOf(context).bottom,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.cardSurface(isDark),
-                border: Border(
-                  top: BorderSide(color: AppColors.borderSubtle(isDark)),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _editCurrentPageInStudio,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primaryViolet,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      icon: const Icon(Icons.edit_rounded,
-                          size: 17, color: Colors.white),
-                      label: Text(
-                        s.isAr
-                            ? 'تعديل صفحة ${_currentPage + 1}'
-                            : 'Edit Page ${_currentPage + 1}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12.5,
-                          color: Colors.white,
                         ),
                       ),
                     ),
                   ),
-                  if (info.pageCount > 1) ...[
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _importAllPagesIntoEditor,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.primaryViolet,
-                          side: BorderSide(
-                            color:
-                                AppColors.primaryViolet.withValues(alpha: 0.45),
+                );
+              },
+            ),
+
+          // 2. FLOATING PAGE + ZOOM PILL (auto-hides in immersive reading mode!)
+          if (hasPages)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              top: _chromeVisible ? topBarHeight + 8 : -60,
+              left: 0,
+              right: 0,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 180),
+                opacity: _chromeVisible ? 1.0 : 0.0,
+                child: IgnorePointer(
+                  ignoring: !_chromeVisible,
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (info.pageCount > 1)
+                          GestureDetector(
+                            onTap: _openPagesGridSheet,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.68),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.layers_rounded,
+                                      size: 13, color: Colors.white),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${_currentPage + 1} / ${info.pageCount}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                        if (_zoom > 1.05) ...[
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: _resetZoom,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryViolet
+                                    .withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.zoom_out_map_rounded,
+                                      size: 13, color: Colors.white),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${(_zoom * 100).round()}%',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          // 3. ANIMATED TOP HEADER BAR (tap PDF to hide/show smoothly!)
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            top: _chromeVisible ? 0 : -(topBarHeight + 12),
+            left: 0,
+            right: 0,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 180),
+              opacity: _chromeVisible ? 1.0 : 0.0,
+              child: Material(
+                color: AppColors.cardSurface(isDark),
+                elevation: 1.5,
+                child: Padding(
+                  padding: EdgeInsets.only(top: padTop),
+                  child: SizedBox(
+                    height: 56,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        ),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              if (info != null)
+                                Text(
+                                  s.isAr
+                                      ? 'صفحة ${_currentPage + 1} من ${info.pageCount} • ${_formatFileSize(info.fileSize)}'
+                                      : 'Page ${_currentPage + 1} of ${info.pageCount} • ${_formatFileSize(info.fileSize)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textMuted(isDark),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        icon: const Icon(Icons.auto_awesome_motion_rounded,
-                            size: 17),
-                        label: Text(
-                          s.isAr ? 'تعديل كل الصفحات' : 'Edit All Pages',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12.5,
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: s.isAr ? 'استخراج نص' : 'Extract Text',
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => PdfToolsScreen(
+                                  initialTabIndex: 5,
+                                  initialPdfPath: widget.filePath,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.text_snippet_outlined, size: 20),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: s.isAr ? 'أدوات سريعة (ضغط / تحويل)' : 'Quick Tools',
+                          onPressed: () => showWardaQuickToolsForPdf(
+                            context,
+                            pdfPath: widget.filePath,
+                            title: _title,
+                          ),
+                          icon: const Icon(
+                            Icons.bolt_rounded,
+                            size: 21,
+                            color: AppColors.primaryViolet,
+                          ),
+                        ),
+                        if (info != null && info.pageCount > 1)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: s.isAr ? 'عرض الصفحات' : 'Pages Grid',
+                            onPressed: _openPagesGridSheet,
+                            icon: const Icon(Icons.grid_view_rounded, size: 20),
+                          ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: s.isAr ? 'الوضع الليلي للقراءة' : 'Night Reading Mode',
+                          onPressed: () => setState(() => _nightMode = !_nightMode),
+                          icon: Icon(
+                            _nightMode
+                                ? Icons.wb_sunny_outlined
+                                : Icons.dark_mode_outlined,
+                            size: 20,
+                            color: _nightMode ? AppColors.primaryViolet : null,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: s.isAr ? 'مشاركة PDF' : 'Share PDF',
+                          onPressed: () {
+                            Share.shareXFiles(
+                              [XFile(widget.filePath, mimeType: 'application/pdf', name: _title)],
+                              subject: _title,
+                            );
+                          },
+                          icon: const Icon(Icons.share_rounded, size: 19),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // 4. ANIMATED BOTTOM ACTION BAR (tap PDF to hide/show smoothly!)
+          if (hasPages)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              bottom: _chromeVisible ? 0 : -(bottomBarHeight + 16),
+              left: 0,
+              right: 0,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 180),
+                opacity: _chromeVisible ? 1.0 : 0.0,
+                child: Container(
+                  padding: EdgeInsets.fromLTRB(14, 10, 14, 10 + padBottom),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardSurface(isDark),
+                    border: Border(
+                      top: BorderSide(color: AppColors.borderSubtle(isDark)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _editCurrentPageInStudio,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.primaryViolet,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: const Icon(Icons.edit_rounded,
+                              size: 17, color: Colors.white),
+                          label: Text(
+                            s.isAr
+                                ? 'تعديل صفحة ${_currentPage + 1}'
+                                : 'Edit Page ${_currentPage + 1}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ],
+                      if (info.pageCount > 1) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _importAllPagesIntoEditor,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.primaryViolet,
+                              side: BorderSide(
+                                color: AppColors.primaryViolet
+                                    .withValues(alpha: 0.45),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.auto_awesome_motion_rounded,
+                                size: 17),
+                            label: Text(
+                              s.isAr ? 'تعديل كل الصفحات' : 'Edit All Pages',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
+        ],
+      ),
     );
   }
 }

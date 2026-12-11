@@ -967,6 +967,19 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "extractPdfTextByPages" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val rawPages = call.argument<List<Any>>("pageIndices")
+                    val pageIndices = rawPages?.mapNotNull { (it as? Number)?.toInt() }
+                    AdawatToolsHelper.extractPdfTextByPages(
+                        context = applicationContext,
+                        inputPath = inputPath,
+                        pageIndices = pageIndices,
+                        onSuccess = { pages -> runOnUiThread { result.success(pages) } },
+                        onError = { msg -> runOnUiThread { result.error("TEXT_ERR", msg, null) } }
+                    )
+                }
+
                 "pdfToImages" -> {
                     val inputPath = call.argument<String>("inputPath") ?: ""
                     val outputDir = call.argument<String>("outputDir") ?: ""

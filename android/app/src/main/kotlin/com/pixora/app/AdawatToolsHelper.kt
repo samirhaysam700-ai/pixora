@@ -603,7 +603,48 @@ object AdawatToolsHelper {
         c in '\u0600'..'\u06FF' || c in '\u0750'..'\u077F' ||
             c in '\uFB50'..'\uFDFF' || c in '\uFE70'..'\uFEFF'
 
-    /** Extracts clean readable Arabic + English text from PDF (ported from Adawat's glyph reorderer). */
+    private fun extractSinglePageText(doc: PDDocument, pageIndexZeroBased: Int): String {
+        val collected = ArrayList<TextPosition>()
+        val stripper = object : PDFTextStripper() {
+            override fun processTextPosition(text: TextPosition) {
+                if (text.unicode.isNotBlank()) collected.add(text)
+            }
+        }.apply {
+            startPage = pageIndexZeroBased + 1
+            endPage = pageIndexZeroBased + 1
+        }
+        stripper.getText(doc)
+        if (collected.isEmpty()) return ""
+
+        val rows = ArrayList<ArrayList<TextPosition>>()
+        for (g in collected.sortedBy { it.yDirAdj }) {
+            val h = max(1f, g.heightDir)
+            val row = rows.lastOrNull { abs(it[0].yDirAdj - g.yDirAdj) < h * 0.5f }
+            if (row != null) row.add(g) else rows.add(arrayListOf(g))
+        }
+
+        val lines = rows.map { row ->
+            val ordered = row.sortedBy { it.xDirAdj }
+            val avg = ordered.map { it.widthDirAdj / max(1, it.unicode.length) }.average().toFloat()
+            val words = ArrayList<ArrayList<TextPosition>>().apply { add(arrayListOf(ordered[0])) }
+            for (i in 1 until ordered.size) {
+                val gap = ordered[i].xDirAdj - (ordered[i - 1].xDirAdj + ordered[i - 1].widthDirAdj)
+                if (gap > avg * 0.25f) words.add(arrayListOf(ordered[i])) else words.last().add(ordered[i])
+            }
+            val letters = row.sumOf { g -> g.unicode.count { it.isLetter() } }
+            val arabic = row.sumOf { g -> g.unicode.count(::isArabicChar) }
+            val rtl = arabic > letters / 2
+            val inOrder = if (rtl) words.reversed() else words
+            inOrder.joinToString(" ") { w ->
+                val isArWord = w.any { g -> g.unicode.any(::isArabicChar) }
+                (if (isArWord) w.reversed() else w).joinToString("") { it.unicode }
+            }.let { Normalizer.normalize(it, Normalizer.Form.NFKC).trim() }
+        }.filter { it.isNotEmpty() }
+
+        return lines.joinToString("\n")
+    }
+
+    /** Extracts clean readable Arabic + English text from PDF (all pages combined). */
     fun extractPdfText(
         context: Context,
         inputPath: String,
@@ -616,49 +657,50 @@ object AdawatToolsHelper {
                 val pagesText = ArrayList<String>()
                 PDDocument.load(File(inputPath), MemoryUsageSetting.setupTempFileOnly()).use { doc ->
                     for (p in 0 until doc.numberOfPages) {
-                        val collected = ArrayList<TextPosition>()
-                        val stripper = object : PDFTextStripper() {
-                            override fun processTextPosition(text: TextPosition) {
-                                if (text.unicode.isNotBlank()) collected.add(text)
-                            }
-                        }.apply {
-                            startPage = p + 1
-                            endPage = p + 1
-                        }
-                        stripper.getText(doc)
-                        if (collected.isEmpty()) continue
-
-                        val rows = ArrayList<ArrayList<TextPosition>>()
-                        for (g in collected.sortedBy { it.yDirAdj }) {
-                            val h = max(1f, g.heightDir)
-                            val row = rows.lastOrNull { abs(it[0].yDirAdj - g.yDirAdj) < h * 0.5f }
-                            if (row != null) row.add(g) else rows.add(arrayListOf(g))
-                        }
-
-                        val lines = rows.map { row ->
-                            val ordered = row.sortedBy { it.xDirAdj }
-                            val avg = ordered.map { it.widthDirAdj / max(1, it.unicode.length) }.average().toFloat()
-                            val words = ArrayList<ArrayList<TextPosition>>().apply { add(arrayListOf(ordered[0])) }
-                            for (i in 1 until ordered.size) {
-                                val gap = ordered[i].xDirAdj - (ordered[i - 1].xDirAdj + ordered[i - 1].widthDirAdj)
-                                if (gap > avg * 0.25f) words.add(arrayListOf(ordered[i])) else words.last().add(ordered[i])
-                            }
-                            val letters = row.sumOf { g -> g.unicode.count { it.isLetter() } }
-                            val arabic = row.sumOf { g -> g.unicode.count(::isArabicChar) }
-                            val rtl = arabic > letters / 2
-                            val inOrder = if (rtl) words.reversed() else words
-                            inOrder.joinToString(" ") { w ->
-                                val isArWord = w.any { g -> g.unicode.any(::isArabicChar) }
-                                (if (isArWord) w.reversed() else w).joinToString("") { it.unicode }
-                            }.let { Normalizer.normalize(it, Normalizer.Form.NFKC).trim() }
-                        }.filter { it.isNotEmpty() }
-
-                        if (lines.isNotEmpty()) {
-                            pagesText.add(lines.joinToString("\n"))
-                        }
+                        val txt = extractSinglePageText(doc, p)
+                        if (txt.isNotEmpty()) pagesText.add(txt)
                     }
                 }
                 onSuccess(pagesText.joinToString("\n\n"))
+            } catch (e: Exception) {
+                onError(e.message ?: "Failed to extract text")
+            }
+        }
+    }
+
+    /**
+     * Extracts clean Arabic + English text PAGE-BY-PAGE for selected 0-based page indices
+     * (or all pages if [pageIndices] is null/empty), keeping every page separate!
+     */
+    fun extractPdfTextByPages(
+        context: Context,
+        inputPath: String,
+        pageIndices: List<Int>?,
+        onSuccess: (List<Map<String, Any>>) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        executor.execute {
+            try {
+                ensurePdfBox(context)
+                val out = ArrayList<Map<String, Any>>()
+                PDDocument.load(File(inputPath), MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                    val total = doc.numberOfPages
+                    val targets: List<Int> = if (pageIndices.isNullOrEmpty()) {
+                        (0 until total).toList()
+                    } else {
+                        pageIndices.filter { it in 0 until total }.distinct().sorted()
+                    }
+                    for (p in targets) {
+                        val txt = extractSinglePageText(doc, p)
+                        out.add(
+                            hashMapOf(
+                                "pageNumber" to (p + 1),
+                                "text" to txt
+                            )
+                        )
+                    }
+                }
+                onSuccess(out)
             } catch (e: Exception) {
                 onError(e.message ?: "Failed to extract text")
             }

@@ -58,8 +58,13 @@ class _OrgPageItem {
 /// - Extract Text from PDF (Arabic RTL + English with Copy & Save .txt)
 class PdfToolsScreen extends StatefulWidget {
   final int initialTabIndex;
+  final String? initialPdfPath;
 
-  const PdfToolsScreen({super.key, this.initialTabIndex = 0});
+  const PdfToolsScreen({
+    super.key,
+    this.initialTabIndex = 0,
+    this.initialPdfPath,
+  });
 
   @override
   State<PdfToolsScreen> createState() => _PdfToolsScreenState();
@@ -99,15 +104,22 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
   int _pdf2ImgDpi = 220;
   List<String> _pdf2ImgOutputs = [];
 
-  // 6. Extract Text state
+  // 6. Extract Text state (per-page selectable & separated!)
   String? _textSourcePath;
-  String _extractedText = '';
+  int _textPageCount = 0;
+  bool _textAllPages = true;
+  final Set<int> _textSelectedPages = <int>{}; // 0-based indices
+  List<({int pageNumber, String text})> _extractedPages = [];
 
   @override
   void initState() {
     super.initState();
     final idx = widget.initialTabIndex.clamp(0, _PdfToolTab.values.length - 1);
     _activeTab = _PdfToolTab.values[idx];
+    if (widget.initialPdfPath != null &&
+        _activeTab == _PdfToolTab.extractText) {
+      Future.microtask(() => _loadPdfForTextExtraction(widget.initialPdfPath!));
+    }
   }
 
   void _snack(String msg, {bool error = false}) {
@@ -601,10 +613,9 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
     }
   }
 
-  // ==================== 6. EXTRACT TEXT ====================
+  // ==================== 6. EXTRACT TEXT (PER-PAGE SELECTABLE & SEPARATED) ====================
 
-  Future<void> _pickPdfAndExtractText() async {
-    final isAr = AppStrings.of(context).isAr;
+  Future<void> _pickPdfForTextExtraction() async {
     try {
       final res = await FilePicker.platform.pickFiles(
         type: FileType.custom,
@@ -613,23 +624,75 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
       );
       final path = res?.files.single.path;
       if (path == null || !mounted) return;
+      await _loadPdfForTextExtraction(path);
+    } catch (e) {
+      _snack('$e', error: true);
+    }
+  }
 
-      setState(() {
-        _busy = true;
-        _busyLabel = isAr ? 'جاري استخراج النص من PDF...' : 'Extracting text...';
-        _textSourcePath = path;
-      });
-      final text = await AdawatToolsService.extractPdfText(path);
+  Future<void> _loadPdfForTextExtraction(String path) async {
+    final isAr = AppStrings.of(context).isAr;
+    setState(() {
+      _busy = true;
+      _busyLabel = isAr ? 'جاري قراءة صفحات الملف...' : 'Reading PDF pages...';
+      _textSourcePath = path;
+      _extractedPages = [];
+    });
+    try {
+      final info = await PdfNativeService.getPdfInfo(path);
       if (!mounted) return;
       setState(() {
-        _extractedText = text;
+        _textPageCount = info.pageCount;
+        _textAllPages = true;
+        _textSelectedPages
+          ..clear()
+          ..addAll(List<int>.generate(info.pageCount, (i) => i));
         _busy = false;
       });
-      if (text.trim().isEmpty) {
+    } catch (e) {
+      if (mounted) setState(() => _busy = false);
+      _snack('$e', error: true);
+    }
+  }
+
+  Future<void> _runExtractText({required bool allPages}) async {
+    final isAr = AppStrings.of(context).isAr;
+    final path = _textSourcePath;
+    if (path == null) return;
+    final targetIndices = allPages
+        ? null
+        : (_textSelectedPages.toList()..sort());
+    if (!allPages && (targetIndices == null || targetIndices.isEmpty)) {
+      _snack(
+        isAr ? 'اختر صفحة واحدة على الأقل للاستخراج' : 'Select at least 1 page first',
+      );
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _busyLabel = allPages
+          ? (isAr ? 'جاري استخراج النص من كل الصفحات...' : 'Extracting text from all pages...')
+          : (isAr
+              ? 'جاري استخراج النص من ${targetIndices!.length} صفحة...'
+              : 'Extracting text from ${targetIndices!.length} pages...');
+    });
+    try {
+      final pages = await AdawatToolsService.extractPdfTextByPages(
+        path,
+        pageIndices: targetIndices,
+      );
+      if (!mounted) return;
+      setState(() {
+        _extractedPages = pages;
+        _busy = false;
+      });
+      final hasAnyText = pages.any((p) => p.text.trim().isNotEmpty);
+      if (!hasAnyText) {
         _snack(
           isAr
-              ? 'هذا الملف عبارة عن صور ممسوحة (لا يحتوي نصًا رقميًا مدمجًا).'
-              : 'This PDF appears to be scanned images (no embedded text).',
+              ? 'الصفحات المختارة عبارة عن صور ممسوحة (لا تحتوي نصًا رقميًا مدمجًا).'
+              : 'Selected pages appear to be scanned images (no embedded text).',
         );
       }
     } catch (e) {
@@ -638,15 +701,32 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
     }
   }
 
+  String _formatCombinedExtractedText(bool isAr) {
+    final buf = StringBuffer();
+    for (int i = 0; i < _extractedPages.length; i++) {
+      final p = _extractedPages[i];
+      if (i > 0) buf.writeln('\n');
+      buf.writeln(isAr ? '===== صفحة ${p.pageNumber} =====' : '===== Page ${p.pageNumber} =====');
+      buf.write(p.text.trim().isEmpty
+          ? (isAr ? '(لا يوجد نص رقمي في هذه الصفحة)' : '(No embedded text on this page)')
+          : p.text.trim());
+    }
+    return buf.toString();
+  }
+
   Future<void> _saveAndShareExtractedText() async {
     final isAr = AppStrings.of(context).isAr;
-    if (_extractedText.trim().isEmpty) return;
+    if (_extractedPages.isEmpty) return;
+    final combined = _formatCombinedExtractedText(isAr);
     try {
       final outDir = await AdawatToolsService.getOutputDirectory();
       final base = _textSourcePath != null ? _baseName(_textSourcePath!) : 'pdf_text';
-      final outPath = '${outDir.path}/${base}_text.txt';
-      await File(outPath).writeAsString(_extractedText, flush: true);
-      await Share.shareXFiles([XFile(outPath)], text: isAr ? 'نص مستخرج من PDF' : 'Extracted PDF text');
+      final outPath = '${outDir.path}/$base.txt';
+      await File(outPath).writeAsString(combined, flush: true);
+      await Share.shareXFiles(
+        [XFile(outPath, name: '$base.txt')],
+        text: isAr ? 'نص مستخرج من PDF' : 'Extracted PDF text',
+      );
     } catch (e) {
       _snack('$e', error: true);
     }
@@ -1675,9 +1755,11 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
     );
   }
 
-  // ---------- TAB 6: EXTRACT TEXT ----------
+  // ---------- TAB 6: EXTRACT TEXT (PER-PAGE SELECTABLE & SEPARATED) ----------
 
   Widget _buildExtractTextTab(bool isAr, bool isDark) {
+    final arabicRe = RegExp(r'[\u0600-\u06FF]');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1687,84 +1769,306 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                isAr ? 'استخراج النصوص من PDF (عربي وإنجليزي)' : 'Extract Text from PDF (Arabic & English)',
+                isAr ? 'استخراج النصوص من PDF (صفحة بصفحة)' : 'Extract PDF Text (Page by Page)',
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
               const SizedBox(height: 4),
               Text(
                 isAr
-                    ? 'يدعم استخراج النصوص العربية بترتيب صحيح مع النسخ بضغطة واحدة أو الحفظ كملف TXT.'
-                    : 'Arabic RTL-aware PDF text extraction with 1-tap copy or TXT export.',
+                    ? 'اختر الصفحات التي تريد استخراج النص منها أو استخرج الملف بالكامل — وتظهر كل صفحة منفصلة لوحدها مع زر نسخ ومشاركة لكل صفحة.'
+                    : 'Choose specific pages or extract the entire file — each page stays cleanly separated with its own Copy & Share.',
                 style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black54),
               ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: _pickPdfAndExtractText,
+                  onPressed: _pickPdfForTextExtraction,
                   style: FilledButton.styleFrom(backgroundColor: AppColors.primaryViolet),
-                  icon: const Icon(Icons.text_snippet_rounded),
+                  icon: const Icon(Icons.picture_as_pdf_rounded),
                   label: Text(
                     _textSourcePath == null
-                        ? (isAr ? 'اختيار ملف PDF لاستخراج النص' : 'Pick PDF to Extract Text')
-                        : _textSourcePath!.split('/').last,
+                        ? (isAr ? 'اختيار ملف PDF' : 'Pick PDF File')
+                        : '${_textSourcePath!.split('/').last} ($_textPageCount ${isAr ? 'صفحة' : 'pages'})',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-        if (_extractedText.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          _buildCard(
-            isDark: isDark,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+              if (_textSourcePath != null && _textPageCount > 0) ...[
+                const SizedBox(height: 14),
                 Row(
                   children: [
-                    Text(
-                      isAr
-                          ? '${_extractedText.length} حرف'
-                          : '${_extractedText.length} chars',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: Center(
+                          child: Text(
+                            isAr ? 'كل الملف ($_textPageCount)' : 'All Pages ($_textPageCount)',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                        ),
+                        selected: _textAllPages,
+                        selectedColor: AppColors.primaryViolet,
+                        labelStyle: TextStyle(color: _textAllPages ? Colors.white : null),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _textAllPages = true),
+                      ),
                     ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: _extractedText));
-                        _snack(isAr ? 'تم نسخ النص!' : 'Copied!');
-                      },
-                      icon: const Icon(Icons.copy_rounded, size: 17),
-                      label: Text(isAr ? 'نسخ' : 'Copy'),
-                    ),
-                    TextButton.icon(
-                      onPressed: _saveAndShareExtractedText,
-                      icon: const Icon(Icons.share_rounded, size: 17),
-                      label: Text(isAr ? 'حفظ TXT' : 'Save TXT'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: Center(
+                          child: Text(
+                            isAr
+                                ? 'اختيار صفحات (${_textSelectedPages.length})'
+                                : 'Select Pages (${_textSelectedPages.length})',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                        ),
+                        selected: !_textAllPages,
+                        selectedColor: AppColors.primaryViolet,
+                        labelStyle: TextStyle(color: !_textAllPages ? Colors.white : null),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _textAllPages = false),
+                      ),
                     ),
                   ],
                 ),
-                const Divider(),
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 340),
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkElevated : const Color(0xFFF6F4FB),
-                    borderRadius: BorderRadius.circular(12),
+                if (!_textAllPages) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        isAr ? 'اضغط على أرقام الصفحات لتحديدها:' : 'Tap page numbers to select:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? Colors.white70 : Colors.black54,
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => setState(() {
+                          _textSelectedPages
+                            ..clear()
+                            ..addAll(List<int>.generate(_textPageCount, (i) => i));
+                        }),
+                        child: Text(isAr ? 'تحديد الكل' : 'All'),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => setState(() => _textSelectedPages.clear()),
+                        child: Text(isAr ? 'مسح' : 'Clear'),
+                      ),
+                    ],
                   ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      _extractedText,
-                      style: const TextStyle(fontSize: 13.5, height: 1.55),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 165),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: List.generate(_textPageCount, (idx) {
+                          final selected = _textSelectedPages.contains(idx);
+                          return FilterChip(
+                            label: Text(
+                              isAr ? 'ص ${idx + 1}' : 'P${idx + 1}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                                color: selected ? Colors.white : null,
+                              ),
+                            ),
+                            selected: selected,
+                            selectedColor: AppColors.primaryViolet,
+                            checkmarkColor: Colors.white,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (v) {
+                              setState(() {
+                                if (v) {
+                                  _textSelectedPages.add(idx);
+                                } else {
+                                  _textSelectedPages.remove(idx);
+                                }
+                              });
+                            },
+                          );
+                        }),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: FilledButton.icon(
+                    onPressed: () => _runExtractText(allPages: _textAllPages),
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.primaryViolet),
+                    icon: const Icon(Icons.text_snippet_rounded, size: 19),
+                    label: Text(
+                      _textAllPages
+                          ? (isAr
+                              ? 'استخراج كل الصفحات ($_textPageCount صفحة منفصلة)'
+                              : 'Extract All $_textPageCount Pages Separately')
+                          : (isAr
+                              ? 'استخراج الصفحات المحددة (${_textSelectedPages.length})'
+                              : 'Extract Selected Pages (${_textSelectedPages.length})'),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+        if (_extractedPages.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _buildCard(
+            isDark: isDark,
+            child: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded,
+                    color: AppColors.success, size: 19),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isAr
+                        ? 'تم استخراج ${_extractedPages.length} صفحة منفصلة'
+                        : 'Extracted ${_extractedPages.length} pages separately',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: _formatCombinedExtractedText(isAr)),
+                    );
+                    _snack(isAr ? 'تم نسخ نص كل الصفحات!' : 'Copied all pages!');
+                  },
+                  icon: const Icon(Icons.copy_all_rounded, size: 17),
+                  label: Text(isAr ? 'نسخ الكل' : 'Copy All'),
+                ),
+                TextButton.icon(
+                  onPressed: _saveAndShareExtractedText,
+                  icon: const Icon(Icons.share_rounded, size: 17),
+                  label: Text(isAr ? 'TXT' : 'TXT'),
+                ),
+              ],
             ),
           ),
+          const SizedBox(height: 10),
+          for (final page in _extractedPages) ...[
+            _buildCard(
+              isDark: isDark,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          isAr ? 'صفحة ${page.pageNumber}' : 'Page ${page.pageNumber}',
+                          style: const TextStyle(
+                            color: AppColors.primaryViolet,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isAr
+                            ? '${page.text.trim().length} حرف'
+                            : '${page.text.trim().length} chars',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (page.text.trim().isNotEmpty) ...[
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: isAr ? 'نسخ هذه الصفحة' : 'Copy this page',
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: page.text.trim()));
+                            _snack(
+                              isAr
+                                  ? 'تم نسخ نص صفحة ${page.pageNumber} ✓'
+                                  : 'Copied page ${page.pageNumber} ✓',
+                            );
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: isAr ? 'مشاركة هذه الصفحة' : 'Share this page',
+                          onPressed: () {
+                            Share.share(
+                              page.text.trim(),
+                              subject: isAr
+                                  ? 'صفحة ${page.pageNumber}'
+                                  : 'Page ${page.pageNumber}',
+                            );
+                          },
+                          icon: const Icon(Icons.share_rounded, size: 18),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? AppColors.darkElevated
+                          : const Color(0xFFF6F4FB),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: page.text.trim().isEmpty
+                        ? Text(
+                            isAr
+                                ? 'لا يوجد نص رقمي مدمج في هذه الصفحة (قد تكون صورة ممسوحة).'
+                                : 'No embedded text found on this page (may be a scanned image).',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontStyle: FontStyle.italic,
+                              color: isDark ? Colors.white54 : Colors.black45,
+                            ),
+                          )
+                        : SingleChildScrollView(
+                            child: SelectableText(
+                              page.text.trim(),
+                              textDirection: arabicRe.hasMatch(page.text)
+                                  ? TextDirection.rtl
+                                  : TextDirection.ltr,
+                              style: const TextStyle(fontSize: 13.5, height: 1.55),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
         ],
       ],
     );
