@@ -472,7 +472,7 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
         canvasHeight: canvasH,
         layers: firstPage.layers,
         pages: pages,
-        activePageIndex: 0,
+        currentPageIndex: 0,
         thumbnailPath: thumbPath,
       );
       final project = ProjectModel.fromEditorState(
