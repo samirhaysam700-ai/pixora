@@ -21,6 +21,7 @@ import '../pdf/screens/pdf_reader_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
 import '../projects/services/project_share_service.dart';
+import '../projects/widgets/share_collaborate_sheet.dart';
 import '../tools/screens/file_converter_screen.dart';
 import '../tools/screens/id_card_scanner_screen.dart';
 import '../tools/screens/pdf_tools_screen.dart';
@@ -595,6 +596,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           // ---- AUTOMATIC GITHUB UPDATE NOTIFICATION BANNER ----
           const SliverToBoxAdapter(child: UpdateBannerCard()),
 
+          // ---- LIVE COLLABORATION INVITES BANNER ----
+          const SliverToBoxAdapter(child: CollaborationInvitesBanner()),
+
           // ---- LIVE REAL SEARCH RESULTS VIEW ----
           if (isSearching) ...[
             if (matchingProjects.isNotEmpty) ...[
@@ -810,9 +814,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                             padding: EdgeInsets.zero,
                                             onSelected: (val) {
                                               if (val == 'share_project') {
-                                                ProjectShareService
-                                                    .exportAndShareProject(
-                                                        context, ref, p);
+                                                showShareCollaborateSheet(
+                                                    context, ref, p);
                                               } else if (val == 'rename') {
                                                 _renameProject(p);
                                               } else if (val == 'dup') {
@@ -839,8 +842,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                                     const SizedBox(width: 8),
                                                     Text(
                                                       s.isAr
-                                                          ? 'مشاركة المشروع (.warda)'
-                                                          : 'Share Project (.warda)',
+                                                          ? 'مشاركة وتعاون 👥'
+                                                          : 'Share & Collaborate',
                                                     ),
                                                   ],
                                                 ),

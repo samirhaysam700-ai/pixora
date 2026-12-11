@@ -73,6 +73,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         ) {
     if (FirebaseBootstrap.isReady) {
       _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user != null) {
+          unawaited(_upsertUserProfile(user));
+        }
         state = state.copyWith(
           isFirebaseReady: true,
           user: user,
@@ -341,14 +344,34 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> _upsertUserProfile(User user) async {
     try {
+      final email = (user.email ?? '').trim();
+      final name = (user.displayName != null && user.displayName!.trim().isNotEmpty)
+          ? user.displayName!.trim()
+          : (email.contains('@') ? email.split('@').first : 'Warda User');
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set(
         {
           'uid': user.uid,
-          'email': user.email,
-          'displayName': user.displayName,
+          'email': email,
+          'displayName': name,
           'photoUrl': user.photoURL,
           'appVersion': AppVersion.versionName,
           'lastSeenAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+      // Also publish lightweight searchable public profile for real-time project invites!
+      await FirebaseFirestore.instance
+          .collection('user_profiles')
+          .doc(user.uid)
+          .set(
+        {
+          'uid': user.uid,
+          'displayName': name,
+          'displayNameLower': name.toLowerCase(),
+          'email': email,
+          'emailLower': email.toLowerCase(),
+          'photoUrl': user.photoURL,
+          'updatedAt': FieldValue.serverTimestamp(),
         },
         SetOptions(merge: true),
       );

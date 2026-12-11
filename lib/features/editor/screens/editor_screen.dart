@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -12,7 +13,11 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/image_helper.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../pinterest/widgets/pinterest_search_view.dart';
+import '../../projects/models/project_model.dart';
+import '../../projects/services/collaboration_service.dart';
+import '../../projects/widgets/share_collaborate_sheet.dart';
 import '../../tools/widgets/warda_quick_tools_sheet.dart';
 import '../models/editor_layer.dart';
 import '../models/editor_state.dart';
@@ -55,17 +60,78 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   bool _sheetOpen = false;
   int _contextualSubTab = 0;
   bool _exiting = false;
+  StreamSubscription<LiveSharedProjectUpdate>? _collabSub;
+  String? _watchedCollabId;
+  int _lastCollabRevision = 0;
+  String? _remoteUpdateBanner;
+  Timer? _remoteBannerTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Future.microtask(_syncCollabSubscription);
   }
 
   @override
   void dispose() {
+    _collabSub?.cancel();
+    _remoteBannerTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _syncCollabSubscription() {
+    if (!mounted) return;
+    final projectId = ref.read(editorProvider).projectId;
+    final isShared = ref.read(collaborationProvider).isSharedProject(projectId);
+    if (!isShared) {
+      _collabSub?.cancel();
+      _collabSub = null;
+      _watchedCollabId = null;
+      return;
+    }
+    if (_watchedCollabId == projectId && _collabSub != null) return;
+    _collabSub?.cancel();
+    _watchedCollabId = projectId;
+    _lastCollabRevision =
+        ref.read(collaborationProvider).sharedById(projectId)?.revision ?? 0;
+
+    _collabSub = CollaborationService.watchSharedProject(projectId).listen(
+      (update) {
+        if (!mounted) return;
+        final myUid = ref.read(authProvider).uid;
+        final notifier = ref.read(editorProvider.notifier);
+        if (update.revision <= _lastCollabRevision ||
+            update.revision <= notifier.lastPushedCollabRevision) {
+          return;
+        }
+        _lastCollabRevision = update.revision;
+        if (update.editedByUid != null && update.editedByUid == myUid) return;
+
+        notifier.applyRemoteCollaborativeUpdate(update.project);
+        final editorName = update.editedByName ?? 'Collaborator';
+        final isAr = AppStrings.of(context).isAr;
+        setState(() {
+          _remoteUpdateBanner = isAr
+              ? 'تم التحديث المباشر بواسطة $editorName'
+              : 'Live update from $editorName';
+        });
+        _remoteBannerTimer?.cancel();
+        _remoteBannerTimer = Timer(const Duration(milliseconds: 2800), () {
+          if (mounted) setState(() => _remoteUpdateBanner = null);
+        });
+      },
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _openCollabShareSheet() async {
+    await ref.read(editorProvider.notifier).saveProjectNow(activeInEditor: true);
+    if (!mounted) return;
+    final proj = ProjectModel.fromEditorState(ref.read(editorProvider));
+    await showShareCollaborateSheet(context, ref, proj);
+    if (mounted) _syncCollabSubscription();
   }
 
   /// Mandatory immediate crash-safe save when app goes to background or closes.
@@ -96,6 +162,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           ),
         ),
         actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openCollabShareSheet();
+            },
+            child: Text(s.isAr ? 'تعاون / مشاركة 👥' : 'Collaborate 👥'),
+          ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
@@ -831,6 +904,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     final s = AppStrings.of(context);
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
+    final sharedMeta =
+        ref.watch(collaborationProvider).sharedById(state.projectId);
+    if (sharedMeta != null && _watchedCollabId != state.projectId) {
+      Future.microtask(_syncCollabSubscription);
+    }
 
     // Keep contextual sub-tab synced immediately on selection change without
     // unexpectedly covering the canvas when the user just wants to move/resize.
@@ -1057,6 +1135,43 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           notifier.toggleGrid();
                         },
                       ),
+                      // Live Collaborators / Share Invite button
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: s.isAr ? 'تعاون ومشاركة المشروع' : 'Collaborate & Share',
+                        icon: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            const Icon(
+                              Icons.group_add_outlined,
+                              size: 20,
+                              color: Colors.white,
+                            ),
+                            if (sharedMeta != null && sharedMeta.members.length > 1)
+                              Positioned(
+                                top: -4,
+                                right: -6,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.success,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    '${sharedMeta.members.length}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        onPressed: _openCollabShareSheet,
+                      ),
                       // Quick Tools (Convert / Compress / 4x6 / Scanner / PDF)
                       IconButton(
                         visualDensity: VisualDensity.compact,
@@ -1095,6 +1210,41 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     onEditSelectedText: _openEditTextDialog,
                     onOpenPagesOverview: _openPagesOverview,
                   ),
+                  if (_remoteUpdateBanner != null)
+                    Positioned(
+                      top: 10,
+                      left: 16,
+                      right: 16,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 6),
+                            decoration: BoxDecoration(
+                              gradient: AppColors.primaryGradient,
+                              borderRadius: BorderRadius.circular(99),
+                              boxShadow: AppColors.primaryGlow(opacity: 0.35),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.sync_rounded,
+                                    size: 14, color: Colors.white),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _remoteUpdateBanner!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
 
                   // ---- FLOATING SLIDING BOTTOM SHEET OVER CANVAS (CANVA-STYLE) ----
                   // Artboard stays at 100% exact dimensions even when text/tool controls open!

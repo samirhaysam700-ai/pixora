@@ -5,10 +5,12 @@ import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../auth/providers/auth_provider.dart';
 import '../../collage/models/collage_layout.dart';
 import '../../projects/data/atomic_project_storage.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
+import '../../projects/services/collaboration_service.dart';
 import '../../templates/models/template_model.dart';
 import '../models/adjustment_state.dart';
 import '../models/background_state.dart';
@@ -35,6 +37,9 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   Timer? _debounceTimer;
   EditorState? _gestureStartSnapshot;
+  bool _collabPushInFlight = false;
+  ProjectModel? _collabPendingProject;
+  int lastPushedCollabRevision = 0;
 
   EditorNotifier(this._ref)
       : super(EditorState(projectId: const Uuid().v4()));
@@ -139,6 +144,71 @@ class EditorNotifier extends StateNotifier<EditorState> {
       lastSavedAt: DateTime.now(),
       saveStatus: SaveStatus.saved,
       thumbnailPath: thumbPath,
+    );
+
+    // Real-time two-way collaborative sync if this project is shared with friends!
+    final collab = _ref.read(collaborationProvider);
+    final auth = _ref.read(authProvider);
+    if (collab.isSharedProject(project.id) && auth.uid != null) {
+      _enqueueCollabPush(project, auth.uid!, auth.displayName);
+    }
+  }
+
+  void _enqueueCollabPush(ProjectModel proj, String uid, String name) {
+    _collabPendingProject = proj;
+    if (_collabPushInFlight) return;
+    _collabPushInFlight = true;
+    unawaited(_drainCollabPush(uid, name));
+  }
+
+  Future<void> _drainCollabPush(String uid, String name) async {
+    try {
+      while (_collabPendingProject != null && mounted) {
+        final next = _collabPendingProject!;
+        _collabPendingProject = null;
+        try {
+          final rev = await CollaborationService.pushCollaborativeUpdate(
+            project: next,
+            editorUid: uid,
+            editorName: name,
+          );
+          if (rev > lastPushedCollabRevision) {
+            lastPushedCollabRevision = rev;
+          }
+        } catch (_) {}
+      }
+    } finally {
+      _collabPushInFlight = false;
+    }
+  }
+
+  /// Applies an incoming real-time edit from a collaborator WITHOUT echoing back!
+  void applyRemoteCollaborativeUpdate(ProjectModel remote) {
+    if (!mounted || remote.id != state.projectId) return;
+    // Do not interrupt active text typing or active drag gesture mid-stroke
+    if (state.editingTextLayerId != null || _gestureStartSnapshot != null) return;
+    final parsed = EditorState.fromDocumentJson(remote.documentJson);
+    final safePageIdx = parsed.pages.isEmpty
+        ? 0
+        : state.currentPageIndex.clamp(0, parsed.pages.length - 1);
+    final activePage =
+        parsed.pages.isNotEmpty ? parsed.pages[safePageIdx] : null;
+    state = parsed.copyWith(
+      currentPageIndex: safePageIdx,
+      layers: activePage?.layers ?? parsed.layers,
+      strokes: activePage?.strokes ?? parsed.strokes,
+      background: activePage?.background ?? parsed.background,
+      canvasZoom: state.canvasZoom,
+      activeTool: state.activeTool,
+      showGrid: state.showGrid,
+      thumbnailPath: remote.thumbnailPath ?? state.thumbnailPath,
+      lastSavedAt: DateTime.now(),
+      saveStatus: SaveStatus.saved,
+    );
+    unawaited(
+      _ref
+          .read(projectsProvider.notifier)
+          .upsert(remote, activeInEditor: true, syncToCloud: false),
     );
   }
 

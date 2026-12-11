@@ -41,7 +41,7 @@ class _ScannedDocPage {
   String rawPath;
   String? filteredPath;
 
-  _ScannedDocPage({required this.rawPath, this.filteredPath});
+  _ScannedDocPage({required this.rawPath});
 
   String get displayPath => filteredPath ?? rawPath;
 }

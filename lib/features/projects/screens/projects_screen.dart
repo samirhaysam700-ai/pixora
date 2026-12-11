@@ -7,10 +7,14 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/widgets/account_cloud_widgets.dart';
+import '../../editor/providers/editor_provider.dart';
+import '../../editor/screens/editor_screen.dart';
 import '../models/project_model.dart';
 import '../providers/projects_provider.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/collaboration_service.dart';
 import '../services/project_share_service.dart';
+import '../widgets/share_collaborate_sheet.dart';
 
 class ProjectsScreen extends ConsumerWidget {
   const ProjectsScreen({super.key});
@@ -41,6 +45,42 @@ class ProjectsScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _openSharedProject(
+    BuildContext context,
+    WidgetRef ref,
+    SharedProjectSummary summary,
+  ) async {
+    final s = AppStrings.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      final proj = await CollaborationService.fetchSharedProjectFull(summary.id);
+      if (context.mounted) Navigator.pop(context);
+      if (proj == null || !context.mounted) return;
+      await ref
+          .read(projectsProvider.notifier)
+          .upsert(proj, activeInEditor: true, syncToCloud: false);
+      if (!context.mounted) return;
+      ref.read(editorProvider.notifier).openProject(proj);
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const EditorScreen()),
+      );
+    } catch (e) {
+      if (context.mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.isAr ? 'تعذّر فتح التصميم المشترك: $e' : '$e'),
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = AppStrings.of(context);
@@ -48,6 +88,7 @@ class ProjectsScreen extends ConsumerWidget {
     final projects = ref.watch(projectsProvider);
     final auth = ref.watch(authProvider);
     final sync = ref.watch(cloudSyncProvider);
+    final collab = ref.watch(collaborationProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -165,7 +206,143 @@ class ProjectsScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
+              const CollaborationInvitesBanner(),
+              if (collab.sharedProjects.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.groups_rounded,
+                          size: 18, color: AppColors.primaryViolet),
+                      const SizedBox(width: 6),
+                      Text(
+                        s.isAr
+                            ? 'تصاميم مشتركة مباشرة (${collab.sharedProjects.length})'
+                            : 'Shared Live Designs (${collab.sharedProjects.length})',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 118,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: collab.sharedProjects.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 10),
+                    itemBuilder: (_, idx) {
+                      final sp = collab.sharedProjects[idx];
+                      final thumb = collab.sharedThumbPaths[sp.id];
+                      return GestureDetector(
+                        onTap: () => _openSharedProject(context, ref, sp),
+                        child: Container(
+                          width: 158,
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurface(isDark),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: AppColors.primaryViolet
+                                  .withValues(alpha: 0.4),
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (thumb != null &&
+                                        File(thumb).existsSync())
+                                      Image.file(File(thumb), fit: BoxFit.cover)
+                                    else
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              Color(sp.accentColor),
+                                              AppColors.primaryViolet,
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.62),
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.group_rounded,
+                                                size: 11, color: Colors.white),
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              '${sp.members.length}',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(8, 5, 8, 6),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      sp.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                    if (sp.lastEditedByName != null)
+                                      Text(
+                                        s.isAr
+                                            ? 'آخر تعديل: ${sp.lastEditedByName}'
+                                            : 'Edited by ${sp.lastEditedByName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          color: AppColors.textMuted(isDark),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               Expanded(
                 child: projects.isEmpty
                     ? Center(
@@ -322,9 +499,8 @@ class ProjectsScreen extends ConsumerWidget {
                                           iconSize: 18,
                                           onSelected: (val) {
                                             if (val == 'share_project') {
-                                              ProjectShareService
-                                                  .exportAndShareProject(
-                                                      context, ref, p);
+                                              showShareCollaborateSheet(
+                                                  context, ref, p);
                                             } else if (val == 'rename') {
                                               _showRenameDialog(context, ref, p);
                                             } else if (val == 'dup') {
@@ -347,8 +523,8 @@ class ProjectsScreen extends ConsumerWidget {
                                                   const SizedBox(width: 8),
                                                   Text(
                                                     s.isAr
-                                                        ? 'مشاركة المشروع (.warda)'
-                                                        : 'Share Project (.warda)',
+                                                        ? 'مشاركة وتعاون 👥'
+                                                        : 'Share & Collaborate',
                                                   ),
                                                 ],
                                               ),
