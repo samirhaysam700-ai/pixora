@@ -251,11 +251,14 @@ class ExportService {
     required String projectName,
     bool saveToGallery = true,
   }) async {
-    final safeName = projectName
-        .replaceAll(RegExp(r'[^a-zA-Z0-9\u0600-\u06FF_-]+'), '_')
-        .trim();
-    final fileName =
-        '${safeName.isEmpty ? 'warda_design' : safeName}_${DateTime.now().millisecondsSinceEpoch}.${_ext(options.format)}';
+    // Keep the exact name the user typed (Arabic/English/spaces), stripping only
+    // illegal filesystem characters — ZERO random/timestamp numbers appended!
+    final cleanName = projectName
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]+'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final baseName = cleanName.isEmpty ? 'warda design' : cleanName;
+    final fileName = '$baseName.${_ext(options.format)}';
 
     File file;
     if (options.format == ExportFormat.pdf) {
@@ -294,8 +297,9 @@ class ExportService {
   }
 
   static Future<void> shareFile(File file, {String? subject}) async {
+    final name = file.path.split('/').last;
     await Share.shareXFiles(
-      [XFile(file.path)],
+      [XFile(file.path, name: name)],
       text: subject ?? 'Created with warda editor',
     );
   }

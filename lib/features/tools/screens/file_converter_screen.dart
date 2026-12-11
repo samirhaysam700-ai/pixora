@@ -239,8 +239,7 @@ class _FileConverterScreenState extends State<FileConverterScreen> {
       });
 
       final outDir = await AdawatToolsService.getOutputDirectory();
-      final outPath =
-          '${outDir.path}/${_baseName(path)}_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      final outPath = '${outDir.path}/${_baseName(path)}.pdf';
       final result = await AdawatToolsService.documentToPdf(
         inputPath: path,
         outputPath: outPath,
@@ -312,12 +311,12 @@ class _FileConverterScreenState extends State<FileConverterScreen> {
       if (zipBytes == null) throw Exception('ZIP encode failed');
 
       final rawName = _zipNameCtrl.text
+          .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]+'), '')
           .trim()
-          .replaceAll(RegExp(r'[^a-zA-Z0-9_\u0600-\u06FF-]'), '_');
-      final safeName = rawName.isEmpty ? 'warda_archive' : rawName;
+          .replaceAll(RegExp(r'\s+'), ' ');
+      final safeName = rawName.isEmpty ? 'warda archive' : rawName;
       final outDir = await AdawatToolsService.getOutputDirectory();
-      final outPath =
-          '${outDir.path}/${safeName}_${DateTime.now().millisecondsSinceEpoch}.zip';
+      final outPath = '${outDir.path}/$safeName.zip';
       await File(outPath).writeAsBytes(zipBytes, flush: true);
 
       if (!mounted) return;

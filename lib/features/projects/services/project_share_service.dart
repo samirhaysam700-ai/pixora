@@ -210,12 +210,12 @@ class ProjectShareService {
       if (!await shareDir.exists()) {
         await shareDir.create(recursive: true);
       }
-      final safeName = ready.name
-          .replaceAll(RegExp(r'[^\w\u0600-\u06FF\-\s]+'), '')
+      final cleanName = ready.name
+          .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]+'), '')
           .trim()
-          .replaceAll(RegExp(r'\s+'), '_');
+          .replaceAll(RegExp(r'\s+'), ' ');
       final fileName =
-          '${safeName.isEmpty ? 'warda_design' : safeName}.warda';
+          '${cleanName.isEmpty ? 'warda design' : cleanName}.warda';
       final outFile = File('${shareDir.path}/$fileName');
       await outFile.writeAsBytes(zipBytes, flush: true);
       outFilePath = outFile.path;

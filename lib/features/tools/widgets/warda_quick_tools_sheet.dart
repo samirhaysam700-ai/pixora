@@ -109,7 +109,7 @@ class _WardaQuickToolsSheetState extends State<_WardaQuickToolsSheet> {
     try {
       final dir = await AdawatToolsService.getOutputDirectory(subFolder: 'converted');
       final ext = fmt == 'tiff' ? 'tif' : fmt;
-      final outPath = '${dir.path}/${_baseName}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      final outPath = '${dir.path}/$_baseName.$ext';
       final res = await AdawatToolsService.convertImage(
         inputPath: widget.filePath,
         outputPath: outPath,
@@ -146,7 +146,7 @@ class _WardaQuickToolsSheetState extends State<_WardaQuickToolsSheet> {
     });
     try {
       final dir = await AdawatToolsService.getOutputDirectory();
-      final outPath = '${dir.path}/${_baseName}_compressed_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      final outPath = '${dir.path}/${_baseName}_compressed.pdf';
       final res = await AdawatToolsService.compressPdf(
         inputPath: widget.filePath,
         outputPath: outPath,
