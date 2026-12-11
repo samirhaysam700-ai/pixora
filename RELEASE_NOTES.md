@@ -1,9 +1,9 @@
 ### بالعربية
-- **حسابات Gmail والمزامنة السحابية عبر Firebase**:
-  - تسجيل دخول سلس بحساب **Google / Gmail** من الشاشة الرئيسية أو صفحة الإعدادات أو شاشة المشاريع (اختياري مع استمرار العمل الكامل أوفلاين)
-  - حفظ ومزامنة تلقائية لجميع مشاريعك وصورها وصفحاتها سحابياً عبر **Firebase Firestore** (تعمل مجاناً بالكامل على باقة Spark)، مع شارة الحفظ السحابي على المشاريع واستعادة تصاميمك على أي جهاز بمجرد تسجيل الدخول
+- **إنشاء حساب وتسجيل الدخول بالبريد الإلكتروني وكلمة المرور + Gmail**:
+  - أضفنا إمكانية **إنشاء حساب جديد** أو **تسجيل الدخول** بالبريد الإلكتروني وكلمة المرور (مع الاسم وإظهار/إخفاء كلمة المرور واستعادة كلمة المرور عند نسيانها) بجانب الدخول السريع بحساب **Gmail**
+  - جميع مشاريعك وصورها تتحفظ وتتزامن تلقائياً سحابياً مع حسابك عبر **Firebase Firestore** وتستعيدها على أي جهاز
 
 ### English
-- **Gmail Accounts & Firebase Cloud Project Sync**:
-  - Seamless optional **Google / Gmail Sign-In** from Home, Profile, and Projects while keeping full offline editing support
-  - Automatic two-way **Firebase Firestore** cloud backup and restore for all projects, thumbnails, pages, and image assets (100% compatible with the free Spark plan), complete with live sync status indicators
+- **Email & Password Account Sign-Up / Sign-In + Gmail**:
+  - Added full **Email & Password** account creation, sign-in, display name, password visibility toggle, and password reset right alongside **Google / Gmail Sign-In**
+  - All projects and their assets automatically sync to your personal Firebase cloud account across devices

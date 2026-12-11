@@ -7,13 +7,23 @@ import '../../projects/providers/projects_provider.dart';
 import '../../projects/services/cloud_sync_service.dart';
 import '../providers/auth_provider.dart';
 
-/// Opens a sleek Royal-Violet bottom sheet for Gmail Sign-In & Cloud Backup status.
+/// Opens a sleek Royal-Violet bottom sheet for Gmail & Email Sign-In / Cloud Backup status.
 void showAccountCloudSheet(BuildContext context) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (_) => const _AccountCloudBottomSheet(),
+  );
+}
+
+/// Opens a dedicated Email & Password Sign-Up / Sign-In bottom sheet.
+void showEmailAuthSheet(BuildContext context, {bool startInSignUp = true}) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _EmailAuthBottomSheet(startInSignUp: startInSignUp),
   );
 }
 
@@ -230,8 +240,8 @@ class AccountCloudCard extends ConsumerWidget {
                       const SizedBox(height: 2),
                       Text(
                         s.isAr
-                            ? 'سجّل دخولك بـ Gmail لمزامنة تصاميمك تلقائياً واستعادتها على أي جهاز'
-                            : 'Sign in with Gmail to auto-save and restore designs across devices',
+                            ? 'سجّل بحساب Gmail أو بريدك الإلكتروني لمزامنة تصاميمك تلقائياً واستعادتها على أي جهاز'
+                            : 'Sign in with Gmail or Email to auto-save and restore designs across devices',
                         style: TextStyle(
                           fontSize: 11.8,
                           color: AppColors.textMuted(isDark),
@@ -355,6 +365,70 @@ class AccountCloudCard extends ConsumerWidget {
                         ],
                       ),
               ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      onPressed: auth.isLoading
+                          ? null
+                          : () {
+                              authNotifier.clearError();
+                              showEmailAuthSheet(context, startInSignUp: true);
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryViolet,
+                        side: BorderSide(
+                          color: AppColors.primaryViolet.withValues(alpha: 0.4),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                      label: Text(
+                        s.isAr ? 'حساب بالبريد' : 'Email Sign Up',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      onPressed: auth.isLoading
+                          ? null
+                          : () {
+                              authNotifier.clearError();
+                              showEmailAuthSheet(context, startInSignUp: false);
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.textPrimary(isDark),
+                        side: BorderSide(color: AppColors.borderSubtle(isDark)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.mail_outline_rounded, size: 17),
+                      label: Text(
+                        s.isAr ? 'دخول بالبريد' : 'Email Sign In',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -598,6 +672,383 @@ class AccountCloudCard extends ConsumerWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _EmailAuthBottomSheet extends ConsumerStatefulWidget {
+  final bool startInSignUp;
+
+  const _EmailAuthBottomSheet({required this.startInSignUp});
+
+  @override
+  ConsumerState<_EmailAuthBottomSheet> createState() =>
+      _EmailAuthBottomSheetState();
+}
+
+class _EmailAuthBottomSheetState extends ConsumerState<_EmailAuthBottomSheet> {
+  late bool _isSignUp;
+  bool _obscurePassword = true;
+  bool _sendingReset = false;
+  String? _localMessage;
+  bool _localMessageIsSuccess = false;
+
+  final _nameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _isSignUp = widget.startInSignUp;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final s = AppStrings.of(context);
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _localMessage = null;
+      _localMessageIsSuccess = false;
+    });
+
+    final notifier = ref.read(authProvider.notifier);
+    final bool ok;
+    if (_isSignUp) {
+      ok = await notifier.signUpWithEmail(
+        name: _nameCtrl.text,
+        email: _emailCtrl.text,
+        password: _passCtrl.text,
+        isAr: s.isAr,
+      );
+    } else {
+      ok = await notifier.signInWithEmail(
+        email: _emailCtrl.text,
+        password: _passCtrl.text,
+        isAr: s.isAr,
+      );
+    }
+
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isSignUp
+                ? (s.isAr
+                    ? 'تم إنشاء حسابك بنجاح! جاري مزامنة مشاريعك سحابياً ☁️'
+                    : 'Account created! Syncing your projects to the cloud ☁️')
+                : (s.isAr
+                    ? 'أهلاً بعودتك! جاري مزامنة مشاريعك سحابياً ☁️'
+                    : 'Welcome back! Syncing your projects to the cloud ☁️'),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    final s = AppStrings.of(context);
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _sendingReset = true;
+      _localMessage = null;
+    });
+    final err = await ref.read(authProvider.notifier).sendPasswordResetEmail(
+          email: _emailCtrl.text,
+          isAr: s.isAr,
+        );
+    if (!mounted) return;
+    setState(() {
+      _sendingReset = false;
+      if (err == null) {
+        _localMessageIsSuccess = true;
+        _localMessage = s.isAr
+            ? 'تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني ✓'
+            : 'Password reset link sent to your email ✓';
+      } else {
+        _localMessageIsSuccess = false;
+        _localMessage = err;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final auth = ref.watch(authProvider);
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    final String? displayMsg = _localMessage ?? auth.error;
+    final bool isSuccessMsg = _localMessage != null && _localMessageIsSuccess;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.cardSurface(isDark),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(top: BorderSide(color: AppColors.borderSubtle(isDark))),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        20 + bottomInset + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.borderSubtle(isDark),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Mode toggle: Create Account | Sign In
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: AppColors.chipFill(isDark),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        ref.read(authProvider.notifier).clearError();
+                        setState(() {
+                          _isSignUp = true;
+                          _localMessage = null;
+                        });
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          gradient:
+                              _isSignUp ? AppColors.primaryGradient : null,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          s.isAr ? 'إنشاء حساب جديد' : 'Create Account',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: _isSignUp
+                                ? Colors.white
+                                : AppColors.textMuted(isDark),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        ref.read(authProvider.notifier).clearError();
+                        setState(() {
+                          _isSignUp = false;
+                          _localMessage = null;
+                        });
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          gradient:
+                              !_isSignUp ? AppColors.primaryGradient : null,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          s.isAr ? 'تسجيل الدخول' : 'Sign In',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: !_isSignUp
+                                ? Colors.white
+                                : AppColors.textMuted(isDark),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            if (_isSignUp) ...[
+              TextField(
+                controller: _nameCtrl,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  labelText: s.isAr ? 'الاسم' : 'Display Name',
+                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                  filled: true,
+                  fillColor: AppColors.chipFill(isDark),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            TextField(
+              controller: _emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              textDirection: TextDirection.ltr,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(
+                labelText: s.isAr ? 'البريد الإلكتروني' : 'Email Address',
+                hintText: 'name@example.com',
+                prefixIcon: const Icon(Icons.mail_outline_rounded),
+                filled: true,
+                fillColor: AppColors.chipFill(isDark),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            TextField(
+              controller: _passCtrl,
+              obscureText: _obscurePassword,
+              textDirection: TextDirection.ltr,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: s.isAr ? 'كلمة المرور' : 'Password',
+                hintText: _isSignUp
+                    ? (s.isAr ? '6 أحرف على الأقل' : 'At least 6 characters')
+                    : null,
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: IconButton(
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                ),
+                filled: true,
+                fillColor: AppColors.chipFill(isDark),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+
+            if (!_isSignUp) ...[
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: _sendingReset ? null : _resetPassword,
+                  child: Text(
+                    _sendingReset
+                        ? (s.isAr ? 'جاري الإرسال...' : 'Sending...')
+                        : (s.isAr
+                            ? 'نسيت كلمة المرور؟'
+                            : 'Forgot password?'),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryViolet,
+                    ),
+                  ),
+                ),
+              ),
+            ] else
+              const SizedBox(height: 14),
+
+            if (displayMsg != null) ...[
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: (isSuccessMsg
+                          ? const Color(0xFF10B981)
+                          : AppColors.danger)
+                      .withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  displayMsg,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isSuccessMsg
+                        ? const Color(0xFF10B981)
+                        : AppColors.danger,
+                  ),
+                ),
+              ),
+            ],
+
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                onPressed: auth.isLoading ? null : _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primaryViolet,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: auth.isLoading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.3,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(
+                        _isSignUp
+                            ? (s.isAr
+                                ? 'إنشاء الحساب وحفظ مشاريعي'
+                                : 'Create Account & Sync')
+                            : (s.isAr ? 'تسجيل الدخول' : 'Sign In'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

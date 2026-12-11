@@ -153,6 +153,170 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<bool> signUpWithEmail({
+    required String name,
+    required String email,
+    required String password,
+    required bool isAr,
+  }) async {
+    if (!FirebaseBootstrap.isReady) {
+      state = state.copyWith(
+        error: isAr
+            ? 'لم يتم ربط ملف Firebase (google-services.json) بهذه النسخة بعد.'
+            : 'Firebase is not configured in this build yet.',
+      );
+      return false;
+    }
+
+    final cleanEmail = email.trim();
+    final cleanName = name.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      state = state.copyWith(
+        error: isAr
+            ? 'يرجى إدخال بريد إلكتروني صحيح.'
+            : 'Please enter a valid email address.',
+      );
+      return false;
+    }
+    if (password.length < 6) {
+      state = state.copyWith(
+        error: isAr
+            ? 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.'
+            : 'Password must be at least 6 characters.',
+      );
+      return false;
+    }
+
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: cleanEmail,
+        password: password,
+      );
+      var user = cred.user;
+      if (user != null) {
+        if (cleanName.isNotEmpty) {
+          await user.updateDisplayName(cleanName);
+          await user.reload();
+          user = FirebaseAuth.instance.currentUser ?? user;
+        }
+        unawaited(_upsertUserProfile(user));
+      }
+      state = state.copyWith(
+        isLoading: false,
+        user: user,
+        clearUser: user == null,
+        clearError: true,
+      );
+      return user != null;
+    } on FirebaseAuthException catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: _friendlyFirebaseAuthError(e, isAr: isAr),
+      );
+      return false;
+    } catch (_) {
+      state = state.copyWith(
+        isLoading: false,
+        error: isAr
+            ? 'تعذّر إنشاء الحساب، تحقق من الاتصال بالإنترنت وحاول مجدداً.'
+            : 'Could not create account. Check your connection and try again.',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> signInWithEmail({
+    required String email,
+    required String password,
+    required bool isAr,
+  }) async {
+    if (!FirebaseBootstrap.isReady) {
+      state = state.copyWith(
+        error: isAr
+            ? 'لم يتم ربط ملف Firebase (google-services.json) بهذه النسخة بعد.'
+            : 'Firebase is not configured in this build yet.',
+      );
+      return false;
+    }
+
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      state = state.copyWith(
+        error: isAr
+            ? 'يرجى إدخال بريد إلكتروني صحيح.'
+            : 'Please enter a valid email address.',
+      );
+      return false;
+    }
+    if (password.isEmpty) {
+      state = state.copyWith(
+        error: isAr ? 'يرجى إدخال كلمة المرور.' : 'Please enter your password.',
+      );
+      return false;
+    }
+
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: cleanEmail,
+        password: password,
+      );
+      final user = cred.user;
+      if (user != null) {
+        unawaited(_upsertUserProfile(user));
+      }
+      state = state.copyWith(
+        isLoading: false,
+        user: user,
+        clearUser: user == null,
+        clearError: true,
+      );
+      return user != null;
+    } on FirebaseAuthException catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: _friendlyFirebaseAuthError(e, isAr: isAr),
+      );
+      return false;
+    } catch (_) {
+      state = state.copyWith(
+        isLoading: false,
+        error: isAr
+            ? 'تعذّر تسجيل الدخول، تحقق من البريد وكلمة المرور والإنترنت.'
+            : 'Sign-in failed. Please check your credentials and connection.',
+      );
+      return false;
+    }
+  }
+
+  Future<String?> sendPasswordResetEmail({
+    required String email,
+    required bool isAr,
+  }) async {
+    if (!FirebaseBootstrap.isReady) {
+      return isAr
+          ? 'Firebase غير مفعّل في هذه النسخة.'
+          : 'Firebase is not configured in this build.';
+    }
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      return isAr
+          ? 'اكتب بريدك الإلكتروني أولاً لإرسال رابط الاستعادة.'
+          : 'Enter your email address first to send a reset link.';
+    }
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: cleanEmail);
+      return null;
+    } on FirebaseAuthException catch (e) {
+      return _friendlyFirebaseAuthError(e, isAr: isAr);
+    } catch (_) {
+      return isAr
+          ? 'تعذّر إرسال رابط استعادة كلمة المرور.'
+          : 'Failed to send password reset email.';
+    }
+  }
+
   Future<void> signOut() async {
     if (!FirebaseBootstrap.isReady) return;
     state = state.copyWith(isLoading: true, clearError: true);
@@ -215,14 +379,36 @@ class AuthNotifier extends StateNotifier<AuthState> {
     required bool isAr,
   }) {
     switch (e.code) {
+      case 'email-already-in-use':
+        return isAr
+            ? 'هذا البريد مسجل بالفعل — جرّب تسجيل الدخول بدلاً من إنشاء حساب جديد.'
+            : 'This email is already registered. Try signing in instead.';
+      case 'invalid-email':
+        return isAr
+            ? 'صيغة البريد الإلكتروني غير صحيحة.'
+            : 'Invalid email address format.';
+      case 'weak-password':
+        return isAr
+            ? 'كلمة المرور ضعيفة، استخدم 6 أحرف أو أرقام على الأقل.'
+            : 'Password is too weak. Use at least 6 characters.';
+      case 'user-not-found':
+      case 'wrong-password':
+      case 'invalid-credential':
+        return isAr
+            ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة.'
+            : 'Incorrect email or password.';
+      case 'too-many-requests':
+        return isAr
+            ? 'محاولات كثيرة مؤقتاً، انتظر دقيقة وحاول مجدداً.'
+            : 'Too many attempts. Please wait a moment and try again.';
       case 'network-request-failed':
         return isAr
             ? 'لا يوجد اتصال بالإنترنت. تحقق من الشبكة وحاول مجدداً.'
             : 'Network error. Please check your connection.';
       case 'operation-not-allowed':
         return isAr
-            ? 'يرجى تفعيل تسجيل الدخول بـ Google من لوحة Firebase (Authentication -> Sign-in method).'
-            : 'Please enable Google Sign-In in Firebase Console -> Authentication.';
+            ? 'يرجى تفعيل طريقة الدخول هذه من لوحة Firebase (Authentication -> Sign-in method).'
+            : 'Please enable this sign-in method in Firebase Console -> Authentication.';
       case 'user-disabled':
         return isAr
             ? 'تم تعطيل هذا الحساب.'
