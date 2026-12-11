@@ -129,12 +129,17 @@ class AtomicProjectStorage {
   static String _safeId(String id) =>
       id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
 
-  /// Serialized two-phase atomic write: write+flush `.tmp` -> atomic rename.
-  static Future<void> _writeAtomic(File target, String payload) {
+  /// Serialized two-phase atomic write: write `.tmp` -> atomic rename.
+  /// [flushDisk] forces an fsync barrier (used on editor exit / emergency save).
+  static Future<void> _writeAtomic(
+    File target,
+    String payload, {
+    bool flushDisk = false,
+  }) {
     _writeQueue = _writeQueue.then((_) async {
       final tmp = File('${target.path}.tmp');
       final bytes = utf8.encode(payload);
-      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.writeAsBytes(bytes, flush: flushDisk);
       await tmp.rename(target.path);
     }).catchError((_) {});
     return _writeQueue;
@@ -153,20 +158,22 @@ class AtomicProjectStorage {
     ProjectModel project, {
     bool activeInEditor = true,
     String? scope,
+    String? preEncodedJson,
+    bool? flushDisk,
   }) async {
     final dir = await _ensureDir(scope);
-    final encoded = jsonEncode(project.toJson());
+    final encoded = preEncodedJson ?? jsonEncode(project.toJson());
+    final shouldFlush = flushDisk ?? !activeInEditor;
     final projectFile = File('${dir.path}/${_safeId(project.id)}.json');
-    await _writeAtomic(projectFile, encoded);
+    await _writeAtomic(projectFile, encoded, flushDisk: shouldFlush);
 
     if (activeInEditor) {
-      final sessionPayload = jsonEncode({
-        'activeInEditor': activeInEditor,
-        'updatedAt': DateTime.now().toIso8601String(),
-        'project': project.toJson(),
-      });
+      // Reuse already-encoded project JSON string directly (zero duplicate jsonEncode!)
+      final nowIso = DateTime.now().toIso8601String();
+      final sessionPayload =
+          '{"activeInEditor":true,"updatedAt":"$nowIso","project":$encoded}';
       final sessionFile = File('${dir.path}/_last_active_session.json');
-      await _writeAtomic(sessionFile, sessionPayload);
+      await _writeAtomic(sessionFile, sessionPayload, flushDisk: shouldFlush);
     }
   }
 
@@ -174,16 +181,15 @@ class AtomicProjectStorage {
   static void saveProjectSync(
     ProjectModel project, {
     bool activeInEditor = true,
+    String? preEncodedJson,
   }) {
     final dir = _cachedScopeDir;
     if (dir == null) return;
-    final encoded = jsonEncode(project.toJson());
+    final encoded = preEncodedJson ?? jsonEncode(project.toJson());
     _writeAtomicSync(File('${dir.path}/${_safeId(project.id)}.json'), encoded);
-    final sessionPayload = jsonEncode({
-      'activeInEditor': activeInEditor,
-      'updatedAt': DateTime.now().toIso8601String(),
-      'project': project.toJson(),
-    });
+    final nowIso = DateTime.now().toIso8601String();
+    final sessionPayload =
+        '{"activeInEditor":$activeInEditor,"updatedAt":"$nowIso","project":$encoded}';
     _writeAtomicSync(
       File('${dir.path}/_last_active_session.json'),
       sessionPayload,

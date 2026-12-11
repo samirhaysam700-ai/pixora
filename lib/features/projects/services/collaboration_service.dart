@@ -180,8 +180,63 @@ class LiveSharedProjectUpdate {
   });
 }
 
+/// Top-level background isolate worker for compressing, hashing, and base64-encoding
+/// a shared collaborative image asset completely OFF the UI thread.
+Map<String, dynamic>? _prepareSharedAssetIsolate(Map<String, dynamic> args) {
+  try {
+    final path = args['path'] as String;
+    final isThumb = args['isThumb'] as bool;
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final raw = file.readAsBytesSync();
+    if (raw.isEmpty) return null;
+
+    final decoded = img.decodeImage(raw);
+    Uint8List outBytes = raw;
+    String ext = path.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+
+    if (decoded != null) {
+      final oriented = img.bakeOrientation(decoded);
+      final maxSide = isThumb ? 380 : 1600;
+      img.Image work = oriented;
+      if (oriented.width > maxSide || oriented.height > maxSide) {
+        work = oriented.width >= oriented.height
+            ? img.copyResize(oriented, width: maxSide)
+            : img.copyResize(oriented, height: maxSide);
+      }
+      if (work.hasAlpha && !isThumb) {
+        outBytes = Uint8List.fromList(img.encodePng(work, level: 6));
+        ext = 'png';
+      } else {
+        outBytes = Uint8List.fromList(
+          img.encodeJpg(work, quality: isThumb ? 78 : 86),
+        );
+        ext = 'jpg';
+      }
+    }
+
+    int h1 = 0x811c9dc5;
+    int h2 = 0x9e3779b9;
+    final step = (outBytes.length ~/ 4096).clamp(1, 64);
+    for (int i = 0; i < outBytes.length; i += step) {
+      h1 = ((h1 ^ outBytes[i]) * 0x01000193) & 0x7fffffff;
+      h2 = ((h2 + outBytes[i] * (i + 1)) * 31) & 0x7fffffff;
+    }
+    final assetId =
+        'a_${outBytes.length.toRadixString(16)}_${h1.toRadixString(16)}_${h2.toRadixString(16)}';
+    return {
+      'assetId': assetId,
+      'ext': ext,
+      'byteLength': outBytes.length,
+      'b64': base64Encode(outBytes),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Real-Time Canva-Style Collaborative Project Sharing Engine for warda editor
-/// (100% Spark-plan FREE using Cloud Firestore + chunked on-demand assets!).
+/// (100% Spark-plan FREE using Cloud Firestore + isolate-backed on-demand assets!).
 class CollaborationService {
   CollaborationService._();
 
@@ -193,6 +248,20 @@ class CollaborationService {
     'baseImagePath',
     'baseFullResPath',
   };
+
+  // In-memory session caches so collaborative edits never re-read/re-encode
+  // unchanged images, never scan `assetsCol.get()`, and never push duplicates!
+  static final Map<String, String> _localFileAssetCache = {};
+  static final Map<String, Set<String>> _knownSharedAssets = {};
+  static final Map<String, int> _knownSharedRevisions = {};
+  static final Map<String, String> _lastPushedDigest = {};
+
+  static void clearSessionCaches() {
+    _localFileAssetCache.clear();
+    _knownSharedAssets.clear();
+    _knownSharedRevisions.clear();
+    _lastPushedDigest.clear();
+  }
 
   static FirebaseFirestore get _db => FirebaseFirestore.instance;
 
@@ -418,15 +487,48 @@ class CollaborationService {
   }
 
   /// Live real-time Firestore stream of a shared project while open inside EditorScreen!
-  static Stream<LiveSharedProjectUpdate> watchSharedProject(String sharedProjectId) {
-    return _sharedCol.doc(sharedProjectId).snapshots().asyncMap((snap) async {
+  /// Ignores local pending echoes and self-authored snapshots BEFORE hydrating/decoding JSON!
+  static Stream<LiveSharedProjectUpdate> watchSharedProject(
+    String sharedProjectId, {
+    String? ignoreUid,
+  }) {
+    int lastEmittedRev = _knownSharedRevisions[sharedProjectId] ?? 0;
+
+    return _sharedCol.doc(sharedProjectId).snapshots().asyncExpand((snap) async* {
       final data = snap.data();
-      if (!snap.exists || data == null) {
-        throw StateError('Shared project removed');
+      if (!snap.exists || data == null) return;
+
+      // Keep local revision & known asset IDs warm with zero extra reads
+      final rev = (data['revision'] as num?)?.toInt() ?? 0;
+      if (rev > (_knownSharedRevisions[sharedProjectId] ?? 0)) {
+        _knownSharedRevisions[sharedProjectId] = rev;
       }
+      final knownSet = _knownSharedAssets.putIfAbsent(
+        sharedProjectId,
+        () => <String>{},
+      );
+      final rawIds = data['assetIds'];
+      if (rawIds is List) {
+        for (final id in rawIds) {
+          if (id is String && id.isNotEmpty) knownSet.add(id);
+        }
+      }
+      final tId = data['thumbnailAssetId'];
+      if (tId is String && tId.isNotEmpty) knownSet.add(tId);
+
+      // Skip local optimistic writes & our own echoed saves BEFORE jsonDecode/hydration!
+      if (snap.metadata.hasPendingWrites) return;
+      final editedByUid = data['lastEditedByUid'] as String?;
+      if (ignoreUid != null && editedByUid == ignoreUid) {
+        if (rev > lastEmittedRev) lastEmittedRev = rev;
+        return;
+      }
+      if (rev <= lastEmittedRev) return;
+
       final hydrated = await _hydrateSharedProjectDoc(sharedProjectId, data);
       final summary = SharedProjectSummary.fromDoc(sharedProjectId, data);
-      return LiveSharedProjectUpdate(
+      lastEmittedRev = summary.revision;
+      yield LiveSharedProjectUpdate(
         project: hydrated,
         revision: summary.revision,
         editedByUid: summary.lastEditedByUid,
@@ -448,13 +550,35 @@ class CollaborationService {
     required bool isInitialCreate,
   }) async {
     final assetsCol = sharedRef.collection('assets');
-    final existingIds = <String>{};
-    try {
-      final snap = await assetsCol.get();
-      for (final d in snap.docs) {
-        existingIds.add(d.id);
-      }
-    } catch (_) {}
+
+    // Seed known asset IDs & revision ONCE per session from the tiny project doc
+    // (NEVER call `assetsCol.get()`, which downloads megabytes of base64 images!).
+    Set<String>? existingIds = _knownSharedAssets[project.id];
+    int prevRev = _knownSharedRevisions[project.id] ?? 0;
+    if (!isInitialCreate && (existingIds == null || prevRev == 0)) {
+      existingIds ??= <String>{};
+      try {
+        final metaSnap = await sharedRef.get();
+        final data = metaSnap.data();
+        if (data != null) {
+          final rev = (data['revision'] as num?)?.toInt() ?? 1;
+          if (rev > prevRev) prevRev = rev;
+          final rawIds = data['assetIds'];
+          if (rawIds is List) {
+            for (final id in rawIds) {
+              if (id is String && id.isNotEmpty) existingIds.add(id);
+            }
+          }
+          final tId = data['thumbnailAssetId'];
+          if (tId is String && tId.isNotEmpty) existingIds.add(tId);
+        }
+      } catch (_) {}
+      _knownSharedAssets[project.id] = existingIds;
+      _knownSharedRevisions[project.id] = prevRev;
+    } else {
+      existingIds ??= _knownSharedAssets.putIfAbsent(project.id, () => <String>{});
+    }
+    final Set<String> knownIds = existingIds;
 
     final pathToAssetId = <String, String>{};
     final referencedIds = <String>{};
@@ -471,23 +595,48 @@ class CollaborationService {
         referencedIds.add(id);
         return '$_sharedAssetPrefix$id';
       }
+
       final file = File(localPath);
-      if (!await file.exists()) return null;
-      final prepared = await _prepareAssetBytes(file, isThumb: isThumb);
+      final stat = await file.stat();
+      if (stat.type == FileSystemEntityType.notFound || stat.size <= 0) {
+        return null;
+      }
+
+      // Ultra-fast O(1) hit: unchanged photo already compressed & uploaded!
+      final statKey =
+          '$localPath|${stat.size}|${stat.modified.millisecondsSinceEpoch}|$isThumb';
+      final cachedId = _localFileAssetCache[statKey];
+      if (cachedId != null && knownIds.contains(cachedId)) {
+        pathToAssetId[localPath] = cachedId;
+        referencedIds.add(cachedId);
+        return '$_sharedAssetPrefix$cachedId';
+      }
+
+      // Run heavy decode/resize/encode/base64 100% OFF the UI thread!
+      final prepared = await compute(_prepareSharedAssetIsolate, {
+        'path': localPath,
+        'isThumb': isThumb,
+      });
       if (prepared == null) return null;
 
-      final id = prepared.assetId;
+      final id = prepared['assetId'] as String;
+      final ext = prepared['ext'] as String;
+      final byteLength = prepared['byteLength'] as int;
+      final b64 = prepared['b64'] as String;
+
+      _localFileAssetCache[statKey] = id;
       pathToAssetId[localPath] = id;
       referencedIds.add(id);
 
-      if (!existingIds.contains(id)) {
-        await _writeAssetToFirestore(
+      if (!knownIds.contains(id)) {
+        await _writeAssetB64ToFirestore(
           assetsCol: assetsCol,
           assetId: id,
-          ext: prepared.ext,
-          bytes: prepared.bytes,
+          ext: ext,
+          byteLength: byteLength,
+          b64: b64,
         );
-        existingIds.add(id);
+        knownIds.add(id);
       }
       return '$_sharedAssetPrefix$id';
     }
@@ -504,16 +653,16 @@ class CollaborationService {
         jsonDecode(jsonEncode(project.documentJson)) as Map<String, dynamic>;
     await _rewritePaths(clonedDoc, ensureUploaded);
 
-    int nextRevision = 1;
-    if (!isInitialCreate) {
-      try {
-        final cur = await sharedRef.get();
-        final prevRev = (cur.data()?['revision'] as num?)?.toInt() ?? 1;
-        nextRevision = prevRev + 1;
-      } catch (_) {
-        nextRevision = DateTime.now().millisecondsSinceEpoch % 1000000;
-      }
+    final docJsonStr = jsonEncode(clonedDoc);
+    final payloadDigest =
+        '${project.name}|${project.canvasWidth}x${project.canvasHeight}|'
+        '${project.accentColor}|$thumbAssetId|${docJsonStr.length}|${docJsonStr.hashCode}';
+    if (!isInitialCreate && _lastPushedDigest[project.id] == payloadDigest) {
+      return prevRev;
     }
+
+    final int nextRevision = isInitialCreate ? 1 : (prevRev + 1);
+    _knownSharedRevisions[project.id] = nextRevision;
 
     final payload = <String, dynamic>{
       'id': project.id,
@@ -522,7 +671,7 @@ class CollaborationService {
       'canvasHeight': project.canvasHeight,
       'accentColor': project.accentColor,
       if (thumbAssetId != null) 'thumbnailAssetId': thumbAssetId,
-      'documentJsonString': jsonEncode(clonedDoc),
+      'documentJsonString': docJsonStr,
       'assetIds': referencedIds.toList(),
       'revision': nextRevision,
       'lastEditedByUid': editorUid,
@@ -542,6 +691,7 @@ class CollaborationService {
     }
 
     await sharedRef.set(payload, SetOptions(merge: true));
+    _lastPushedDigest[project.id] = payloadDigest;
     return nextRevision;
   }
 
@@ -662,74 +812,27 @@ class CollaborationService {
     }
   }
 
-  static Future<({String assetId, String ext, Uint8List bytes})?> _prepareAssetBytes(
-    File file, {
-    required bool isThumb,
-  }) async {
-    try {
-      final raw = await file.readAsBytes();
-      if (raw.isEmpty) return null;
-
-      final decoded = img.decodeImage(raw);
-      Uint8List outBytes = raw;
-      String ext = file.path.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-
-      if (decoded != null) {
-        final maxSide = isThumb ? 380 : 1600;
-        img.Image work = decoded;
-        if (decoded.width > maxSide || decoded.height > maxSide) {
-          work = decoded.width >= decoded.height
-              ? img.copyResize(decoded, width: maxSide)
-              : img.copyResize(decoded, height: maxSide);
-        }
-        if (work.hasAlpha && !isThumb) {
-          outBytes = Uint8List.fromList(img.encodePng(work, level: 6));
-          ext = 'png';
-        } else {
-          outBytes = Uint8List.fromList(
-            img.encodeJpg(work, quality: isThumb ? 78 : 86),
-          );
-          ext = 'jpg';
-        }
-      }
-
-      // Fast deterministic content hash for deduplication
-      int h1 = 0x811c9dc5;
-      int h2 = 0x9e3779b9;
-      final step = (outBytes.length ~/ 4096).clamp(1, 64);
-      for (int i = 0; i < outBytes.length; i += step) {
-        h1 = ((h1 ^ outBytes[i]) * 0x01000193) & 0x7fffffff;
-        h2 = ((h2 + outBytes[i] * (i + 1)) * 31) & 0x7fffffff;
-      }
-      final assetId =
-          'a_${outBytes.length.toRadixString(16)}_${h1.toRadixString(16)}_${h2.toRadixString(16)}';
-      return (assetId: assetId, ext: ext, bytes: outBytes);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static Future<void> _writeAssetToFirestore({
+  static Future<void> _writeAssetB64ToFirestore({
     required CollectionReference<Map<String, dynamic>> assetsCol,
     required String assetId,
     required String ext,
-    required Uint8List bytes,
+    required int byteLength,
+    required String b64,
   }) async {
-    final b64 = base64Encode(bytes);
     final docRef = assetsCol.doc(assetId);
     if (b64.length <= _chunkCharLimit) {
       await docRef.set({
         'ext': ext,
         'chunkCount': 1,
         'data': b64,
-        'bytes': bytes.length,
+        'bytes': byteLength,
       });
     } else {
       final totalChunks = (b64.length / _chunkCharLimit).ceil();
       await docRef.set({
         'ext': ext,
         'chunkCount': totalChunks,
-        'bytes': bytes.length,
+        'bytes': byteLength,
       });
       final chunksCol = docRef.collection('chunks');
       for (int i = 0; i < totalChunks; i++) {
@@ -795,6 +898,7 @@ class CollaborationNotifier extends StateNotifier<CollaborationState> {
   void _bindToUser(String? uid) {
     if (uid == _activeUid) return;
     _activeUid = uid;
+    CollaborationService.clearSessionCaches();
     _invitesSub?.cancel();
     _sharedSub?.cancel();
     _invitesSub = null;

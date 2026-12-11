@@ -1,16 +1,12 @@
 ### بالعربية
-- **التعاون والمشاركة المباشرة على نفس التصميم (مثل كانفا)**:
-  - ابحث عن أي مستخدم في **warda editor** بالاسم أو البريد الإلكتروني وأرسل له **دعوة تعديل مشترك**، وبمجرد قبول الدعوة يظهر التصميم في حسابيكما معاً و**أي تعديل يقوم به أي منكما يتحدّث لحظياً على الجهازين** (مع إبقاء خيار تصدير ملف `.warda` بالجودة الأصلية)
-- **ماسح المستندات متعدد الصفحات وصانع الصور الشخصية 4×6 سم**:
-  - دعم مسح **المستندات A4 متعددة الصفحات** (مثل CamScanner) مع كشف تلقائي لحدود الصفحة وفلاتر المسح وتصدير PDF متعدد الصفحات أو فتحه في المحرر
-  - دعم إنشاء **ورقة صور شخصية 4×6 سم** بمقاس حقيقي دقيق للطباعة (4 صور على ورقة `10×15 سم` أو 16 صورة على ورقة `A4`) مع خطوط قص وتفريغ وتغيير لون الخلفية للأبيض أو الأزرق بالذكاء الاصطناعي
-- **النافذة العائمة للأدوات السريعة عند المشاركة مع warda editor + زر الأدوات السريعة ⚡**:
-  - شارك أي صور أو PDF أو DOCX/TXT/ZIP من واتساب أو المعرض إلى **warda editor** لتظهر فورًا نافذة عائمة بطابع warda البنفسجي للضغط الفوري وتحويل الصيغ وأدوات PDF والـ ZIP أو الفتح المباشر في المشروع، مع زر **أدوات سريعة ⚡** داخل المشاريع المفتوحة وقارئ PDF
+- **إصلاح جذري لتعليق وثقل البرنامج أثناء التصميم (أداء سلس 60fps 🚀)**:
+  - نقل ضغط ومعالجة وتشفير الصور الخاصة بالمزامنة السحابية والتعاون المشترك بالكامل إلى **خيوط خلفية منفصلة (Dart Isolates)** بعيداً عن واجهة التصميم حتى لا يتجمد أو يعلق التطبيق أبداً أثناء التحريك أو الكتابة أو التكبير.
+  - إضافة **ذاكرة تخزين ذكية لبصمات الصور** وإلغاء تحميل ملفات الصور من Firebase عند كل حفظ تلقائي، بحيث لا يُعاد فحص أو ضغط أو رفع أي صورة لم تتغير أبداً (0 مللي ثانية، 0 بيانات زائدة).
+  - فصل الحفظ السحابي عن لحظات التصميم النشط: إيقاف الحفظ تماماً أثناء سحب أو تكبير أو تدوير العناصر، وجعل الحفظ المحلي سريعاً وسلساً بعد توقف الحركة (`1.5 ثانية`)، وتهدئة المزامنة السحابية لـ Firebase (`15 ثانية` هدوء أثناء التصميم + رفع فوري بالخلفية عند الخروج أو إغلاق التطبيق)، مع تسريع المزامنة التعاونية المباشرة وتجاهل الارتدادات المكررة.
+  - تقليل ترميز ملفات المشروع للثلث (ترميز واحد بدلاً من 3 مرات عند كل حفظ) ومنع إعادة بناء شاشة المحرر غير الضرورية.
 
 ### English
-- **Real-Time Collaborative Project Sharing (Canva-Style Live Co-Editing)**:
-  - Search any **warda editor** user by name or email, send a live collaboration invite, accept/decline from the live invites banner, and edit the same design together in **real time** — every edit syncs automatically across both devices (plus full-quality `.warda` offline file export)
-- **Multi-Page Document Scanner & 4×6 cm Studio ID Photo Maker**:
-  - Scan multi-page **A4 Documents** with auto 4-corner detection and scan filters, plus print-exact **4×6 cm Personal ID Photo Sheets** (`4×` on `10×15 cm` or `16×` on `A4`) with cut lines and 1-tap AI background removal/swap
-- **Floating warda Quick-Share Overlay & In-App Quick Tools (⚡)**:
-  - Share photos, PDFs, docs, or ZIPs from any app to **warda editor** for instant Royal-Violet floating compression, format conversion, PDF/ZIP tools, or direct launch into Editor, 4×6 Maker, Scanner, Cutout, or HD Enhancer — plus an in-editor & PDF Reader Quick Tools button
+- **Major Design Performance & Smoothness Fix (Butter-Smooth 60fps 🚀)**:
+  - Offloaded ALL Firebase Cloud Sync, Collaboration, and Account Library image decode/resize/encode/base64 work to **background Dart Isolates (`compute()`)** so the canvas never freezes or drops frames.
+  - Added a **smart file stat & asset fingerprint cache** and eliminated full `assetsCol.get()` downloads on every save — unchanged photos now take **0 ms** and **0 bytes** of network traffic.
+  - Decoupled heavy saving & Firebase sync from active gestures: zero saves while dragging/scaling/rotating/sliding, calm 1.5s local autosave, 15s background cloud backup while designing (plus instant non-blocking sync on editor exit/background), throttled collaborative sync with self-echo filtering before JSON hydration, and single-pass JSON serialization.

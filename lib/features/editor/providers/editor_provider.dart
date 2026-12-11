@@ -10,6 +10,7 @@ import '../../collage/models/collage_layout.dart';
 import '../../projects/data/atomic_project_storage.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
+import '../../projects/services/cloud_sync_service.dart';
 import '../../projects/services/collaboration_service.dart';
 import '../../templates/models/template_model.dart';
 import '../models/adjustment_state.dart';
@@ -25,18 +26,22 @@ import '../models/effect_state.dart';
 enum LayerAlignment { left, centerH, right, top, centerV, bottom, fitCanvas }
 
 /// Core Riverpod state controller for warda editor.
-/// Command-Pattern Undo/Redo, instant 300ms debounced two-phase atomic autosave,
-/// Canva-style inner photo crop, live canvas resize, and in-canvas collage grids.
+/// Command-Pattern Undo/Redo, zero-lag 60fps gesture editing, calm 1.5s debounced
+/// local autosave, decoupled background Firebase sync, and throttled live collaboration.
 class EditorNotifier extends StateNotifier<EditorState> {
   final Ref _ref;
   final List<EditorCommand> _undoStack = [];
   final List<EditorCommand> _redoStack = [];
   List<EditorLayer> _clipboardLayers = const [];
   static const int _maxHistory = 60;
-  static const Duration _debounceDelay = Duration(milliseconds: 300);
+  static const Duration _debounceDelay = Duration(milliseconds: 1500);
+  static const Duration _collabDebounceDelay = Duration(milliseconds: 2200);
 
   Timer? _debounceTimer;
+  Timer? _collabDebounceTimer;
   EditorState? _gestureStartSnapshot;
+  bool _hasUnsavedLocalChanges = false;
+  bool _dirtyForCollab = false;
   bool _collabPushInFlight = false;
   ProjectModel? _collabPendingProject;
   int lastPushedCollabRevision = 0;
@@ -52,17 +57,23 @@ class EditorNotifier extends StateNotifier<EditorState> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _collabDebounceTimer?.cancel();
     super.dispose();
   }
 
-  /// Schedules a crash-safe two-phase atomic save 300ms after the latest edit,
-  /// coalescing rapid consecutive slider/drag edits without blocking 60fps UI.
+  /// Schedules a crash-safe local save 1.5s after edits settle — NEVER runs
+  /// mid-gesture and avoids unnecessary extra Riverpod rebuilds!
   void _scheduleDebouncedSave() {
+    _hasUnsavedLocalChanges = true;
+    _dirtyForCollab = true;
     _debounceTimer?.cancel();
-    if (state.saveStatus != SaveStatus.saving) {
-      state = state.copyWith(saveStatus: SaveStatus.saving);
-    }
     _debounceTimer = Timer(_debounceDelay, () {
+      _debounceTimer = null;
+      // If user started another drag/slider gesture right as timer fired, defer!
+      if (_gestureStartSnapshot != null) {
+        _scheduleDebouncedSave();
+        return;
+      }
       saveProjectNow(activeInEditor: true);
     });
   }
@@ -78,23 +89,34 @@ class EditorNotifier extends StateNotifier<EditorState> {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
-    state = next.copyWith(saveStatus: SaveStatus.saving);
+    state = next;
     _scheduleDebouncedSave();
   }
 
   void beginTransientEdit() {
     _gestureStartSnapshot ??= state;
+    // Cancel any pending disk save while the user's finger is actively moving!
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
   }
 
   void updateTransient(EditorState next) {
     state = next;
-    _scheduleDebouncedSave();
+    _hasUnsavedLocalChanges = true;
+    _dirtyForCollab = true;
+    // Zero disk/cloud work during active drag/resize/rotate/slider/draw gestures!
+    if (_gestureStartSnapshot == null) {
+      _scheduleDebouncedSave();
+    }
   }
 
   void commitTransientEdit(String description) {
     final before = _gestureStartSnapshot;
     _gestureStartSnapshot = null;
-    if (before == null || identical(before, state)) return;
+    if (before == null || identical(before, state)) {
+      if (_hasUnsavedLocalChanges) _scheduleDebouncedSave();
+      return;
+    }
     _undoStack.add(SnapshotCommand(
       description: description,
       before: before,
@@ -124,11 +146,24 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   /// Writes project atomically (`.tmp` -> rename) + optional PNG thumbnail preview.
+  ///
+  /// During active editing ([activeInEditor] = true):
+  /// - Local save is fast & non-blocking.
+  /// - Personal Firebase backup is gently debounced (15s) in background isolates.
+  /// - Live collaboration push (only if shared) is throttled to 2.2s after edits settle.
+  ///
+  /// When leaving the editor ([activeInEditor] = false):
+  /// - Flushes local disk save with fsync + immediately kicks off background cloud & collab sync!
   Future<void> saveProjectNow({
     bool activeInEditor = true,
     Uint8List? thumbnailBytes,
+    bool syncToCloud = true,
+    bool pushCollab = true,
   }) async {
     _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _hasUnsavedLocalChanges = false;
+
     String? thumbPath = state.thumbnailPath;
     if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
       thumbPath =
@@ -136,22 +171,62 @@ class EditorNotifier extends StateNotifier<EditorState> {
               thumbPath;
     }
     final project = ProjectModel.fromEditorState(state, thumbnailPath: thumbPath);
-    await _ref
-        .read(projectsProvider.notifier)
-        .upsert(project, activeInEditor: activeInEditor);
+    await _ref.read(projectsProvider.notifier).upsert(
+          project,
+          activeInEditor: activeInEditor,
+          syncToCloud: syncToCloud,
+          immediateCloudSync: !activeInEditor,
+        );
     if (!mounted) return;
-    state = state.copyWith(
-      lastSavedAt: DateTime.now(),
-      saveStatus: SaveStatus.saved,
-      thumbnailPath: thumbPath,
-    );
-
-    // Real-time two-way collaborative sync if this project is shared with friends!
-    final collab = _ref.read(collaborationProvider);
-    final auth = _ref.read(authProvider);
-    if (collab.isSharedProject(project.id) && auth.uid != null) {
-      _enqueueCollabPush(project, auth.uid!, auth.displayName);
+    if (thumbPath != state.thumbnailPath ||
+        state.saveStatus != SaveStatus.saved) {
+      state = state.copyWith(
+        lastSavedAt: DateTime.now(),
+        saveStatus: SaveStatus.saved,
+        thumbnailPath: thumbPath,
+      );
     }
+
+    // Real-time two-way collaborative sync ONLY if this project is actually shared!
+    if (pushCollab) {
+      final collab = _ref.read(collaborationProvider);
+      final auth = _ref.read(authProvider);
+      if (collab.isSharedProject(project.id) && auth.uid != null) {
+        if (!activeInEditor) {
+          // Exiting editor: flush any pending collab update immediately in background!
+          _collabDebounceTimer?.cancel();
+          _collabDebounceTimer = null;
+          if (_dirtyForCollab || thumbnailBytes != null) {
+            _dirtyForCollab = false;
+            _enqueueCollabPush(project, auth.uid!, auth.displayName);
+          }
+        } else if (_dirtyForCollab) {
+          _scheduleDebouncedCollabPush(project, auth.uid!, auth.displayName);
+        }
+      }
+    }
+  }
+
+  void _scheduleDebouncedCollabPush(
+    ProjectModel proj,
+    String uid,
+    String name,
+  ) {
+    _collabPendingProject = proj;
+    _collabDebounceTimer?.cancel();
+    _collabDebounceTimer = Timer(_collabDebounceDelay, () {
+      _collabDebounceTimer = null;
+      if (!mounted) return;
+      // Don't interrupt an active gesture; reschedule cleanly until finger lifts
+      if (_gestureStartSnapshot != null) {
+        _scheduleDebouncedCollabPush(proj, uid, name);
+        return;
+      }
+      final latest = _collabPendingProject;
+      if (latest == null) return;
+      _dirtyForCollab = false;
+      _enqueueCollabPush(latest, uid, name);
+    });
   }
 
   void _enqueueCollabPush(ProjectModel proj, String uid, String name) {
@@ -205,6 +280,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
       lastSavedAt: DateTime.now(),
       saveStatus: SaveStatus.saved,
     );
+    _hasUnsavedLocalChanges = false;
+    _dirtyForCollab = false;
     unawaited(
       _ref
           .read(projectsProvider.notifier)
@@ -214,12 +291,35 @@ class EditorNotifier extends StateNotifier<EditorState> {
 
   /// Mandatory immediate emergency save invoked on app background / pause / close.
   void forceSaveSyncEmergency({bool activeInEditor = true}) {
+    final hadPending = _hasUnsavedLocalChanges || _debounceTimer != null;
+    final hadCollabPending = _dirtyForCollab || _collabDebounceTimer != null;
     _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _collabDebounceTimer?.cancel();
+    _collabDebounceTimer = null;
+
+    if (!hadPending && !hadCollabPending) return;
+
+    _hasUnsavedLocalChanges = false;
     final project = ProjectModel.fromEditorState(state);
-    _ref
-        .read(projectRepositoryProvider)
-        .saveSyncEmergency(project, activeInEditor: activeInEditor);
-    if (mounted) {
+    if (hadPending) {
+      _ref
+          .read(projectRepositoryProvider)
+          .saveSyncEmergency(project, activeInEditor: activeInEditor);
+      // Kick off immediate background cloud backup when leaving app!
+      _ref
+          .read(cloudSyncProvider.notifier)
+          .scheduleProjectUpload(project, immediate: true);
+    }
+    if (hadCollabPending) {
+      _dirtyForCollab = false;
+      final collab = _ref.read(collaborationProvider);
+      final auth = _ref.read(authProvider);
+      if (collab.isSharedProject(project.id) && auth.uid != null) {
+        _enqueueCollabPush(project, auth.uid!, auth.displayName);
+      }
+    }
+    if (mounted && state.saveStatus != SaveStatus.saved) {
       state = state.copyWith(
         lastSavedAt: DateTime.now(),
         saveStatus: SaveStatus.saved,
@@ -713,6 +813,12 @@ class EditorNotifier extends StateNotifier<EditorState> {
   void openProject(ProjectModel project) {
     _undoStack.clear();
     _redoStack.clear();
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _collabDebounceTimer?.cancel();
+    _collabDebounceTimer = null;
+    _hasUnsavedLocalChanges = false;
+    _dirtyForCollab = false;
     if (project.documentJson.isNotEmpty) {
       state = EditorState.fromDocumentJson(project.documentJson).copyWith(
         thumbnailPath: project.thumbnailPath,
@@ -726,7 +832,12 @@ class EditorNotifier extends StateNotifier<EditorState> {
         thumbnailPath: project.thumbnailPath,
       );
     }
-    saveProjectNow(activeInEditor: true);
+    // Just mark local active session — do NOT trigger cloud upload or collab push on open!
+    saveProjectNow(
+      activeInEditor: true,
+      syncToCloud: false,
+      pushCollab: false,
+    );
   }
 
   // ---- UI state & Inner Crop Mode ----

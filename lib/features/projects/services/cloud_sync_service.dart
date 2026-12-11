@@ -15,16 +15,115 @@ import '../../auth/services/account_data_cloud_sync.dart';
 import '../models/project_model.dart';
 import '../providers/projects_provider.dart';
 
+/// Top-level background isolate worker for compressing, fingerprinting, and
+/// base64-encoding a local image asset completely OFF the UI thread.
+Map<String, dynamic>? _prepareCloudAssetIsolate(Map<String, dynamic> args) {
+  try {
+    final path = args['path'] as String;
+    final isThumb = args['isThumb'] as bool;
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final rawBytes = file.readAsBytesSync();
+    if (rawBytes.isEmpty) return null;
+
+    final lower = path.toLowerCase();
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) {
+      final ext = lower.endsWith('.png') ? 'png' : 'jpg';
+      final assetId = _fingerprintBytesIsolate(
+        rawBytes,
+        prefix: isThumb ? 'th' : 'as',
+      );
+      return {
+        'assetId': assetId,
+        'ext': ext,
+        'byteLength': rawBytes.length,
+        'b64': base64Encode(rawBytes),
+      };
+    }
+
+    final oriented = img.bakeOrientation(decoded);
+    final int maxEdge = isThumb ? 480 : 1500;
+    img.Image resized = oriented;
+    if (oriented.width > maxEdge || oriented.height > maxEdge) {
+      resized = oriented.width >= oriented.height
+          ? img.copyResize(oriented, width: maxEdge)
+          : img.copyResize(oriented, height: maxEdge);
+    }
+
+    bool needsAlpha = false;
+    if (!isThumb && resized.hasAlpha) {
+      final stepX = (resized.width / 40).ceil().clamp(1, 32);
+      final stepY = (resized.height / 40).ceil().clamp(1, 32);
+      outer:
+      for (int y = 0; y < resized.height; y += stepY) {
+        for (int x = 0; x < resized.width; x += stepX) {
+          if (resized.getPixel(x, y).a < 250) {
+            needsAlpha = true;
+            break outer;
+          }
+        }
+      }
+    }
+
+    final Uint8List outBytes;
+    final String ext;
+    if (needsAlpha) {
+      outBytes = Uint8List.fromList(img.encodePng(resized, level: 6));
+      ext = 'png';
+    } else {
+      outBytes = Uint8List.fromList(
+        img.encodeJpg(resized, quality: isThumb ? 80 : 85),
+      );
+      ext = 'jpg';
+    }
+
+    Uint8List finalBytes = outBytes;
+    if (finalBytes.length > 4 * 1024 * 1024 && ext == 'png') {
+      final smaller = img.copyResize(resized, width: 960);
+      finalBytes = Uint8List.fromList(img.encodePng(smaller, level: 7));
+    }
+
+    final assetId = _fingerprintBytesIsolate(
+      finalBytes,
+      prefix: isThumb ? 'th' : 'as',
+    );
+    return {
+      'assetId': assetId,
+      'ext': ext,
+      'byteLength': finalBytes.length,
+      'b64': base64Encode(finalBytes),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Fast deterministic 64-bit FNV-1a + length fingerprint (isolate-safe).
+String _fingerprintBytesIsolate(Uint8List bytes, {required String prefix}) {
+  int h1 = 0x811c9dc5;
+  int h2 = 0x01000193;
+  final len = bytes.length;
+  final step = len > 65536 ? (len ~/ 65536) : 1;
+  for (int i = 0; i < len; i += step) {
+    final b = bytes[i];
+    h1 ^= b;
+    h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
+    h2 ^= (b + (i & 0xFF));
+    h2 = (h2 * 0x85EBCA6B) & 0xFFFFFFFF;
+  }
+  return '${prefix}_${len.toRadixString(36)}_'
+      '${h1.toRadixString(16).padLeft(8, '0')}'
+      '${h2.toRadixString(16).padLeft(8, '0')}';
+}
+
 /// Spark-plan-friendly Firebase Cloud Sync for warda editor projects!
 ///
 /// Works 100% FREE on Firebase Spark plan (no Blaze billing / Storage bucket needed):
 /// - Stores each project at: `users/{uid}/projects/{projectId}`
 /// - Deduplicates & optimizes every referenced local image (thumbnail, base photo,
-///   layers, cutouts) and stores them in `users/{uid}/projects/{projectId}/assets/{assetId}`
-///   (automatically chunking any asset > 520 KB across `chunks/{index}` sub-docs so it
-///   always stays safely under Firestore's 1 MiB document limit).
-/// - On any device where the user signs in with Gmail, rehydrates all assets back into
-///   `${appDocs}/warda_cloud_assets/{projectId}/` and merges projects cleanly by `updatedAt`.
+///   layers, cutouts) OFF the UI thread via background Dart Isolates + stat cache!
+/// - Never scans `assetsCol.get()` (avoids downloading MBs of base64 on every save).
 class CloudSyncService {
   CloudSyncService._();
 
@@ -37,27 +136,55 @@ class CloudSyncService {
     'baseFullResPath',
   };
 
+  // In-memory performance caches so unchanged photos incur ZERO disk read,
+  // ZERO image decode/encode, and ZERO Firestore reads during editing!
+  static final Map<String, String> _localFileAssetCache = {};
+  static final Map<String, Set<String>> _knownCloudAssetsByKey = {};
+  static final Map<String, String> _lastUploadedDigestByKey = {};
+
+  static void clearSessionCaches() {
+    _localFileAssetCache.clear();
+    _knownCloudAssetsByKey.clear();
+    _lastUploadedDigestByKey.clear();
+  }
+
   static FirebaseFirestore get _db => FirebaseFirestore.instance;
 
   static CollectionReference<Map<String, dynamic>> _projectsCol(String uid) =>
       _db.collection('users').doc(uid).collection('projects');
 
-  /// Uploads a single project (and any new/changed local image assets) to Firestore.
+  /// Uploads a single project (and ONLY genuinely new/changed local image assets)
+  /// to Firestore without ever blocking the Flutter UI isolate.
   static Future<void> uploadProject({
     required String uid,
     required ProjectModel project,
   }) async {
     final projectRef = _projectsCol(uid).doc(project.id);
     final assetsCol = projectRef.collection('assets');
+    final cacheKey = '$uid::${project.id}';
 
-    // Fetch already-uploaded asset IDs for this project so incremental saves skip them!
-    final existingIds = <String>{};
-    try {
-      final snap = await assetsCol.get();
-      for (final d in snap.docs) {
-        existingIds.add(d.id);
-      }
-    } catch (_) {}
+    // Populate known uploaded asset IDs ONCE per session from the tiny project
+    // metadata doc (NEVER `assetsCol.get()`, which downloads MBs of base64 blobs!).
+    Set<String>? existingIds = _knownCloudAssetsByKey[cacheKey];
+    if (existingIds == null) {
+      existingIds = <String>{};
+      try {
+        final metaSnap = await projectRef.get();
+        final data = metaSnap.data();
+        if (data != null) {
+          final ids = data['assetIds'];
+          if (ids is List) {
+            for (final id in ids) {
+              if (id is String && id.isNotEmpty) existingIds.add(id);
+            }
+          }
+          final tId = data['thumbnailAssetId'];
+          if (tId is String && tId.isNotEmpty) existingIds.add(tId);
+        }
+      } catch (_) {}
+      _knownCloudAssetsByKey[cacheKey] = existingIds;
+    }
+    final Set<String> knownIds = existingIds;
 
     // Map local path -> assetId so identical files referenced multiple times upload once.
     final pathToAssetId = <String, String>{};
@@ -80,29 +207,52 @@ class CloudSyncService {
       }
 
       final file = File(localPath);
-      if (!await file.exists()) return null;
+      final stat = await file.stat();
+      if (stat.type == FileSystemEntityType.notFound || stat.size <= 0) {
+        return null;
+      }
 
-      final prepared = await _prepareAssetBytes(file, isThumb: isThumb);
+      // Ultra-fast O(1) hit: unchanged file already hashed & uploaded in this session!
+      final statKey =
+          '$localPath|${stat.size}|${stat.modified.millisecondsSinceEpoch}|$isThumb';
+      final cachedId = _localFileAssetCache[statKey];
+      if (cachedId != null && knownIds.contains(cachedId)) {
+        pathToAssetId[localPath] = cachedId;
+        referencedAssetIds.add(cachedId);
+        return '$_cloudPrefix$cachedId';
+      }
+
+      // Heavy decode/resize/encode/base64 runs 100% OFF the main UI thread in a Dart Isolate!
+      final prepared = await compute(_prepareCloudAssetIsolate, {
+        'path': localPath,
+        'isThumb': isThumb,
+      });
       if (prepared == null) return null;
 
-      final assetId = prepared.assetId;
+      final assetId = prepared['assetId'] as String;
+      final ext = prepared['ext'] as String;
+      final byteLength = prepared['byteLength'] as int;
+      final b64 = prepared['b64'] as String;
+
+      _localFileAssetCache[statKey] = assetId;
       pathToAssetId[localPath] = assetId;
       referencedAssetIds.add(assetId);
 
-      if (!existingIds.contains(assetId)) {
-        await _writeAssetToFirestore(
+      if (!knownIds.contains(assetId)) {
+        await _writeAssetB64ToFirestore(
           assetsCol: assetsCol,
           assetId: assetId,
-          ext: prepared.ext,
-          bytes: prepared.bytes,
+          ext: ext,
+          byteLength: byteLength,
+          b64: b64,
         );
-        existingIds.add(assetId);
+        knownIds.add(assetId);
       }
 
       return '$_cloudPrefix$assetId';
     }
 
-    // 1. Upload thumbnail if present
+    // 1. Upload thumbnail if present (only when changed!)
     String? thumbAssetId;
     if (project.thumbnailPath != null &&
         project.thumbnailPath!.trim().isNotEmpty) {
@@ -115,10 +265,18 @@ class CloudSyncService {
       }
     }
 
-    // 2. Deep-clone documentJson and upload all referenced layer / background / page images
+    // 2. Deep-clone documentJson and rewrite local paths to cloud asset tokens
     final clonedDoc =
         jsonDecode(jsonEncode(project.documentJson)) as Map<String, dynamic>;
     await _rewritePathsForUpload(clonedDoc, ensureAssetUploaded);
+
+    final docJsonStr = jsonEncode(clonedDoc);
+    final payloadDigest =
+        '${project.name}|${project.canvasWidth}x${project.canvasHeight}|'
+        '${project.accentColor}|$thumbAssetId|${docJsonStr.length}|${docJsonStr.hashCode}';
+    if (_lastUploadedDigestByKey[cacheKey] == payloadDigest) {
+      return;
+    }
 
     // 3. Save project metadata + serialized document JSON string
     await projectRef.set(
@@ -131,13 +289,14 @@ class CloudSyncService {
         'canvasHeight': project.canvasHeight,
         'accentColor': project.accentColor,
         'thumbnailAssetId': thumbAssetId,
-        'documentJsonString': jsonEncode(clonedDoc),
+        'documentJsonString': docJsonStr,
         'assetIds': referencedAssetIds.toList(),
         'schemaVersion': 1,
         'syncedAt': FieldValue.serverTimestamp(),
       },
       SetOptions(merge: true),
     );
+    _lastUploadedDigestByKey[cacheKey] = payloadDigest;
   }
 
   /// Downloads all cloud projects for [uid] in ULTRA-LIGHTWEIGHT LAZY mode:
@@ -492,20 +651,20 @@ class CloudSyncService {
     }
   }
 
-  static Future<void> _writeAssetToFirestore({
+  static Future<void> _writeAssetB64ToFirestore({
     required CollectionReference<Map<String, dynamic>> assetsCol,
     required String assetId,
     required String ext,
-    required Uint8List bytes,
+    required int byteLength,
+    required String b64,
   }) async {
-    final b64 = base64Encode(bytes);
     final docRef = assetsCol.doc(assetId);
 
     if (b64.length <= _chunkCharLimit) {
       await docRef.set({
         'assetId': assetId,
         'ext': ext,
-        'byteLength': bytes.length,
+        'byteLength': byteLength,
         'chunkCount': 1,
         'data': b64,
         'createdAt': FieldValue.serverTimestamp(),
@@ -532,100 +691,10 @@ class CloudSyncService {
     await docRef.set({
       'assetId': assetId,
       'ext': ext,
-      'byteLength': bytes.length,
+      'byteLength': byteLength,
       'chunkCount': chunks.length,
       'createdAt': FieldValue.serverTimestamp(),
     });
-  }
-
-  static Future<({String assetId, String ext, Uint8List bytes})?>
-      _prepareAssetBytes(File file, {required bool isThumb}) async {
-    try {
-      final rawBytes = await file.readAsBytes();
-      if (rawBytes.isEmpty) return null;
-
-      final lower = file.path.toLowerCase();
-      final decoded = img.decodeImage(rawBytes);
-      if (decoded == null) {
-        final ext = lower.endsWith('.png') ? 'png' : 'jpg';
-        return (
-          assetId: _fingerprintBytes(rawBytes, prefix: isThumb ? 'th' : 'as'),
-          ext: ext,
-          bytes: rawBytes,
-        );
-      }
-
-      final oriented = img.bakeOrientation(decoded);
-      final int maxEdge = isThumb ? 480 : 1500;
-      img.Image resized = oriented;
-      if (oriented.width > maxEdge || oriented.height > maxEdge) {
-        resized = oriented.width >= oriented.height
-            ? img.copyResize(oriented, width: maxEdge)
-            : img.copyResize(oriented, height: maxEdge);
-      }
-
-      // Preserve transparency for cutouts/stickers/PNGs with actual transparent pixels
-      bool needsAlpha = false;
-      if (!isThumb && resized.hasAlpha) {
-        final stepX = (resized.width / 40).ceil().clamp(1, 32);
-        final stepY = (resized.height / 40).ceil().clamp(1, 32);
-        outer:
-        for (int y = 0; y < resized.height; y += stepY) {
-          for (int x = 0; x < resized.width; x += stepX) {
-            if (resized.getPixel(x, y).a < 250) {
-              needsAlpha = true;
-              break outer;
-            }
-          }
-        }
-      }
-
-      final Uint8List outBytes;
-      final String ext;
-      if (needsAlpha) {
-        outBytes = Uint8List.fromList(img.encodePng(resized, level: 6));
-        ext = 'png';
-      } else {
-        outBytes = Uint8List.fromList(
-          img.encodeJpg(resized, quality: isThumb ? 80 : 85),
-        );
-        ext = 'jpg';
-      }
-
-      // Guard against extraordinarily massive uncompressed cutouts (> 4 MB)
-      Uint8List finalBytes = outBytes;
-      if (finalBytes.length > 4 * 1024 * 1024 && ext == 'png') {
-        final smaller = img.copyResize(resized, width: 960);
-        finalBytes = Uint8List.fromList(img.encodePng(smaller, level: 7));
-      }
-
-      return (
-        assetId: _fingerprintBytes(finalBytes, prefix: isThumb ? 'th' : 'as'),
-        ext: ext,
-        bytes: finalBytes,
-      );
-    } catch (e) {
-      debugPrint('CloudSyncService: _prepareAssetBytes error: $e');
-      return null;
-    }
-  }
-
-  /// Fast deterministic 64-bit FNV-1a + length fingerprint (zero extra deps).
-  static String _fingerprintBytes(Uint8List bytes, {required String prefix}) {
-    int h1 = 0x811c9dc5;
-    int h2 = 0x01000193;
-    final len = bytes.length;
-    final step = len > 65536 ? (len ~/ 65536) : 1;
-    for (int i = 0; i < len; i += step) {
-      final b = bytes[i];
-      h1 ^= b;
-      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
-      h2 ^= (b + (i & 0xFF));
-      h2 = (h2 * 0x85EBCA6B) & 0xFFFFFFFF;
-    }
-    return '${prefix}_${len.toRadixString(36)}_'
-        '${h1.toRadixString(16).padLeft(8, '0')}'
-        '${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
   static Future<Directory> _localAssetsDir(String uid, String projectId) async {
@@ -684,6 +753,8 @@ class CloudSyncState {
 class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
   final Ref _ref;
   final Map<String, Timer> _debounceTimers = {};
+  final Set<String> _inFlightIds = {};
+  final Map<String, ProjectModel> _queuedProjects = {};
   String? _lastSyncedUid;
   int _syncEpoch = 0;
 
@@ -695,11 +766,13 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
       if (nextUid != prevUid) {
         // Invalidate any in-flight sync and cancel pending uploads from previous account!
         _syncEpoch++;
+        CloudSyncService.clearSessionCaches();
         AccountDataCloudSync.cancelPending();
         for (final t in _debounceTimers.values) {
           t.cancel();
         }
         _debounceTimers.clear();
+        _queuedProjects.clear();
         state = const CloudSyncState();
 
         if (nextUid != null) {
@@ -770,6 +843,8 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
           await CloudSyncService.uploadProject(uid: uid, project: p);
           syncedIds.add(p.id);
           uploadedCount++;
+          // Yield to UI event loop between project uploads so animations never stutter
+          await Future<void>.delayed(Duration.zero);
         } else {
           syncedIds.add(p.id);
         }
@@ -807,35 +882,62 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
     }
   }
 
-  /// Debounced background upload when a project is saved/renamed/duplicated.
-  void scheduleProjectUpload(ProjectModel project) {
+  /// Debounced, single-flight background upload when a project is saved/renamed/duplicated.
+  ///
+  /// - While actively designing ([immediate] = false): waits 15 seconds of quiet time so
+  ///   cloud sync NEVER competes with live canvas editing!
+  /// - On editor exit / background / rename / duplicate ([immediate] = true): runs right away
+  ///   in the background without blocking UI navigation.
+  void scheduleProjectUpload(
+    ProjectModel project, {
+    bool immediate = false,
+  }) {
     final uid = _activeUid;
     if (uid == null) return;
 
+    _queuedProjects[project.id] = project;
     _debounceTimers[project.id]?.cancel();
-    _debounceTimers[project.id] = Timer(const Duration(seconds: 2), () async {
+
+    final delay = immediate
+        ? const Duration(milliseconds: 120)
+        : const Duration(seconds: 15);
+    _debounceTimers[project.id] = Timer(delay, () {
       _debounceTimers.remove(project.id);
-      // Abort immediately if the user signed out or switched to another account!
       if (_activeUid != uid) return;
-      try {
-        await CloudSyncService.uploadProject(uid: uid, project: project);
-        if (mounted && _activeUid == uid) {
-          state = state.copyWith(
-            syncedProjectIds: {...state.syncedProjectIds, project.id},
-            lastSyncedAt: DateTime.now(),
-            clearError: true,
-          );
-        }
-      } catch (e) {
-        debugPrint('CloudSyncNotifier: upload ${project.id} failed: $e');
-      }
+      unawaited(_drainProjectUpload(uid, project.id));
     });
+  }
+
+  Future<void> _drainProjectUpload(String uid, String projectId) async {
+    if (_inFlightIds.contains(projectId)) return;
+    _inFlightIds.add(projectId);
+    try {
+      while (mounted && _activeUid == uid) {
+        final next = _queuedProjects.remove(projectId);
+        if (next == null) break;
+        try {
+          await CloudSyncService.uploadProject(uid: uid, project: next);
+          if (mounted && _activeUid == uid) {
+            state = state.copyWith(
+              syncedProjectIds: {...state.syncedProjectIds, projectId},
+              lastSyncedAt: DateTime.now(),
+              clearError: true,
+            );
+          }
+        } catch (e) {
+          debugPrint('CloudSyncNotifier: upload $projectId failed: $e');
+        }
+      }
+    } finally {
+      _inFlightIds.remove(projectId);
+    }
   }
 
   /// Deletes a project from the user's cloud account in the background.
   void deleteProjectInCloud(String projectId) {
     _debounceTimers[projectId]?.cancel();
     _debounceTimers.remove(projectId);
+    _queuedProjects.remove(projectId);
     final uid = _activeUid;
     if (uid == null) return;
 
@@ -850,6 +952,7 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
       t.cancel();
     }
     _debounceTimers.clear();
+    _queuedProjects.clear();
     super.dispose();
   }
 }

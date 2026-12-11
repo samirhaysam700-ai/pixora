@@ -20,6 +20,86 @@ import '../../pinterest/models/pinterest_pin.dart';
 import '../../pinterest/providers/pinterest_favorites_provider.dart';
 import '../../projects/data/atomic_project_storage.dart';
 
+/// Top-level isolate worker: generates a tiny <= 160px preview thumbnail off the UI thread.
+Map<String, dynamic>? _makeTinyPreviewThumbIsolate(String path) {
+  try {
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final raw = file.readAsBytesSync();
+    if (raw.isEmpty) return null;
+    final decoded = img.decodeImage(raw);
+    if (decoded == null) return null;
+    final oriented = img.bakeOrientation(decoded);
+    const int maxThumb = 160;
+    final resized = (oriented.width > maxThumb || oriented.height > maxThumb)
+        ? (oriented.width >= oriented.height
+            ? img.copyResize(oriented, width: maxThumb)
+            : img.copyResize(oriented, height: maxThumb))
+        : oriented;
+    if (resized.hasAlpha) {
+      return {
+        'ext': 'png',
+        'bytes': Uint8List.fromList(img.encodePng(resized, level: 7)),
+      };
+    }
+    return {
+      'ext': 'jpg',
+      'bytes': Uint8List.fromList(img.encodeJpg(resized, quality: 72)),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Top-level isolate worker: compresses an element/favorite image off the UI thread.
+Map<String, dynamic>? _compressAccountImageIsolate(String path) {
+  try {
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final raw = file.readAsBytesSync();
+    if (raw.isEmpty) return null;
+    final decoded = img.decodeImage(raw);
+    if (decoded == null) {
+      final ext = path.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+      return {'ext': ext, 'bytes': raw};
+    }
+    final oriented = img.bakeOrientation(decoded);
+    const int maxEdge = 1200;
+    img.Image resized = oriented;
+    if (oriented.width > maxEdge || oriented.height > maxEdge) {
+      resized = oriented.width >= oriented.height
+          ? img.copyResize(oriented, width: maxEdge)
+          : img.copyResize(oriented, height: maxEdge);
+    }
+    bool hasAlpha = false;
+    if (resized.hasAlpha) {
+      final sx = (resized.width / 32).ceil().clamp(1, 32);
+      final sy = (resized.height / 32).ceil().clamp(1, 32);
+      outer:
+      for (int y = 0; y < resized.height; y += sy) {
+        for (int x = 0; x < resized.width; x += sx) {
+          if (resized.getPixel(x, y).a < 250) {
+            hasAlpha = true;
+            break outer;
+          }
+        }
+      }
+    }
+    if (hasAlpha) {
+      return {
+        'ext': 'png',
+        'bytes': Uint8List.fromList(img.encodePng(resized, level: 6)),
+      };
+    }
+    return {
+      'ext': 'jpg',
+      'bytes': Uint8List.fromList(img.encodeJpg(resized, quality: 85)),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Complete 2-way Firebase Cloud Sync for ALL personal account data beyond projects:
 /// - Search history (Pinterest, Picsart, Pixabay)
 /// - Recently used items history (Pinterest, Picsart, Pixabay)
@@ -68,7 +148,7 @@ class AccountDataCloudSync {
     if (uid == null) return;
     _workspaceDebounce?.cancel();
     _workspaceDebounceUid = uid;
-    _workspaceDebounce = Timer(const Duration(seconds: 2), () async {
+    _workspaceDebounce = Timer(const Duration(seconds: 8), () async {
       final scheduledUid = _workspaceDebounceUid;
       _workspaceDebounce = null;
       if (scheduledUid == null || _activeUid != scheduledUid) return;
@@ -912,81 +992,25 @@ class AccountDataCloudSync {
     } catch (_) {}
   }
 
-  /// Generates a tiny <= 160px preview thumbnail (~4-8 KB) so users see every
-  /// custom element immediately on login without downloading full-res images!
+  /// Generates a tiny <= 160px preview thumbnail (~4-8 KB) in a background isolate
+  /// so users see every custom element immediately on login without ever stalling UI!
   static Future<({String ext, Uint8List bytes})?> _makeTinyPreviewThumb(
       File file) async {
-    try {
-      final raw = await file.readAsBytes();
-      if (raw.isEmpty) return null;
-      final decoded = img.decodeImage(raw);
-      if (decoded == null) return null;
-      final oriented = img.bakeOrientation(decoded);
-      const int maxThumb = 160;
-      final resized = (oriented.width > maxThumb || oriented.height > maxThumb)
-          ? (oriented.width >= oriented.height
-              ? img.copyResize(oriented, width: maxThumb)
-              : img.copyResize(oriented, height: maxThumb))
-          : oriented;
-      if (resized.hasAlpha) {
-        return (
-          ext: 'png',
-          bytes: Uint8List.fromList(img.encodePng(resized, level: 7)),
-        );
-      }
-      return (
-        ext: 'jpg',
-        bytes: Uint8List.fromList(img.encodeJpg(resized, quality: 72)),
-      );
-    } catch (_) {
-      return null;
-    }
+    final res = await compute(_makeTinyPreviewThumbIsolate, file.path);
+    if (res == null) return null;
+    return (
+      ext: res['ext'] as String,
+      bytes: res['bytes'] as Uint8List,
+    );
   }
 
   static Future<({String ext, Uint8List bytes})?> _compressImageForCloud(
       File file) async {
-    try {
-      final raw = await file.readAsBytes();
-      if (raw.isEmpty) return null;
-      final decoded = img.decodeImage(raw);
-      if (decoded == null) {
-        final ext = file.path.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-        return (ext: ext, bytes: raw);
-      }
-      final oriented = img.bakeOrientation(decoded);
-      const int maxEdge = 1200;
-      img.Image resized = oriented;
-      if (oriented.width > maxEdge || oriented.height > maxEdge) {
-        resized = oriented.width >= oriented.height
-            ? img.copyResize(oriented, width: maxEdge)
-            : img.copyResize(oriented, height: maxEdge);
-      }
-      bool hasAlpha = false;
-      if (resized.hasAlpha) {
-        final sx = (resized.width / 32).ceil().clamp(1, 32);
-        final sy = (resized.height / 32).ceil().clamp(1, 32);
-        outer:
-        for (int y = 0; y < resized.height; y += sy) {
-          for (int x = 0; x < resized.width; x += sx) {
-            if (resized.getPixel(x, y).a < 250) {
-              hasAlpha = true;
-              break outer;
-            }
-          }
-        }
-      }
-      if (hasAlpha) {
-        return (
-          ext: 'png',
-          bytes: Uint8List.fromList(img.encodePng(resized, level: 6)),
-        );
-      }
-      return (
-        ext: 'jpg',
-        bytes: Uint8List.fromList(img.encodeJpg(resized, quality: 85)),
-      );
-    } catch (_) {
-      return null;
-    }
+    final res = await compute(_compressAccountImageIsolate, file.path);
+    if (res == null) return null;
+    return (
+      ext: res['ext'] as String,
+      bytes: res['bytes'] as Uint8List,
+    );
   }
 }

@@ -97,17 +97,21 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     _lastCollabRevision =
         ref.read(collaborationProvider).sharedById(projectId)?.revision ?? 0;
 
-    _collabSub = CollaborationService.watchSharedProject(projectId).listen(
+    final myUid = ref.read(authProvider).uid;
+    _collabSub = CollaborationService.watchSharedProject(
+      projectId,
+      ignoreUid: myUid,
+    ).listen(
       (update) {
         if (!mounted) return;
-        final myUid = ref.read(authProvider).uid;
+        final curUid = ref.read(authProvider).uid;
         final notifier = ref.read(editorProvider.notifier);
         if (update.revision <= _lastCollabRevision ||
             update.revision <= notifier.lastPushedCollabRevision) {
           return;
         }
         _lastCollabRevision = update.revision;
-        if (update.editedByUid != null && update.editedByUid == myUid) return;
+        if (update.editedByUid != null && update.editedByUid == curUid) return;
 
         notifier.applyRemoteCollaborativeUpdate(update.project);
         final editorName = update.editedByName ?? 'Collaborator';
@@ -904,9 +908,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     final s = AppStrings.of(context);
     final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
-    final sharedMeta =
-        ref.watch(collaborationProvider).sharedById(state.projectId);
-    if (sharedMeta != null && _watchedCollabId != state.projectId) {
+    final isSharedCollab = ref.watch(
+      collaborationProvider.select((c) => c.isSharedProject(state.projectId)),
+    );
+    final collabMemberCount = ref.watch(
+      collaborationProvider.select(
+        (c) => c.sharedById(state.projectId)?.members.length ?? 0,
+      ),
+    );
+    if (isSharedCollab && _watchedCollabId != state.projectId) {
       Future.microtask(_syncCollabSubscription);
     }
 
@@ -1147,7 +1157,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                               size: 20,
                               color: Colors.white,
                             ),
-                            if (sharedMeta != null && sharedMeta.members.length > 1)
+                            if (collabMemberCount > 1)
                               Positioned(
                                 top: -4,
                                 right: -6,
@@ -1159,7 +1169,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                     borderRadius: BorderRadius.circular(99),
                                   ),
                                   child: Text(
-                                    '${sharedMeta.members.length}',
+                                    '$collabMemberCount',
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 9,

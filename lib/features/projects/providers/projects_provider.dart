@@ -62,6 +62,7 @@ class ProjectsNotifier extends StateNotifier<List<ProjectModel>> {
     ProjectModel project, {
     bool activeInEditor = true,
     bool syncToCloud = true,
+    bool immediateCloudSync = false,
   }) async {
     final scope = _currentScope;
     await _repo.save(
@@ -76,7 +77,10 @@ class ProjectsNotifier extends StateNotifier<List<ProjectModel>> {
     ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     state = next;
     if (syncToCloud) {
-      _ref.read(cloudSyncProvider.notifier).scheduleProjectUpload(project);
+      _ref.read(cloudSyncProvider.notifier).scheduleProjectUpload(
+            project,
+            immediate: immediateCloudSync || !activeInEditor,
+          );
     }
   }
 
@@ -124,7 +128,7 @@ class ProjectsNotifier extends StateNotifier<List<ProjectModel>> {
       updatedAt: DateTime.now(),
       documentJson: doc,
     );
-    await upsert(updated);
+    await upsert(updated, activeInEditor: false, immediateCloudSync: true);
   }
 
   Future<void> duplicate(String id) async {
@@ -142,7 +146,7 @@ class ProjectsNotifier extends StateNotifier<List<ProjectModel>> {
       updatedAt: DateTime.now(),
       documentJson: doc,
     );
-    await upsert(copy);
+    await upsert(copy, activeInEditor: false, immediateCloudSync: true);
   }
 
   Future<void> delete(String id) async {

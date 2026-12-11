@@ -102,26 +102,32 @@ class ProjectRepository {
     String? scope,
   }) async {
     final sc = scope ?? activeScope;
+    // Encode project JSON ONCE and reuse across atomic disk write + session + Hive!
+    final encoded = jsonEncode(project.toJson());
     await AtomicProjectStorage.saveProject(
       project,
       activeInEditor: activeInEditor,
       scope: sc,
+      preEncodedJson: encoded,
+      flushDisk: !activeInEditor,
     );
     final box = _box;
     if (box != null) {
-      await box.put(_scopedKey(sc, project.id), jsonEncode(project.toJson()));
+      await box.put(_scopedKey(sc, project.id), encoded);
     }
   }
 
   void saveSyncEmergency(ProjectModel project, {bool activeInEditor = true}) {
     final sc = activeScope;
+    final encoded = jsonEncode(project.toJson());
     AtomicProjectStorage.saveProjectSync(
       project,
       activeInEditor: activeInEditor,
+      preEncodedJson: encoded,
     );
     final box = _box;
     if (box != null) {
-      box.put(_scopedKey(sc, project.id), jsonEncode(project.toJson()));
+      box.put(_scopedKey(sc, project.id), encoded);
     }
   }
 
