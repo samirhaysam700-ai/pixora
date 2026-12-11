@@ -272,48 +272,47 @@ class CollaborationService {
   static CollectionReference<Map<String, dynamic>> get _sharedCol =>
       _db.collection('shared_projects');
 
-  /// Searches registered warda editor users by name OR email (Arabic & English).
+  /// Searches registered warda editor users strictly matching [query] by name OR email.
+  /// Never lists all registered accounts when [query] is empty or too short (< 2 chars).
   static Future<List<WardaUserProfile>> searchUsers({
     required String query,
     required String excludeUid,
   }) async {
     if (!FirebaseBootstrap.isReady) return const [];
     final q = query.trim().toLowerCase();
+    if (q.length < 2) return const [];
     final found = <String, WardaUserProfile>{};
 
     try {
-      if (q.isNotEmpty) {
-        // Fast prefix match on emailLower
-        final byEmail = await _profilesCol
-            .where('emailLower', isGreaterThanOrEqualTo: q)
-            .where('emailLower', isLessThanOrEqualTo: '$q\uf8ff')
-            .limit(15)
-            .get();
-        for (final doc in byEmail.docs) {
-          final u = WardaUserProfile.fromMap(doc.data());
-          if (u.uid.isNotEmpty && u.uid != excludeUid) found[u.uid] = u;
-        }
-
-        // Fast prefix match on displayNameLower
-        final byName = await _profilesCol
-            .where('displayNameLower', isGreaterThanOrEqualTo: q)
-            .where('displayNameLower', isLessThanOrEqualTo: '$q\uf8ff')
-            .limit(15)
-            .get();
-        for (final doc in byName.docs) {
-          final u = WardaUserProfile.fromMap(doc.data());
-          if (u.uid.isNotEmpty && u.uid != excludeUid) found[u.uid] = u;
-        }
+      // Fast prefix match on emailLower
+      final byEmail = await _profilesCol
+          .where('emailLower', isGreaterThanOrEqualTo: q)
+          .where('emailLower', isLessThanOrEqualTo: '$q\uf8ff')
+          .limit(15)
+          .get();
+      for (final doc in byEmail.docs) {
+        final u = WardaUserProfile.fromMap(doc.data());
+        if (u.uid.isNotEmpty && u.uid != excludeUid) found[u.uid] = u;
       }
 
-      // Substring / recent scan fallback (handles middle-of-name matches in Arabic & English!)
+      // Fast prefix match on displayNameLower
+      final byName = await _profilesCol
+          .where('displayNameLower', isGreaterThanOrEqualTo: q)
+          .where('displayNameLower', isLessThanOrEqualTo: '$q\uf8ff')
+          .limit(15)
+          .get();
+      for (final doc in byName.docs) {
+        final u = WardaUserProfile.fromMap(doc.data());
+        if (u.uid.isNotEmpty && u.uid != excludeUid) found[u.uid] = u;
+      }
+
+      // Substring fallback (handles middle-of-name matches in Arabic & English, ONLY for matching query!)
       if (found.length < 8) {
         final recent = await _profilesCol.limit(60).get();
         for (final doc in recent.docs) {
           final u = WardaUserProfile.fromMap(doc.data());
           if (u.uid.isEmpty || u.uid == excludeUid) continue;
-          if (q.isEmpty ||
-              u.displayName.toLowerCase().contains(q) ||
+          if (u.displayName.toLowerCase().contains(q) ||
               u.email.toLowerCase().contains(q)) {
             found[u.uid] = u;
           }

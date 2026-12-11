@@ -49,12 +49,7 @@ class _ShareCollaborateSheetState
   bool _searching = false;
   final Set<String> _invitingUids = {};
   final Set<String> _invitedUids = {};
-
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() => _runSearch(''));
-  }
+  int _searchSeq = 0;
 
   @override
   void dispose() {
@@ -64,14 +59,25 @@ class _ShareCollaborateSheetState
   }
 
   Future<void> _runSearch(String query) async {
+    final trimmed = query.trim();
+    final seq = ++_searchSeq;
+    if (trimmed.length < 2) {
+      if (mounted) {
+        setState(() {
+          _results = [];
+          _searching = false;
+        });
+      }
+      return;
+    }
     final uid = ref.read(authProvider).uid;
     if (uid == null) return;
     if (mounted) setState(() => _searching = true);
     final users = await CollaborationService.searchUsers(
-      query: query,
+      query: trimmed,
       excludeUid: uid,
     );
-    if (!mounted) return;
+    if (!mounted || seq != _searchSeq) return;
     setState(() {
       _results = users;
       _searching = false;
@@ -80,6 +86,15 @@ class _ShareCollaborateSheetState
 
   void _onSearchChanged(String val) {
     _debounce?.cancel();
+    if (val.trim().length < 2) {
+      _searchSeq++;
+      setState(() {
+        _results = [];
+        _searching = false;
+      });
+      return;
+    }
+    setState(() {});
     _debounce = Timer(const Duration(milliseconds: 280), () => _runSearch(val));
   }
 
@@ -308,14 +323,27 @@ class _ShareCollaborateSheetState
                   ),
                   const SizedBox(height: 10),
 
-                  // Search results list
-                  if (_results.isEmpty && !_searching)
+                  // Search results list (privacy-first: only shown when actively searching >= 2 chars)
+                  if (_searchCtrl.text.trim().length < 2)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        isAr
+                            ? 'اكتب اسم المستخدم أو بريده الإلكتروني (حرفين على الأقل) ليظهر لك وتتمكن من دعوته.'
+                            : 'Type a user name or email (at least 2 characters) to search and invite.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted(isDark),
+                        ),
+                      ),
+                    )
+                  else if (_results.isEmpty && !_searching)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       child: Text(
                         isAr
-                            ? 'لا يوجد مستخدم مطابق الآن — اطلب من صديقك فتح التطبيق بحسابه أولاً ليظهر في البحث.'
-                            : 'No matching users found yet — make sure your friend signed in once.',
+                            ? 'لا يوجد مستخدم مطابق لهذا البحث — تأكد من الاسم أو البريد أو اطلب من صديقك تسجيل الدخول أولاً.'
+                            : 'No matching users found — check the name/email or ask your friend to sign in once.',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.textMuted(isDark),
