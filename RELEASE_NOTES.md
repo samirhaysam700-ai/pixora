@@ -1,4 +1,6 @@
 ### بالعربية
+- **إصلاح خطأ الصلاحيات عند إرسال دعوة مشاركة المشروع (`permission-denied`)**:
+  - معالجة فحص وجود المشروع المشترك لأول مرة وإنشاء مستند المشروع الأساسي قبل رفع أصول الصور لضمان توافق تام مع قواعد أمان Firebase Firestore عند دعوة أي مستخدم للتعديل المشترك.
 - **حفظ التصاميم والملفات بالاسم الأصلي تماماً بدون أرقام زائدة**:
   - عند تصدير أو مشاركة التصميم بصيغة **PDF أو PNG أو JPG أو `.warda`**، يُحفظ الملف الآن **بنفس الاسم الذي كتبته تماماً** (بدون إضافة أي أرقام أو طوابع زمنية بجانب الاسم).
 - **رفع وتحسين جودة التصميم بالكامل من شريط التصميم السفلي (AI HD ✨)**:
@@ -10,11 +12,11 @@
   - إزالة زر «أدوات سريعة ⚡» من الشريط العلوي داخل صفحة التصميم لتوفير مساحة أوضح وأنضف أثناء العمل.
 
 ### English
+- **Fixed `cloud_firestore/permission-denied` When Inviting Collaborators**:
+  - Fixed initial shared-project existence probe and created the parent `shared_projects/{id}` document with `memberUids` BEFORE uploading asset sub-documents so Firestore security rules authorize invites and asset uploads cleanly.
 - **Exact Clean Filenames on Export (No Random/Timestamp Numbers)**:
-  - Exporting or sharing designs as **PDF, PNG, JPG, or `.warda`** (plus converted/zipped files) now saves using **the exact name you wrote** — no timestamp numbers appended.
+  - Exporting or sharing designs as **PDF, PNG, JPG, or `.warda`** now saves using **the exact name you wrote** — no timestamp numbers appended.
 - **Whole-Design AI HD Quality Enhancer in Editor Bottom Bar**:
-  - Added **HD Upscale** directly to the Editor bottom bar (when no layer is selected) to render the entire current design cleanly and open it in the AI Quality Enhancer Studio (`Real-ESRGAN 4×`, `RealPLKSR 2×`, Face Restore, Instant 2× HD + 0–100% strength slider).
-- **Privacy-First User Search in Project Sharing**:
-  - Stopped listing all registered accounts when opening Share & Collaborate — only accounts strictly matching your typed name or email search (2+ characters) appear.
-- **Cleaner Editor Top Header**:
-  - Removed the Quick Tools (⚡) button from the top bar inside the Editor screen.
+  - Added **HD Upscale** directly to the Editor bottom bar to render the entire current design cleanly and open it in the AI Quality Enhancer Studio.
+- **Privacy-First User Search & Cleaner Editor Header**:
+  - Only accounts matching your search query (2+ characters) appear in Share & Collaborate, and removed the Quick Tools (⚡) button from inside the Editor header.

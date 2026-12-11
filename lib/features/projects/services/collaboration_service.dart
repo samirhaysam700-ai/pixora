@@ -333,9 +333,23 @@ class CollaborationService {
     required ProjectModel project,
   }) async {
     final sharedRef = _sharedCol.doc(project.id);
-    final existingSnap = await sharedRef.get();
 
-    if (!existingSnap.exists) {
+    // Probing a non-existent `shared_projects/{id}` doc throws `permission-denied`
+    // under strict Firestore rules (`resource.data.memberUids`). Catch it cleanly
+    // and treat as not-yet-created!
+    bool alreadyExists = false;
+    try {
+      final existingSnap = await sharedRef.get();
+      alreadyExists = existingSnap.exists;
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied' || e.code == 'not-found') {
+        alreadyExists = false;
+      } else {
+        rethrow;
+      }
+    }
+
+    if (!alreadyExists) {
       await _writeSharedProjectData(
         sharedRef: sharedRef,
         project: project,
@@ -346,13 +360,10 @@ class CollaborationService {
         isInitialCreate: true,
       );
     } else {
-      await sharedRef.set(
-        {
-          'pendingMemberUids': FieldValue.arrayUnion([invitee.uid]),
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
+      await sharedRef.update({
+        'pendingMemberUids': FieldValue.arrayUnion([invitee.uid]),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     }
 
     final inviteId = '${project.id}_${invitee.uid}';
@@ -549,6 +560,33 @@ class CollaborationService {
     required bool isInitialCreate,
   }) async {
     final assetsCol = sharedRef.collection('assets');
+
+    // CRITICAL FOR FIRESTORE SECURITY RULES:
+    // On initial share, create the parent `shared_projects/{id}` doc FIRST with
+    // `ownerUid` & `memberUids` BEFORE writing any `assets/` or `chunks/` sub-docs
+    // so subcollection rules checking `get(.../shared_projects/$(id)).data.memberUids` succeed!
+    if (isInitialCreate && owner != null) {
+      await sharedRef.set({
+        'id': project.id,
+        'name': project.name,
+        'canvasWidth': project.canvasWidth,
+        'canvasHeight': project.canvasHeight,
+        'accentColor': project.accentColor,
+        'ownerUid': owner.uid,
+        'ownerName': owner.displayName,
+        'memberUids': [owner.uid],
+        'pendingMemberUids':
+            extraPendingUid != null ? [extraPendingUid] : <String>[],
+        'members': [owner.toMap()],
+        'assetIds': <String>[],
+        'revision': 0,
+        'lastEditedByUid': editorUid,
+        'lastEditedByName': editorName,
+        'updatedAt': project.updatedAt.toUtc().toIso8601String(),
+        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+        'syncedAt': FieldValue.serverTimestamp(),
+      });
+    }
 
     // Seed known asset IDs & revision ONCE per session from the tiny project doc
     // (NEVER call `assetsCol.get()`, which downloads megabytes of base64 images!).
