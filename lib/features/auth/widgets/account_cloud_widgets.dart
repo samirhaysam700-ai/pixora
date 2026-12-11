@@ -644,8 +644,8 @@ class AccountCloudCard extends ConsumerWidget {
                             SnackBar(
                               content: Text(
                                 s.isAr
-                                    ? 'تم تسجيل الخروج (مشاريعك المحلية ما زالت محفوظة على جهازك).'
-                                    : 'Signed out (your local projects remain safe on device).',
+                                    ? 'تم تسجيل الخروج وإخفاء مشاريع هذا الحساب (محفوظة بأمان على حسابك السحابي ✓).'
+                                    : 'Signed out — this account\'s projects are now hidden and safely saved in the cloud ✓.',
                               ),
                             ),
                           );

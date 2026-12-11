@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'features/pinterest/services/picsart_service.dart';
 import 'features/pinterest/services/pinterest_service.dart';
 import 'features/pinterest/services/pixabay_service.dart';
 import 'features/projects/data/atomic_project_storage.dart';
+import 'features/projects/data/project_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,7 +37,13 @@ Future<void> main() async {
   await Hive.openBox<String>(CustomFontsNotifier.boxName);
   await CustomFontsNotifier.preloadAllOnStartup();
   await GoogleFontsLibraryService.preloadDownloadedFontsOnStartup();
-  await AtomicProjectStorage.initialize();
+
+  // Strictly isolate projects per account (guest vs signed-in uid)
+  final initialUid =
+      FirebaseBootstrap.isReady ? FirebaseAuth.instance.currentUser?.uid : null;
+  final initialScope = AtomicProjectStorage.scopeForUid(initialUid);
+  await AtomicProjectStorage.initialize(initialScope: initialScope);
+  await ProjectRepository.migrateLegacyIfNeeded(initialScope);
   await _cleanupUnusedPinterestFiles();
 
   runApp(const ProviderScope(child: PixoraApp()));

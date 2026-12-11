@@ -227,7 +227,7 @@ class CloudSyncService {
     required String projectId,
     required Map<String, dynamic> data,
   }) async {
-    final assetsDir = await _localAssetsDir(projectId);
+    final assetsDir = await _localAssetsDir(uid, projectId);
     final assetsCol = _projectsCol(uid).doc(projectId).collection('assets');
     final assetPathCache = <String, String?>{};
 
@@ -504,10 +504,11 @@ class CloudSyncService {
         '${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
-  static Future<Directory> _localAssetsDir(String projectId) async {
+  static Future<Directory> _localAssetsDir(String uid, String projectId) async {
     final docs = await getApplicationDocumentsDirectory();
+    final safeUid = uid.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
     final safeId = projectId.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
-    final dir = Directory('${docs.path}/warda_cloud_assets/$safeId');
+    final dir = Directory('${docs.path}/warda_cloud_assets/u_$safeUid/$safeId');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
@@ -560,23 +561,28 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
   final Ref _ref;
   final Map<String, Timer> _debounceTimers = {};
   String? _lastSyncedUid;
-  bool _syncInFlight = false;
+  int _syncEpoch = 0;
 
   CloudSyncNotifier(this._ref) : super(const CloudSyncState()) {
-    // Automatically run 2-way sync whenever user signs in (or starts already signed in)
+    // Automatically run isolated 2-way sync whenever user signs in or switches accounts
     _ref.listen<AuthState>(authProvider, (prev, next) {
       final prevUid = prev?.uid;
       final nextUid = next.uid;
-      if (nextUid != null && nextUid != prevUid) {
-        _lastSyncedUid = nextUid;
-        unawaited(syncAllNow());
-      } else if (nextUid == null && prevUid != null) {
-        _lastSyncedUid = null;
+      if (nextUid != prevUid) {
+        // Invalidate any in-flight sync and cancel pending uploads from previous account!
+        _syncEpoch++;
         for (final t in _debounceTimers.values) {
           t.cancel();
         }
         _debounceTimers.clear();
         state = const CloudSyncState();
+
+        if (nextUid != null) {
+          _lastSyncedUid = nextUid;
+          unawaited(syncAllNow());
+        } else {
+          _lastSyncedUid = null;
+        }
       }
     });
 
@@ -592,36 +598,47 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
     return FirebaseAuth.instance.currentUser?.uid;
   }
 
-  /// Performs a full 2-way sync: pulls newer/missing cloud projects down AND
-  /// pushes newer/missing local projects up to the signed-in Gmail account.
+  /// Performs a full 2-way sync strictly scoped to the currently signed-in account [uid].
+  /// Guarantees previous account's projects are NEVER read or uploaded into the new account!
   Future<bool> syncAllNow() async {
     final uid = _activeUid;
     if (uid == null) return false;
-    if (_syncInFlight) return true;
-    _syncInFlight = true;
+    final int myEpoch = ++_syncEpoch;
     state = state.copyWith(isSyncing: true, clearError: true);
+
+    bool stillValid() => mounted && _syncEpoch == myEpoch && _activeUid == uid;
 
     try {
       final projectsNotifier = _ref.read(projectsProvider.notifier);
+      // CRITICAL: Guarantee projectsProvider is strictly on [uid]'s isolated scope first!
+      await projectsNotifier.ensureAccountScope(uid);
+      if (!stillValid()) return false;
+
       final localList = _ref.read(projectsProvider);
       final localById = {for (final p in localList) p.id: p};
 
-      // 1. Fetch cloud index & pull any cloud-only or newer cloud projects
+      // 1. Fetch cloud index & pull any cloud-only or newer cloud projects for [uid]
       final cloudIndex = await CloudSyncService.fetchCloudIndex(uid);
+      if (!stillValid()) return false;
+
       final downloaded = await CloudSyncService.fetchCloudProjects(
         uid: uid,
         localById: localById,
       );
-      if (downloaded.isNotEmpty) {
-        await projectsNotifier.mergeFromCloud(downloaded);
-      }
+      if (!stillValid()) return false;
 
-      // 2. Refresh local list after merge and upload any local-only or newer local projects
+      if (downloaded.isNotEmpty) {
+        await projectsNotifier.mergeFromCloud(downloaded, expectedUid: uid);
+      }
+      if (!stillValid()) return false;
+
+      // 2. Refresh local list after merge and upload any local-only or newer projects for [uid]
       final mergedLocal = _ref.read(projectsProvider);
       int uploadedCount = 0;
       final syncedIds = <String>{...cloudIndex.keys};
 
       for (final p in mergedLocal) {
+        if (!stillValid()) return false;
         final cloudMs = cloudIndex[p.id];
         final localMs = p.updatedAt.millisecondsSinceEpoch;
         if (cloudMs == null || localMs > cloudMs + 1500) {
@@ -633,6 +650,7 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
         }
       }
 
+      if (!stillValid()) return false;
       state = state.copyWith(
         isSyncing: false,
         syncedProjectIds: syncedIds,
@@ -644,13 +662,13 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
       return true;
     } catch (e) {
       debugPrint('CloudSyncNotifier.syncAllNow error: $e');
-      state = state.copyWith(
-        isSyncing: false,
-        error: e.toString(),
-      );
+      if (stillValid()) {
+        state = state.copyWith(
+          isSyncing: false,
+          error: e.toString(),
+        );
+      }
       return false;
-    } finally {
-      _syncInFlight = false;
     }
   }
 
@@ -662,11 +680,11 @@ class CloudSyncNotifier extends StateNotifier<CloudSyncState> {
     _debounceTimers[project.id]?.cancel();
     _debounceTimers[project.id] = Timer(const Duration(seconds: 2), () async {
       _debounceTimers.remove(project.id);
-      final currentUid = _activeUid;
-      if (currentUid == null) return;
+      // Abort immediately if the user signed out or switched to another account!
+      if (_activeUid != uid) return;
       try {
-        await CloudSyncService.uploadProject(uid: currentUid, project: project);
-        if (mounted) {
+        await CloudSyncService.uploadProject(uid: uid, project: project);
+        if (mounted && _activeUid == uid) {
           state = state.copyWith(
             syncedProjectIds: {...state.syncedProjectIds, project.id},
             lastSyncedAt: DateTime.now(),

@@ -4,32 +4,126 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import '../models/project_model.dart';
 
-/// Crash-safe two-phase atomic JSON storage for warda editor projects.
+/// Crash-safe two-phase atomic JSON storage for warda editor projects,
+/// strictly isolated per user account (`guest` or `u_<uid>`), just like Canva!
+///
 /// Every write first flushes to a `.tmp` file, then atomically renames over
 /// the destination file so sudden power loss or app kill never corrupts data.
 class AtomicProjectStorage {
   AtomicProjectStorage._();
 
-  static Directory? _cachedDir;
+  static const String guestScope = 'guest';
+
+  static Directory? _cachedRootDir;
+  static Directory? _cachedScopeDir;
+  static String _activeScope = guestScope;
   static Future<void> _writeQueue = Future<void>.value();
 
-  static Future<Directory> _ensureDir() async {
-    if (_cachedDir != null && await _cachedDir!.exists()) {
-      return _cachedDir!;
+  static String get activeScope => _activeScope;
+
+  static String scopeForUid(String? uid) {
+    if (uid == null || uid.trim().isEmpty) return guestScope;
+    return 'u_${_safeId(uid.trim())}';
+  }
+
+  /// Switches the active storage scope synchronously (e.g., on sign-in / sign-out / account switch).
+  static void setActiveScope(String scope) {
+    final normalized = scope.trim().isEmpty ? guestScope : _safeId(scope.trim());
+    if (_activeScope == normalized && _cachedScopeDir != null) return;
+    _activeScope = normalized;
+    if (_cachedRootDir != null) {
+      final dir = Directory('${_cachedRootDir!.path}/accounts/$_activeScope');
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
+      _cachedScopeDir = dir;
+    } else {
+      _cachedScopeDir = null;
+    }
+  }
+
+  static Future<Directory> _ensureRootDir() async {
+    if (_cachedRootDir != null && await _cachedRootDir!.exists()) {
+      return _cachedRootDir!;
     }
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/warda_projects');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    _cachedDir = dir;
+    _cachedRootDir = dir;
     return dir;
   }
 
-  /// Pre-warms the storage directory path during app startup so synchronous
-  /// emergency saves on app close have the path immediately available.
-  static Future<void> initialize() async {
+  static Future<Directory> _ensureDir([String? scopeOverride]) async {
+    final scope = scopeOverride != null && scopeOverride.trim().isNotEmpty
+        ? _safeId(scopeOverride.trim())
+        : _activeScope;
+    if (scope == _activeScope &&
+        _cachedScopeDir != null &&
+        await _cachedScopeDir!.exists()) {
+      return _cachedScopeDir!;
+    }
+    final root = await _ensureRootDir();
+    final dir = Directory('${root.path}/accounts/$scope');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    if (scope == _activeScope) {
+      _cachedScopeDir = dir;
+    }
+    return dir;
+  }
+
+  /// Pre-warms the root & active account directory paths during app startup so
+  /// synchronous emergency saves on app close have the path immediately available.
+  static Future<void> initialize({String? initialScope}) async {
+    await _ensureRootDir();
+    if (initialScope != null) {
+      setActiveScope(initialScope);
+    }
     await _ensureDir();
+  }
+
+  /// One-time migration for legacy projects stored directly in `warda_projects/`
+  /// prior to per-account isolation (moves them cleanly into `accounts/<targetScope>/`).
+  static Future<void> migrateLegacyRootToScope(String targetScope) async {
+    try {
+      final root = await _ensureRootDir();
+      final dest = await _ensureDir(targetScope);
+
+      await for (final entity in root.list()) {
+        if (entity is File) {
+          final name = entity.uri.pathSegments.last;
+          if (!name.endsWith('.json')) continue;
+          final target = File('${dest.path}/$name');
+          if (!await target.exists()) {
+            await entity.rename(target.path);
+          } else {
+            await entity.delete();
+          }
+        }
+      }
+
+      final legacyThumbs = Directory('${root.path}/thumbs');
+      if (await legacyThumbs.exists()) {
+        final destThumbs = Directory('${dest.path}/thumbs');
+        if (!await destThumbs.exists()) {
+          await destThumbs.create(recursive: true);
+        }
+        await for (final entity in legacyThumbs.list()) {
+          if (entity is File) {
+            final name = entity.uri.pathSegments.last;
+            final target = File('${destThumbs.path}/$name');
+            if (!await target.exists()) {
+              await entity.rename(target.path);
+            } else {
+              await entity.delete();
+            }
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   static String _safeId(String id) =>
@@ -58,19 +152,22 @@ class AtomicProjectStorage {
   static Future<void> saveProject(
     ProjectModel project, {
     bool activeInEditor = true,
+    String? scope,
   }) async {
-    final dir = await _ensureDir();
+    final dir = await _ensureDir(scope);
     final encoded = jsonEncode(project.toJson());
     final projectFile = File('${dir.path}/${_safeId(project.id)}.json');
     await _writeAtomic(projectFile, encoded);
 
-    final sessionPayload = jsonEncode({
-      'activeInEditor': activeInEditor,
-      'updatedAt': DateTime.now().toIso8601String(),
-      'project': project.toJson(),
-    });
-    final sessionFile = File('${dir.path}/_last_active_session.json');
-    await _writeAtomic(sessionFile, sessionPayload);
+    if (activeInEditor) {
+      final sessionPayload = jsonEncode({
+        'activeInEditor': activeInEditor,
+        'updatedAt': DateTime.now().toIso8601String(),
+        'project': project.toJson(),
+      });
+      final sessionFile = File('${dir.path}/_last_active_session.json');
+      await _writeAtomic(sessionFile, sessionPayload);
+    }
   }
 
   /// Emergency synchronous save when Android pauses/kills the activity.
@@ -78,7 +175,7 @@ class AtomicProjectStorage {
     ProjectModel project, {
     bool activeInEditor = true,
   }) {
-    final dir = _cachedDir;
+    final dir = _cachedScopeDir;
     if (dir == null) return;
     final encoded = jsonEncode(project.toJson());
     _writeAtomicSync(File('${dir.path}/${_safeId(project.id)}.json'), encoded);
@@ -93,8 +190,8 @@ class AtomicProjectStorage {
     );
   }
 
-  static Future<void> deleteProject(String id) async {
-    final dir = await _ensureDir();
+  static Future<void> deleteProject(String id, {String? scope}) async {
+    final dir = await _ensureDir(scope);
     final f = File('${dir.path}/${_safeId(id)}.json');
     if (await f.exists()) {
       await f.delete();
@@ -106,9 +203,13 @@ class AtomicProjectStorage {
   }
 
   /// Atomically saves a PNG thumbnail preview for a project (`.tmp` -> rename).
-  static Future<String?> saveThumbnail(String projectId, Uint8List pngBytes) async {
+  static Future<String?> saveThumbnail(
+    String projectId,
+    Uint8List pngBytes, {
+    String? scope,
+  }) async {
     try {
-      final dir = await _ensureDir();
+      final dir = await _ensureDir(scope);
       final thumbsDir = Directory('${dir.path}/thumbs');
       if (!await thumbsDir.exists()) {
         await thumbsDir.create(recursive: true);
@@ -123,10 +224,10 @@ class AtomicProjectStorage {
     }
   }
 
-  /// Loads all atomically saved projects from disk (ignoring `.tmp` leftovers).
-  static Future<List<ProjectModel>> loadAllFromDisk() async {
+  /// Loads all atomically saved projects from the active (or specified) account scope.
+  static Future<List<ProjectModel>> loadAllFromDisk({String? scope}) async {
     try {
-      final dir = await _ensureDir();
+      final dir = await _ensureDir(scope);
       final list = <ProjectModel>[];
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
@@ -134,7 +235,9 @@ class AtomicProjectStorage {
         if (!name.endsWith('.json') || name.startsWith('_')) continue;
         try {
           final raw = await entity.readAsString();
-          list.add(ProjectModel.fromJson(jsonDecode(raw) as Map<String, dynamic>));
+          list.add(
+            ProjectModel.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+          );
         } catch (_) {}
       }
       list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -144,13 +247,13 @@ class AtomicProjectStorage {
     }
   }
 
-  /// Concatenated raw text of every saved project / session file on disk
-  /// (used to know which local image files are still referenced by designs).
+  /// Concatenated raw text of EVERY saved project / session file across ALL
+  /// accounts on disk (so image cleanup never deletes assets used by another account).
   static Future<String> readAllRawText() async {
     // Throws on any read error so callers never act on incomplete data.
     final buf = StringBuffer();
-    final dir = await _ensureDir();
-    await for (final entity in dir.list()) {
+    final root = await _ensureRootDir();
+    await for (final entity in root.list(recursive: true)) {
       if (entity is! File) continue;
       final name = entity.uri.pathSegments.last;
       if (!name.contains('.json')) continue;
@@ -159,11 +262,11 @@ class AtomicProjectStorage {
     return buf.toString();
   }
 
-  /// Reads the last saved session for automatic state recovery on app launch.
+  /// Reads the last saved session for the active account scope.
   static Future<({ProjectModel project, bool activeInEditor})?>
-      loadLastSession() async {
+      loadLastSession({String? scope}) async {
     try {
-      final dir = await _ensureDir();
+      final dir = await _ensureDir(scope);
       final f = File('${dir.path}/_last_active_session.json');
       if (!await f.exists()) return null;
       final raw = await f.readAsString();

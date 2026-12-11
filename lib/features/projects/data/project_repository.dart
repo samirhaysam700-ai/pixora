@@ -4,17 +4,65 @@ import '../models/project_model.dart';
 import 'atomic_project_storage.dart';
 
 /// Persists warda editor projects using BOTH Hive AND crash-safe two-phase
-/// atomic JSON files on disk (`AtomicProjectStorage`).
+/// atomic JSON files on disk (`AtomicProjectStorage`), strictly isolated per account!
 class ProjectRepository {
   static const String boxName = 'pixora_projects';
+  static const String _migrationFlagKey = 'legacy_projects_migrated_v1';
 
-  Box<String>? get _box => Hive.isBoxOpen(boxName) ? Hive.box<String>(boxName) : null;
+  Box<String>? get _box =>
+      Hive.isBoxOpen(boxName) ? Hive.box<String>(boxName) : null;
 
-  List<ProjectModel> loadAll() {
+  String get activeScope => AtomicProjectStorage.activeScope;
+
+  String _scopedKey(String scope, String id) => '$scope::$id';
+
+  void setActiveScope(String scope) {
+    AtomicProjectStorage.setActiveScope(scope);
+  }
+
+  /// One-time migration moving pre-v2.33 un-scoped Hive & disk projects into
+  /// [targetScope] so existing users keep all their work while new accounts start clean.
+  static Future<void> migrateLegacyIfNeeded(String targetScope) async {
+    try {
+      final settings =
+          Hive.isBoxOpen('pixora_settings') ? Hive.box('pixora_settings') : null;
+      if (settings != null && settings.get(_migrationFlagKey) == true) {
+        return;
+      }
+
+      if (Hive.isBoxOpen(boxName)) {
+        final box = Hive.box<String>(boxName);
+        final legacyKeys = box.keys
+            .whereType<String>()
+            .where((k) => !k.contains('::'))
+            .toList();
+        for (final k in legacyKeys) {
+          final raw = box.get(k);
+          if (raw != null) {
+            final nextKey = '$targetScope::$k';
+            if (!box.containsKey(nextKey)) {
+              await box.put(nextKey, raw);
+            }
+          }
+          await box.delete(k);
+        }
+      }
+
+      await AtomicProjectStorage.migrateLegacyRootToScope(targetScope);
+      await settings?.put(_migrationFlagKey, true);
+    } catch (_) {}
+  }
+
+  List<ProjectModel> loadAll({String? scope}) {
     final box = _box;
     if (box == null) return const [];
+    final sc = scope ?? activeScope;
+    final prefix = '$sc::';
     final list = <ProjectModel>[];
-    for (final raw in box.values) {
+    for (final key in box.keys) {
+      if (key is! String || !key.startsWith(prefix)) continue;
+      final raw = box.get(key);
+      if (raw == null) continue;
       try {
         list.add(ProjectModel.fromJson(jsonDecode(raw) as Map<String, dynamic>));
       } catch (_) {}
@@ -23,18 +71,19 @@ class ProjectRepository {
     return list;
   }
 
-  /// Hydrates Hive with any newer crash-recovered atomic files on disk.
-  Future<List<ProjectModel>> loadAllMerged() async {
+  /// Hydrates Hive with any newer crash-recovered atomic files on disk for [scope].
+  Future<List<ProjectModel>> loadAllMerged({String? scope}) async {
+    final sc = scope ?? activeScope;
     final byId = <String, ProjectModel>{};
-    for (final p in loadAll()) {
+    for (final p in loadAll(scope: sc)) {
       byId[p.id] = p;
     }
-    final diskList = await AtomicProjectStorage.loadAllFromDisk();
+    final diskList = await AtomicProjectStorage.loadAllFromDisk(scope: sc);
     for (final p in diskList) {
       final existing = byId[p.id];
       if (existing == null || p.updatedAt.isAfter(existing.updatedAt)) {
         byId[p.id] = p;
-        await _box?.put(p.id, jsonEncode(p.toJson()));
+        await _box?.put(_scopedKey(sc, p.id), jsonEncode(p.toJson()));
       }
     }
     final merged = byId.values.toList()
@@ -42,33 +91,41 @@ class ProjectRepository {
     return merged;
   }
 
-  Future<void> save(ProjectModel project, {bool activeInEditor = true}) async {
+  Future<void> save(
+    ProjectModel project, {
+    bool activeInEditor = true,
+    String? scope,
+  }) async {
+    final sc = scope ?? activeScope;
     await AtomicProjectStorage.saveProject(
       project,
       activeInEditor: activeInEditor,
+      scope: sc,
     );
     final box = _box;
     if (box != null) {
-      await box.put(project.id, jsonEncode(project.toJson()));
+      await box.put(_scopedKey(sc, project.id), jsonEncode(project.toJson()));
     }
   }
 
   void saveSyncEmergency(ProjectModel project, {bool activeInEditor = true}) {
+    final sc = activeScope;
     AtomicProjectStorage.saveProjectSync(
       project,
       activeInEditor: activeInEditor,
     );
     final box = _box;
     if (box != null) {
-      box.put(project.id, jsonEncode(project.toJson()));
+      box.put(_scopedKey(sc, project.id), jsonEncode(project.toJson()));
     }
   }
 
-  Future<void> delete(String id) async {
-    await AtomicProjectStorage.deleteProject(id);
+  Future<void> delete(String id, {String? scope}) async {
+    final sc = scope ?? activeScope;
+    await AtomicProjectStorage.deleteProject(id, scope: sc);
     final box = _box;
     if (box != null) {
-      await box.delete(id);
+      await box.delete(_scopedKey(sc, id));
     }
   }
 }

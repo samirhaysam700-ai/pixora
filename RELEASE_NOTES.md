@@ -1,9 +1,9 @@
 ### بالعربية
-- **إنشاء حساب وتسجيل الدخول بالبريد الإلكتروني وكلمة المرور + Gmail**:
-  - أضفنا إمكانية **إنشاء حساب جديد** أو **تسجيل الدخول** بالبريد الإلكتروني وكلمة المرور (مع الاسم وإظهار/إخفاء كلمة المرور واستعادة كلمة المرور عند نسيانها) بجانب الدخول السريع بحساب **Gmail**
-  - جميع مشاريعك وصورها تتحفظ وتتزامن تلقائياً سحابياً مع حسابك عبر **Firebase Firestore** وتستعيدها على أي جهاز
+- **عزل كامل للمشاريع لكل حساب مستقل مثل كانفا**:
+  - لكل حساب (Gmail أو بريد إلكتروني) مساحة مشاريع معزولة تماماً عن باقي الحسابات وعن وضع الضيف
+  - عند تسجيل الخروج تختفي مشاريع الحساب فوراً من الشاشة وتظل محفوظة بأمان على حسابك السحابي، وعند تسجيل الدخول بحساب آخر تظهر مشاريع الحساب الجديد فقط (أو مساحة فارغة تماماً إذا كان حساباً جديداً بدون مشاريع)، وعند العودة لحسابك الأول تظهر كل مشاريعك فوراً
 
 ### English
-- **Email & Password Account Sign-Up / Sign-In + Gmail**:
-  - Added full **Email & Password** account creation, sign-in, display name, password visibility toggle, and password reset right alongside **Google / Gmail Sign-In**
-  - All projects and their assets automatically sync to your personal Firebase cloud account across devices
+- **Canva-Style Strict Per-Account Workspace Isolation**:
+  - Every account (Gmail or Email) now has its own completely isolated project workspace separate from other accounts and Guest mode
+  - Signing out immediately hides that account's projects while keeping them safely stored in the cloud; signing into a different account shows only that account's own projects (or a clean empty workspace if brand new)
