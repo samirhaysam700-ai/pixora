@@ -2,20 +2,43 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../projects/data/atomic_project_storage.dart';
 import '../models/pixora_filter.dart';
 
 class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
   static const _boxName = 'pixora_custom_filters';
+  final Ref _ref;
+  String _scope;
 
-  CustomFiltersNotifier() : super(_load());
+  CustomFiltersNotifier(this._ref)
+      : _scope = AtomicProjectStorage.scopeForUid(_ref.read(authProvider).uid),
+        super(const []) {
+    state = _load(_scope);
+    _ref.listen<String?>(
+      authProvider.select((a) => a.uid),
+      (prevUid, nextUid) {
+        if (prevUid != nextUid) {
+          _scope = AtomicProjectStorage.scopeForUid(nextUid);
+          state = _load(_scope);
+        }
+      },
+    );
+  }
 
-  static List<PixoraFilter> _load() {
+  static List<PixoraFilter> _load(String scope) {
     if (!Hive.isBoxOpen(_boxName)) return const [];
     final box = Hive.box<String>(_boxName);
+    final prefix = '$scope::';
     final items = <PixoraFilter>[];
-    for (final raw in box.values) {
+    for (final key in box.keys) {
+      if (key is! String || !key.startsWith(prefix)) continue;
+      final raw = box.get(key);
+      if (raw == null) continue;
       try {
-        items.add(PixoraFilter.fromJson(jsonDecode(raw) as Map<String, dynamic>));
+        items.add(
+          PixoraFilter.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+        );
       } catch (_) {}
     }
     return items;
@@ -38,7 +61,8 @@ class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
     );
     state = [filter, ...state];
     if (Hive.isBoxOpen(_boxName)) {
-      Hive.box<String>(_boxName).put(filter.id, jsonEncode(filter.toJson()));
+      Hive.box<String>(_boxName)
+          .put('$_scope::${filter.id}', jsonEncode(filter.toJson()));
     }
     return filter;
   }
@@ -46,12 +70,12 @@ class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
   void deleteCustom(String id) {
     state = state.where((f) => f.id != id).toList();
     if (Hive.isBoxOpen(_boxName)) {
-      Hive.box<String>(_boxName).delete(id);
+      Hive.box<String>(_boxName).delete('$_scope::$id');
     }
   }
 }
 
 final customFiltersProvider =
     StateNotifierProvider<CustomFiltersNotifier, List<PixoraFilter>>((ref) {
-  return CustomFiltersNotifier();
+  return CustomFiltersNotifier(ref);
 });

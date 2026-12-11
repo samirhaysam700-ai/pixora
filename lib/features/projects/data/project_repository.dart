@@ -30,8 +30,13 @@ class ProjectRepository {
         return;
       }
 
-      if (Hive.isBoxOpen(boxName)) {
-        final box = Hive.box<String>(boxName);
+      for (final migrateBoxName in const [
+        boxName,
+        'pixora_custom_filters',
+        'warda_custom_assets',
+      ]) {
+        if (!Hive.isBoxOpen(migrateBoxName)) continue;
+        final box = Hive.box<String>(migrateBoxName);
         final legacyKeys = box.keys
             .whereType<String>()
             .where((k) => !k.contains('::'))

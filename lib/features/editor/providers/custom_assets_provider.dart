@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/utils/image_helper.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../projects/data/atomic_project_storage.dart';
 import '../../templates/models/template_model.dart';
 import '../models/editor_layer.dart';
 
@@ -193,23 +195,42 @@ class CustomAssetsState {
 /// disappears and stays available across every future project & update!
 class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
   static const String _boxName = 'warda_custom_assets';
+  final Ref _ref;
+  String _scope;
 
-  CustomAssetsNotifier() : super(const CustomAssetsState()) {
+  CustomAssetsNotifier(this._ref)
+      : _scope = AtomicProjectStorage.scopeForUid(_ref.read(authProvider).uid),
+        super(const CustomAssetsState()) {
     _load();
+    _ref.listen<String?>(
+      authProvider.select((a) => a.uid),
+      (prevUid, nextUid) {
+        if (prevUid != nextUid) {
+          _scope = AtomicProjectStorage.scopeForUid(nextUid);
+          _load();
+        }
+      },
+    );
   }
 
   Box<String>? get _box =>
       Hive.isBoxOpen(_boxName) ? Hive.box<String>(_boxName) : null;
 
+  String _scopedKey(String rawKey) => '$_scope::$rawKey';
+
   void _load() {
     final box = _box;
     if (box == null) return;
+    final prefix = '$_scope::';
     final loadedElements = <CustomElementAsset>[];
     final loadedTexts = <SavedTextAsset>[];
     final loadedFavorites = <FavoriteCanvasItem>[];
     final loadedTemplates = <SavedCustomTemplate>[];
 
-    for (final raw in box.values) {
+    for (final key in box.keys) {
+      if (key is! String || !key.startsWith(prefix)) continue;
+      final raw = box.get(key);
+      if (raw == null) continue;
       try {
         final j = jsonDecode(raw) as Map<String, dynamic>;
         final kind = j['kind'] as String?;
@@ -289,7 +310,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
           category: category,
           createdAt: DateTime.now(),
         );
-        await box?.put('img_$id', jsonEncode(asset.toJson()));
+        await box?.put(_scopedKey('img_$id'), jsonEncode(asset.toJson()));
         added.add(asset);
       } catch (_) {}
     }
@@ -308,7 +329,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
         if (await f.exists()) await f.delete();
       } catch (_) {}
     }
-    await _box?.delete('img_$id');
+    await _box?.delete(_scopedKey('img_$id'));
     state = state.copyWith(
       elements: state.elements.where((e) => e.id != id).toList(),
     );
@@ -331,7 +352,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
       templateLayer: cleanTemplate,
       createdAt: DateTime.now(),
     );
-    await _box?.put('txt_$id', jsonEncode(asset.toJson()));
+    await _box?.put(_scopedKey('txt_$id'), jsonEncode(asset.toJson()));
     state = state.copyWith(texts: [asset, ...state.texts]);
     return asset;
   }
@@ -355,7 +376,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
   }
 
   Future<void> removeText(String id) async {
-    await _box?.delete('txt_$id');
+    await _box?.delete(_scopedKey('txt_$id'));
     state = state.copyWith(
       texts: state.texts.where((t) => t.id != id).toList(),
     );
@@ -447,7 +468,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
       layers: savedLayers,
       createdAt: DateTime.now(),
     );
-    await _box?.put('fav_$id', jsonEncode(item.toJson()));
+    await _box?.put(_scopedKey('fav_$id'), jsonEncode(item.toJson()));
     state = state.copyWith(favorites: [item, ...state.favorites]);
     return item;
   }
@@ -464,7 +485,7 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
         }
       }
     }
-    await _box?.delete('fav_$id');
+    await _box?.delete(_scopedKey('fav_$id'));
     state = state.copyWith(
       favorites: state.favorites.where((f) => f.id != id).toList(),
     );
@@ -479,14 +500,14 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
       template: template,
       createdAt: DateTime.now(),
     );
-    await _box?.put('tpl_$id', jsonEncode(entry.toJson()));
+    await _box?.put(_scopedKey('tpl_$id'), jsonEncode(entry.toJson()));
     final filtered = state.customTemplates.where((t) => t.id != id).toList();
     state = state.copyWith(customTemplates: [entry, ...filtered]);
     return entry;
   }
 
   Future<void> removeCustomTemplate(String id) async {
-    await _box?.delete('tpl_$id');
+    await _box?.delete(_scopedKey('tpl_$id'));
     state = state.copyWith(
       customTemplates:
           state.customTemplates.where((t) => t.id != id).toList(),
@@ -496,5 +517,5 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
 
 final customAssetsProvider =
     StateNotifierProvider<CustomAssetsNotifier, CustomAssetsState>(
-  (_) => CustomAssetsNotifier(),
+  (ref) => CustomAssetsNotifier(ref),
 );
