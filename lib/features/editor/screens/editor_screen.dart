@@ -505,19 +505,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         tool == EditorTool.templates;
   }
 
-  /// Builds strictly contextual bottom-bar items based on the selected element.
+  /// Builds strictly contextual bottom-bar items based on the selected element type.
   List<BottomBarToolItem> _buildContextualBottomItems({
     required AppStrings s,
-    required EditorState state,
+    required LayerType? selectedType,
+    required EditorTool activeTool,
+    required bool showGrid,
     required EditorNotifier notifier,
     required bool showGlobalTool,
   }) {
-    final selected = state.selectedLayer;
     bool isTabActive(int tab) =>
         _sheetOpen && !showGlobalTool && _contextualSubTab == tab;
 
     // 1. NOTHING SELECTED -> Canva-Order Clean Page & Creation Tools
-    if (selected == null) {
+    if (selectedType == null) {
       return [
         BottomBarToolItem(
           id: 'add_photo',
@@ -563,21 +564,21 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           id: 'add_shape',
           label: s.isAr ? 'العناصر' : 'Elements',
           icon: Icons.category_outlined,
-          active: state.activeTool == EditorTool.shapes,
+          active: activeTool == EditorTool.shapes,
           onTap: _openPixabayElements,
         ),
         BottomBarToolItem(
           id: 'collage',
           label: s.toolCollage,
           icon: Icons.grid_view_rounded,
-          active: state.activeTool == EditorTool.collage,
+          active: activeTool == EditorTool.collage,
           onTap: () => _openGlobalOverlay(EditorTool.collage),
         ),
         BottomBarToolItem(
           id: 'photo_templates',
           label: s.isAr ? 'قوالب صور' : 'Templates',
           icon: Icons.dashboard_customize_outlined,
-          active: state.activeTool == EditorTool.templates,
+          active: activeTool == EditorTool.templates,
           onTap: () => _openGlobalOverlay(EditorTool.templates),
         ),
         BottomBarToolItem(
@@ -607,49 +608,49 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           id: 'add_sticker',
           label: s.isAr ? 'ملصقات' : 'Stickers',
           icon: Icons.emoji_emotions_outlined,
-          active: state.activeTool == EditorTool.stickers,
+          active: activeTool == EditorTool.stickers,
           onTap: () => _openGlobalOverlay(EditorTool.stickers),
         ),
         BottomBarToolItem(
           id: 'draw',
           label: s.toolDraw,
           icon: Icons.brush_outlined,
-          active: state.activeTool == EditorTool.draw,
+          active: activeTool == EditorTool.draw,
           onTap: () => _openGlobalOverlay(EditorTool.draw),
         ),
         BottomBarToolItem(
           id: 'filters',
           label: s.toolFilters,
           icon: Icons.auto_awesome_outlined,
-          active: state.activeTool == EditorTool.filters,
+          active: activeTool == EditorTool.filters,
           onTap: () => _openGlobalOverlay(EditorTool.filters),
         ),
         BottomBarToolItem(
           id: 'effects',
           label: s.toolEffects,
           icon: Icons.blur_on_rounded,
-          active: state.activeTool == EditorTool.effects,
+          active: activeTool == EditorTool.effects,
           onTap: () => _openGlobalOverlay(EditorTool.effects),
         ),
         BottomBarToolItem(
           id: 'layers',
           label: s.toolLayers,
           icon: Icons.layers_outlined,
-          active: state.activeTool == EditorTool.layers,
+          active: activeTool == EditorTool.layers,
           onTap: () => _openGlobalOverlay(EditorTool.layers),
         ),
         BottomBarToolItem(
           id: 'page_grid',
           label: s.grid,
           icon: Icons.grid_4x4_rounded,
-          active: isTabActive(2) || state.showGrid,
+          active: isTabActive(2) || showGrid,
           onTap: () => _openContextualTab(2),
         ),
       ];
     }
 
     // 2. TEXT SELECTED -> Text-ONLY tools + Common Element
-    if (selected.type == LayerType.text) {
+    if (selectedType == LayerType.text) {
       return [
         BottomBarToolItem(
           id: 'txt_edit',
@@ -663,15 +664,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           icon: Icons.font_download_outlined,
           active: false,
           onTap: () {
+            final cur = ref.read(editorProvider).selectedLayer;
+            if (cur == null) return;
             notifier.closeTool();
             showCanvaFontLibrarySheet(
               context,
-              currentFontFamily: selected.fontFamily,
-              previewText: selected.text ?? '',
+              currentFontFamily: cur.fontFamily,
+              previewText: cur.text ?? '',
               onSelectFont: (fam) {
                 ref.read(recentUsedFontsProvider.notifier).recordUsed(fam);
                 notifier.updateLayer(
-                  selected.id,
+                  cur.id,
                   (l) => l.copyWith(fontFamily: fam),
                 );
               },
@@ -741,19 +744,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
 
     // 3. IMAGE SELECTED -> Remove BG + Image-ONLY tools + Common Element
-    if (selected.type == LayerType.image) {
+    if (selectedType == LayerType.image) {
       return [
         BottomBarToolItem(
           id: 'img_rmbg',
           label: s.isAr ? 'إزالة الخلفية' : 'Remove BG',
           icon: Icons.auto_fix_high_rounded,
-          onTap: () => _openBackgroundRemover(selected),
+          onTap: () {
+            final cur = ref.read(editorProvider).selectedLayer;
+            if (cur != null) _openBackgroundRemover(cur);
+          },
         ),
         BottomBarToolItem(
           id: 'img_hd_enhance',
           label: s.isAr ? 'تحسين الجودة' : 'HD Upscale',
           icon: Icons.hd_rounded,
-          onTap: () => _openImageEnhancer(selected),
+          onTap: () {
+            final cur = ref.read(editorProvider).selectedLayer;
+            if (cur != null) _openImageEnhancer(cur);
+          },
         ),
         BottomBarToolItem(
           id: 'img_crop',
@@ -780,7 +789,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           id: 'img_replace',
           label: s.isAr ? 'استبدال' : 'Replace',
           icon: Icons.photo_library_outlined,
-          onTap: () => _replaceSelectedImage(selected),
+          onTap: () {
+            final cur = ref.read(editorProvider).selectedLayer;
+            if (cur != null) _replaceSelectedImage(cur);
+          },
         ),
         BottomBarToolItem(
           id: 'img_nudge',
@@ -810,7 +822,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
 
     // 4. SHAPE SELECTED -> Shape-ONLY tools + Pro Effects + Common Element
-    if (selected.type == LayerType.shape) {
+    if (selectedType == LayerType.shape) {
       return [
         BottomBarToolItem(
           id: 'shp_fill',
@@ -906,17 +918,48 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
-    final state = ref.watch(editorProvider);
     final notifier = ref.read(editorProvider.notifier);
+
+    // Targeted selector: EditorScreen chrome (header, bottom dock, sheets) ONLY rebuilds
+    // when chrome-relevant fields change — NEVER during 60fps layer drag/scale/rotate/zoom!
+    final chrome = ref.watch(
+      editorProvider.select((e) {
+        final sel = e.selectedLayer;
+        final editingInline = e.editingTextLayerId != null;
+        return (
+          projectId: e.projectId,
+          projectName: e.projectName,
+          canvasWidth: e.canvasWidth,
+          canvasHeight: e.canvasHeight,
+          saveStatus: e.saveStatus,
+          showGrid: e.showGrid,
+          activeTool: e.activeTool,
+          selectedLayerId: e.selectedLayerId,
+          selectedLayerType: sel?.type,
+          editingTextLayerId: e.editingTextLayerId,
+          canUndo: notifier.canUndo,
+          canRedo: notifier.canRedo,
+          inlineTextAlign: editingInline ? sel?.textAlign : null,
+          inlineIsRtl: editingInline ? sel?.isRtl : null,
+          inlineFontSize: editingInline ? sel?.fontSize : null,
+          inlineScale: editingInline ? sel?.scale : null,
+          inlineFontFamily: editingInline ? sel?.fontFamily : null,
+          inlineHasArabic: editingInline
+              ? RegExp(r'[\u0600-\u06FF]').hasMatch(sel?.text ?? '')
+              : false,
+        );
+      }),
+    );
+
     final isSharedCollab = ref.watch(
-      collaborationProvider.select((c) => c.isSharedProject(state.projectId)),
+      collaborationProvider.select((c) => c.isSharedProject(chrome.projectId)),
     );
     final collabMemberCount = ref.watch(
       collaborationProvider.select(
-        (c) => c.sharedById(state.projectId)?.members.length ?? 0,
+        (c) => c.sharedById(chrome.projectId)?.members.length ?? 0,
       ),
     );
-    if (isSharedCollab && _watchedCollabId != state.projectId) {
+    if (isSharedCollab && _watchedCollabId != chrome.projectId) {
       Future.microtask(_syncCollabSubscription);
     }
 
@@ -943,14 +986,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isInlineEditingText = state.editingTextLayerId != null;
+    final isInlineEditingText = chrome.editingTextLayerId != null;
     final showGlobalTool = !isInlineEditingText &&
-        state.activeTool != EditorTool.none &&
-        _isGlobalOverlayTool(state.activeTool);
+        chrome.activeTool != EditorTool.none &&
+        _isGlobalOverlayTool(chrome.activeTool);
     final isBottomSheetVisible =
         !isInlineEditingText && (showGlobalTool || _sheetOpen);
-    final selected = state.selectedLayer;
-    final contextKey = selected == null ? 'page' : selected.type.name;
+    final selectedType = chrome.selectedLayerType;
+    final selectedForInline =
+        isInlineEditingText ? ref.read(editorProvider).selectedLayer : null;
+    final contextKey = selectedType == null ? 'page' : selectedType.name;
     final double kbBottom = MediaQuery.viewInsetsOf(context).bottom;
     final double dockHeight = 71.0 + MediaQuery.paddingOf(context).bottom;
     final double sheetLiftAboveDock =
@@ -960,17 +1005,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
     final bottomItems = _buildContextualBottomItems(
       s: s,
-      state: state,
+      selectedType: selectedType,
+      activeTool: chrome.activeTool,
+      showGrid: chrome.showGrid,
       notifier: notifier,
       showGlobalTool: showGlobalTool,
     );
 
     // Friendly dimension badge (ALWAYS shows centimeters by default at 300 DPI!)
     final matchingPresets = CanvasPresets.all.where(
-      (p) => p.width == state.canvasWidth && p.height == state.canvasHeight,
+      (p) => p.width == chrome.canvasWidth && p.height == chrome.canvasHeight,
     );
     final cmStr =
-        CanvasPresets.formatCm(state.canvasWidth, state.canvasHeight, s.isAr);
+        CanvasPresets.formatCm(chrome.canvasWidth, chrome.canvasHeight, s.isAr);
     final dimLabel = matchingPresets.isNotEmpty
         ? '${matchingPresets.first.label(s.isAr)} • $cmStr'
         : cmStr;
@@ -979,7 +1026,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          if (state.editingTextLayerId != null) {
+          if (chrome.editingTextLayerId != null) {
             FocusScope.of(context).unfocus();
             notifier.finishInlineTextEdit();
             return;
@@ -1071,7 +1118,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (state.saveStatus == SaveStatus.saving)
+                                  if (chrome.saveStatus == SaveStatus.saving)
                                     const SizedBox(
                                       width: 10,
                                       height: 10,
@@ -1092,7 +1139,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          state.projectName,
+                                          chrome.projectName,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -1130,7 +1177,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         icon: Container(
                           padding: const EdgeInsets.all(5),
                           decoration: BoxDecoration(
-                            color: state.showGrid
+                            color: chrome.showGrid
                                 ? Colors.white.withValues(alpha: 0.26)
                                 : Colors.transparent,
                             shape: BoxShape.circle,
@@ -1284,7 +1331,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                 key: ValueKey('sheet_closed'))
                             : Container(
                                 key: ValueKey(showGlobalTool
-                                    ? 'tool_${state.activeTool}'
+                                    ? 'tool_${chrome.activeTool}'
                                     : 'ctx_$contextKey'),
                                 width: double.infinity,
                                 padding:
@@ -1349,7 +1396,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                     ),
                                     const SizedBox(height: 8),
                                     if (showGlobalTool)
-                                      _buildToolPanel(state.activeTool)
+                                      _buildToolPanel(chrome.activeTool)
                                     else
                                       ContextualPropertiesPanel(
                                         onEditSelectedText: _openEditTextDialog,
@@ -1381,8 +1428,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
         // ---- FLOATING COMPACT INLINE TEXT KEYBOARD BAR (NEVER SHRINKS ARTBOARD!) ----
         if (isInlineEditingText &&
-            selected != null &&
-            selected.type == LayerType.text)
+            selectedForInline != null &&
+            selectedForInline.type == LayerType.text)
           Positioned(
             left: 0,
             right: 0,
@@ -1391,7 +1438,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               context: context,
               s: s,
               isDark: isDark,
-              layer: selected,
+              layer: selectedForInline,
               notifier: notifier,
             ),
           ),

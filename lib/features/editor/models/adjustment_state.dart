@@ -36,22 +36,21 @@ class AdjustmentState {
     this.blur = 0,
   });
 
-  bool get isDefault =>
-      brightness == 0 &&
-      contrast == 0 &&
-      saturation == 0 &&
-      vibrance == 0 &&
-      exposure == 0 &&
-      highlights == 0 &&
-      shadows == 0 &&
-      warmth == 0 &&
-      tint == 0 &&
-      sharpness == 0 &&
-      clarity == 0 &&
-      vignette == 0 &&
-      grain == 0 &&
-      fade == 0 &&
-      blur == 0;
+  bool get hasColorMatrixAdjustments =>
+      brightness != 0 ||
+      contrast != 0 ||
+      saturation != 0 ||
+      vibrance != 0 ||
+      exposure != 0 ||
+      highlights != 0 ||
+      shadows != 0 ||
+      warmth != 0 ||
+      tint != 0 ||
+      sharpness != 0 ||
+      clarity != 0 ||
+      fade != 0;
+
+  bool get isDefault => !hasColorMatrixAdjustments && vignette == 0 && grain == 0 && blur == 0;
 
   /// Builds the combined 4x5 ColorFilter matrix from all tonal adjustments.
   List<double> toColorMatrix() {

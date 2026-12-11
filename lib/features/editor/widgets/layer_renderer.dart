@@ -10,6 +10,32 @@ import '../models/editor_layer.dart';
 import '../models/effect_state.dart';
 import '../providers/custom_fonts_provider.dart';
 
+/// Positive file-existence cache to avoid synchronous POSIX `stat()` syscalls
+/// on every single 60fps canvas drag/zoom frame.
+final Set<String> _existingFilePathCache = <String>{};
+
+bool cachedFileExistsSync(String? path) {
+  if (path == null || path.isEmpty) return false;
+  if (_existingFilePathCache.contains(path)) return true;
+  if (File(path).existsSync()) {
+    if (_existingFilePathCache.length > 256) {
+      _existingFilePathCache.clear();
+    }
+    _existingFilePathCache.add(path);
+    return true;
+  }
+  return false;
+}
+
+void invalidateCachedFilePath(String path) {
+  _existingFilePathCache.remove(path);
+}
+
+/// Bounded LRU cache for [measureTextLayerBox] so dragging/zooming never runs
+/// redundant HarfBuzz/Skia TextPainter.layout() calls on untouched text layers!
+final Map<String, Size> _textMeasureCache = <String, Size>{};
+final RegExp _arabicScriptRegex = RegExp(r'[\u0600-\u06FF]');
+
 /// Resolves any of warda editor's built-in 96 Google Fonts OR user-imported TTF/OTF fonts.
 TextStyle resolvePixoraFont(
   String fontFamily, {
@@ -193,8 +219,12 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
+    final clampedOpacity = layer.opacity.clamp(0.0, 1.0);
+    if (clampedOpacity >= 0.999) {
+      return child;
+    }
     return Opacity(
-      opacity: layer.opacity.clamp(0.0, 1.0),
+      opacity: clampedOpacity,
       child: child,
     );
   }
@@ -232,9 +262,9 @@ class LayerContentWidget extends StatelessWidget {
     final h = layer.height * canvasScale;
 
     Widget inner;
-    if (path != null && File(path).existsSync()) {
+    if (cachedFileExistsSync(path)) {
       inner = _CanvaUncroppedPhoto(
-        path: path,
+        path: path!,
         frameWidth: w,
         frameHeight: h,
         hintAspectRatio: layer.imageAspectRatio,
@@ -897,9 +927,22 @@ Size measureTextLayerBox(
   final double targetW =
       (overrideWidth ?? layer.width).clamp(36.0, 1400.0).toDouble();
   final double innerMaxW = math.max(12.0, targetW - hPad);
+  final double requestedH = overrideHeight ?? layer.height;
+  final bool isCustomLoaded =
+      CustomFontsNotifier.loadedFamilies.contains(layer.fontFamily);
+
+  // Fast O(1) cache lookup (avoids repeated TextPainter.layout() during 60fps gestures!)
+  final cacheKey =
+      '$content|${layer.fontFamily}|$isCustomLoaded|${layer.fontSize.toStringAsFixed(2)}|'
+      '${layer.fontWeight}|${layer.italic}|${layer.underline}|'
+      '${layer.letterSpacing.toStringAsFixed(2)}|${layer.lineHeight.toStringAsFixed(2)}|'
+      '${layer.textAlign}|${layer.isRtl}|${layer.backgroundColor != null}|'
+      '${targetW.toStringAsFixed(1)}|${requestedH.toStringAsFixed(1)}';
+  final cached = _textMeasureCache[cacheKey];
+  if (cached != null) return cached;
 
   final textDir = layer.isRtl == null
-      ? (RegExp(r'[\u0600-\u06FF]').hasMatch(content)
+      ? (_arabicScriptRegex.hasMatch(content)
           ? TextDirection.rtl
           : TextDirection.ltr)
       : (layer.isRtl! ? TextDirection.rtl : TextDirection.ltr);
@@ -922,11 +965,15 @@ Size measureTextLayerBox(
   )..layout(minWidth: 0, maxWidth: innerMaxW);
 
   final double naturalH = math.max(layer.fontSize * 1.2 + vPad, tp.height + vPad);
-  final double requestedH = overrideHeight ?? layer.height;
   final double effectiveH =
       requestedH > naturalH ? requestedH : naturalH;
 
-  return Size(targetW, effectiveH.clamp(28.0, 2000.0).toDouble());
+  final result = Size(targetW, effectiveH.clamp(28.0, 2000.0).toDouble());
+  if (_textMeasureCache.length >= 160) {
+    _textMeasureCache.clear();
+  }
+  _textMeasureCache[cacheKey] = result;
+  return result;
 }
 
 /// Static cache of true natural width/height aspect ratios per image file path.
@@ -1071,7 +1118,12 @@ class _CanvaUncroppedPhotoState extends State<_CanvaUncroppedPhoto> {
               width: geom.drawnW,
               height: geom.drawnH,
               fit: BoxFit.fill,
-              filterQuality: FilterQuality.high,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, __, ___) {
+                invalidateCachedFilePath(widget.path);
+                return const SizedBox.shrink();
+              },
             ),
           ),
         ),
@@ -1097,10 +1149,11 @@ class CanvaPhotoGhostPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final path = layer.imagePath;
-    if (path == null || !File(path).existsSync()) {
+    if (!cachedFileExistsSync(path)) {
       return const SizedBox.shrink();
     }
-    final aspect = _photoAspectCache[path] ?? layer.imageAspectRatio;
+    final resolvedPath = path!;
+    final aspect = _photoAspectCache[resolvedPath] ?? layer.imageAspectRatio;
     final geom = computeCanvaPhotoGeometry(
       frameWidth: frameWidth,
       frameHeight: frameHeight,
@@ -1127,10 +1180,12 @@ class CanvaPhotoGhostPreview extends StatelessWidget {
                 scaleX: layer.imageFlipH ? -1.0 : 1.0,
                 scaleY: layer.imageFlipV ? -1.0 : 1.0,
                 child: Image.file(
-                  File(path),
+                  File(resolvedPath),
                   width: geom.drawnW,
                   height: geom.drawnH,
                   fit: BoxFit.fill,
+                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.medium,
                 ),
               ),
             ),
@@ -1640,7 +1695,8 @@ class DrawingStrokesPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant DrawingStrokesPainter oldDelegate) => true;
+  bool shouldRepaint(covariant DrawingStrokesPainter oldDelegate) =>
+      !identical(oldDelegate.strokes, strokes);
 }
 
 class EffectsOverlayPainter extends CustomPainter {

@@ -508,14 +508,21 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     );
   }
 
-  List<double> _buildCombinedColorMatrix(EditorState state) {
-    final customFilters = ref.watch(customFiltersProvider);
-    var mat = state.adjustments.toColorMatrix();
-    if (state.activeFilterId != 'original') {
+  /// Returns `null` when adjustments/filter/duotone are all default (identity),
+  /// avoiding expensive GPU off-screen `ColorFiltered` saveLayer passes on every photo!
+  List<double>? _buildCombinedColorMatrix(EditorState state) {
+    final hasAdj = state.adjustments.hasColorMatrixAdjustments;
+    final hasFilter = state.activeFilterId != 'original' && state.filterIntensity > 0.001;
+    final hasDuotone = state.effects.duotoneEnabled && state.effects.duotoneStrength > 0.001;
+    if (!hasAdj && !hasFilter && !hasDuotone) return null;
+
+    var mat = hasAdj ? state.adjustments.toColorMatrix() : ColorMatrixUtils.identity();
+    if (hasFilter) {
+      final customFilters = ref.watch(customFiltersProvider);
       final f = FilterPresets.byId(state.activeFilterId, customFilters);
       mat = ColorMatrixUtils.multiply(f.matrixAt(state.filterIntensity), mat);
     }
-    if (state.effects.duotoneEnabled) {
+    if (hasDuotone) {
       mat = ColorMatrixUtils.multiply(
         ColorMatrixUtils.duotone(
           state.effects.duotoneDarkColor,
@@ -1148,9 +1155,12 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                       ..setEntry(1, 3, ty);
                   }
 
-                  // Throttle Riverpod zoom state sync so pinching never rebuilds all layers 60x/sec
-                  if ((nextScale - ref.read(editorProvider).canvasZoom).abs() >=
-                      0.05) {
+                  // During pinch-zoom, _viewerController already transforms at 120fps without
+                  // rebuilding the widget tree! Only sync Riverpod state mid-pinch when
+                  // rulers/grid are visible (final zoom always syncs on finger lift).
+                  if (state.showGrid &&
+                      (nextScale - ref.read(editorProvider).canvasZoom).abs() >=
+                          0.25) {
                     notifier.setZoom(nextScale);
                   }
 
@@ -5248,18 +5258,33 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     required double totalBlurSigma,
   }) {
     final hasPhotoLayers = state.layers.any((l) => l.type == LayerType.image);
-    final matrix = state.comparingOriginal
-        ? ColorMatrixUtils.identity()
-        : _buildCombinedColorMatrix(state);
+    final List<double>? matrix =
+        state.comparingOriginal ? null : _buildCombinedColorMatrix(state);
+    final hasBaseImage = cachedFileExistsSync(state.baseImagePath);
+    final hasActiveEffectsOverlay = !state.comparingOriginal &&
+        (totalVignette > 0.01 ||
+            totalGrain > 0.01 ||
+            state.effects.glitch > 0.01 ||
+            state.effects.lightLeak > 0.01 ||
+            state.effects.halftone > 0.01 ||
+            state.effects.doubleExposure > 0.01 ||
+            (state.effects.overlayType != OverlayEffectType.none &&
+                state.effects.overlayOpacity > 0.01));
 
     Widget content = Stack(
       fit: StackFit.expand,
       children: [
-        _buildBackground(state.background),
-        if (state.baseImagePath != null && File(state.baseImagePath!).existsSync())
-          ColorFiltered(
-            colorFilter: ColorFilter.matrix(matrix),
-            child: _buildBasePhoto(state),
+        RepaintBoundary(
+          child: _buildBackground(state.background),
+        ),
+        if (hasBaseImage)
+          RepaintBoundary(
+            child: matrix != null
+                ? ColorFiltered(
+                    colorFilter: ColorFilter.matrix(matrix),
+                    child: _buildBasePhoto(state),
+                  )
+                : _buildBasePhoto(state),
           ),
         for (final layer in state.layers)
           if (layer.visible && state.editingTextLayerId != layer.id)
@@ -5274,29 +5299,35 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                   transform: Matrix4.identity()
                     ..rotateZ(layer.rotation)
                     ..scale(layer.scale),
-                  child: LayerContentWidget(
-                    layer: layer,
-                    canvasScale: scaleFactor,
-                    photoColorMatrix:
-                        layer.type == LayerType.image ? matrix : null,
+                  child: RepaintBoundary(
+                    child: LayerContentWidget(
+                      layer: layer,
+                      canvasScale: scaleFactor,
+                      photoColorMatrix:
+                          layer.type == LayerType.image ? matrix : null,
+                    ),
                   ),
                 ),
               ),
             ),
         if (state.strokes.isNotEmpty)
           IgnorePointer(
-            child: CustomPaint(
-              painter: DrawingStrokesPainter(state.strokes),
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: DrawingStrokesPainter(state.strokes),
+              ),
             ),
           ),
-        if (!state.comparingOriginal)
+        if (hasActiveEffectsOverlay)
           IgnorePointer(
-            child: CustomPaint(
-              painter: EffectsOverlayPainter(
-                vignette: totalVignette,
-                grain: totalGrain,
-                effects: state.effects,
-                shaderProgram: _shaderProgram,
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: EffectsOverlayPainter(
+                  vignette: totalVignette,
+                  grain: totalGrain,
+                  effects: state.effects,
+                  shaderProgram: _shaderProgram,
+                ),
               ),
             ),
           ),
@@ -5316,7 +5347,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
       );
     }
 
-    if (!hasPhotoLayers && state.baseImagePath == null) {
+    if (matrix != null && !hasPhotoLayers && !hasBaseImage) {
       content = ColorFiltered(
         colorFilter: ColorFilter.matrix(matrix),
         child: content,
@@ -5401,8 +5432,13 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
           ),
         );
       case BackgroundType.image:
-        if (bg.imagePath != null && File(bg.imagePath!).existsSync()) {
-          return Image.file(File(bg.imagePath!), fit: BoxFit.cover);
+        if (cachedFileExistsSync(bg.imagePath)) {
+          return Image.file(
+            File(bg.imagePath!),
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+          );
         }
         return Container(color: Color(bg.solidColor));
       case BackgroundType.blur:
@@ -5435,6 +5471,8 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
     Widget photo = Image.file(
       File(state.baseImagePath!),
       fit: BoxFit.cover,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
     );
     if (state.effects.mirrorHorizontal) {
       return Row(
