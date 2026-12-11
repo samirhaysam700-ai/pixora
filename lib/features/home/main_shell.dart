@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/incoming_file_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/image_helper.dart';
 import '../../core/theme/app_spacing.dart';
@@ -39,6 +40,13 @@ class _MainShellState extends ConsumerState<MainShell> {
     if (_checkedRestore) return;
     _checkedRestore = true;
     await ref.read(projectsProvider.notifier).hydrateFromDisk();
+    if (!mounted) return;
+
+    // If the user opened a .pdf or .warda file directly from WhatsApp/Files, open that first!
+    final openedExternal =
+        await IncomingFileService.attachAndCheckInitial(context, ref);
+    if (openedExternal || !mounted) return;
+
     final session = await AtomicProjectStorage.loadLastSession();
     if (!mounted || session == null) return;
 

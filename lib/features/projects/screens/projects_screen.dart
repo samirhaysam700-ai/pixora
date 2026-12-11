@@ -10,6 +10,7 @@ import '../../auth/widgets/account_cloud_widgets.dart';
 import '../models/project_model.dart';
 import '../providers/projects_provider.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/project_share_service.dart';
 
 class ProjectsScreen extends ConsumerWidget {
   const ProjectsScreen({super.key});
@@ -65,6 +66,43 @@ class ProjectsScreen extends ConsumerWidget {
                         ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const Spacer(),
+                  GestureDetector(
+                    onTap: () => ProjectShareService.pickAndImportWardaFile(
+                      context,
+                      ref,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      margin: const EdgeInsetsDirectional.only(end: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.chipFill(isDark),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: AppColors.borderSubtle(isDark),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.file_download_outlined,
+                            size: 15,
+                            color: AppColors.textPrimary(isDark),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            s.isAr ? 'استيراد' : 'Import',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary(isDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   GestureDetector(
                     onTap: () {
                       if (!auth.isSignedIn) {
@@ -283,7 +321,11 @@ class ProjectsScreen extends ConsumerWidget {
                                         PopupMenuButton<String>(
                                           iconSize: 18,
                                           onSelected: (val) {
-                                            if (val == 'rename') {
+                                            if (val == 'share_project') {
+                                              ProjectShareService
+                                                  .exportAndShareProject(
+                                                      context, ref, p);
+                                            } else if (val == 'rename') {
                                               _showRenameDialog(context, ref, p);
                                             } else if (val == 'dup') {
                                               ref.read(projectsProvider.notifier).duplicate(p.id);
@@ -292,6 +334,25 @@ class ProjectsScreen extends ConsumerWidget {
                                             }
                                           },
                                           itemBuilder: (_) => [
+                                            PopupMenuItem(
+                                              value: 'share_project',
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.share_rounded,
+                                                    size: 16,
+                                                    color: AppColors
+                                                        .primaryViolet,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    s.isAr
+                                                        ? 'مشاركة المشروع (.warda)'
+                                                        : 'Share Project (.warda)',
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
                                             PopupMenuItem(value: 'rename', child: Text(s.rename)),
                                             PopupMenuItem(value: 'dup', child: Text(s.duplicate)),
                                             PopupMenuItem(

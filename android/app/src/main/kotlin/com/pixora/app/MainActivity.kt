@@ -7,22 +7,138 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "com.pixora.app/updater"
         private const val BG_REMOVER_CHANNEL = "com.pixora.app/bg_remover"
+        private const val PDF_CHANNEL = "com.pixora.app/pdf"
+        private const val FILES_CHANNEL = "com.pixora.app/files"
         private const val UPDATER_PREFS = "warda_updater_prefs"
         private const val KEY_DL_ID = "bg_dl_id"
         private const val KEY_DL_VERSION = "bg_dl_version"
         private const val KEY_DL_PATH = "bg_dl_path"
+    }
+
+    private var filesChannel: MethodChannel? = null
+    private var pendingIncomingFile: Map<String, String>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent, notifyLive = false)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent, notifyLive = true)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?, notifyLive: Boolean) {
+        if (intent == null) return
+        val action = intent.action
+        val uri: Uri? = when (action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+        if (uri == null) return
+
+        val mime = intent.type ?: contentResolver.getType(uri) ?: ""
+        val copied = copyIncomingUriToCache(uri, mime) ?: return
+        if (notifyLive && filesChannel != null) {
+            runOnUiThread {
+                try {
+                    filesChannel?.invokeMethod("onFileOpened", copied)
+                } catch (_: Exception) {
+                    pendingIncomingFile = copied
+                }
+            }
+        } else {
+            pendingIncomingFile = copied
+        }
+    }
+
+    private fun copyIncomingUriToCache(uri: Uri, mime: String): Map<String, String>? {
+        return try {
+            var displayName: String? = null
+            if (uri.scheme == "content") {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = c.getString(idx)
+                    }
+                }
+            }
+            if (displayName.isNullOrBlank()) {
+                displayName = uri.lastPathSegment?.substringAfterLast('/')
+            }
+            val safeRawName = (displayName ?: "incoming_file")
+                .replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                .trim()
+            val lowerName = safeRawName.lowercase()
+            val lowerMime = mime.lowercase()
+
+            val finalName = when {
+                lowerName.endsWith(".pdf") || lowerName.endsWith(".warda") -> safeRawName
+                lowerMime.contains("pdf") -> "$safeRawName.pdf"
+                else -> safeRawName
+            }
+
+            val dir = File(cacheDir, "warda_incoming")
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, "${System.currentTimeMillis()}_$finalName")
+
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output, 64 * 1024)
+                    output.flush()
+                }
+            } ?: return null
+
+            if (!outFile.exists() || outFile.length() == 0L) return null
+
+            // Sniff magic header so even MIME-less files from WhatsApp open properly!
+            val header = ByteArray(5)
+            val readLen = FileInputStream(outFile).use { it.read(header) }
+            val isPdf = (readLen >= 4 && header[0] == '%'.code.toByte() &&
+                header[1] == 'P'.code.toByte() && header[2] == 'D'.code.toByte() &&
+                header[3] == 'F'.code.toByte()) ||
+                finalName.lowercase().endsWith(".pdf") ||
+                lowerMime.contains("pdf")
+            val isZip = readLen >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+            val kind = when {
+                isPdf -> "pdf"
+                finalName.lowercase().endsWith(".warda") || isZip -> "warda"
+                else -> "unknown"
+            }
+
+            mapOf(
+                "path" to outFile.absolutePath,
+                "name" to finalName,
+                "mime" to mime,
+                "kind" to kind
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -626,6 +742,98 @@ class MainActivity : FlutterActivity() {
                 "cancelEnhance" -> {
                     ImageEnhancerHelper.cancelActive()
                     result.success(true)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        // ---- BUILT-IN NATIVE PDF RENDERER CHANNEL ----
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PDF_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getPdfInfo" -> {
+                    val path = call.argument<String>("path")
+                    if (path.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "PDF path is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    PdfNativeHelper.getPdfInfo(
+                        filePath = path,
+                        onSuccess = { info -> runOnUiThread { result.success(info) } },
+                        onError = { msg -> runOnUiThread { result.error("PDF_INFO_ERROR", msg, null) } }
+                    )
+                }
+
+                "renderPage" -> {
+                    val path = call.argument<String>("path")
+                    val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                    val targetWidth = call.argument<Int>("targetWidth") ?: 1200
+                    val outPath = call.argument<String>("outPath")
+                    if (path.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "PDF path is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    PdfNativeHelper.renderPageToFile(
+                        context = applicationContext,
+                        filePath = path,
+                        pageIndex = pageIndex,
+                        targetWidth = targetWidth,
+                        outFilePath = outPath,
+                        onSuccess = { info -> runOnUiThread { result.success(info) } },
+                        onError = { msg -> runOnUiThread { result.error("PDF_RENDER_ERROR", msg, null) } }
+                    )
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        // ---- INCOMING FILES (.pdf / .warda) & INSTALLED APK SHARE CHANNEL ----
+        val fChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FILES_CHANNEL
+        )
+        filesChannel = fChannel
+        fChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialFile" -> {
+                    val payload = pendingIncomingFile
+                    pendingIncomingFile = null
+                    result.success(payload)
+                }
+
+                "prepareShareableApk" -> {
+                    val versionLabel = (call.argument<String>("version") ?: "latest")
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    Thread {
+                        try {
+                            val srcApk = File(applicationInfo.sourceDir)
+                            if (!srcApk.exists()) {
+                                runOnUiThread {
+                                    result.error("APK_NOT_FOUND", "Installed APK not accessible", null)
+                                }
+                                return@Thread
+                            }
+                            val shareDir = File(cacheDir, "warda_share_apk")
+                            if (!shareDir.exists()) shareDir.mkdirs()
+                            shareDir.listFiles()?.forEach { it.delete() }
+                            val destApk = File(shareDir, "warda-editor-v$versionLabel.apk")
+                            FileInputStream(srcApk).use { input ->
+                                FileOutputStream(destApk).use { output ->
+                                    input.copyTo(output, 128 * 1024)
+                                    output.flush()
+                                }
+                            }
+                            runOnUiThread { result.success(destApk.absolutePath) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("APK_COPY_FAILED", e.message ?: "Failed", null)
+                            }
+                        }
+                    }.start()
                 }
 
                 else -> result.notImplemented()

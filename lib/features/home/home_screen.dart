@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/constants/canvas_presets.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/app_share_service.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
@@ -16,8 +17,10 @@ import '../editor/providers/editor_provider.dart';
 import '../editor/screens/cutout_studio_screen.dart';
 import '../editor/screens/editor_screen.dart';
 import '../editor/screens/photo_enhancer_studio_screen.dart';
+import '../pdf/screens/pdf_reader_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
+import '../projects/services/project_share_service.dart';
 
 /// Signature Royal-Violet Home Studio for warda editor:
 /// - Soft floral lavender wash + bold "خلينا نشوف ابداعك" greeting
@@ -306,6 +309,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         _pickPhotoAndEnhanceHd,
       ),
       (
+        s.isAr ? 'قارئ PDF' : 'PDF Reader',
+        s.isAr ? 'فتح وتعديل' : 'Read & Edit',
+        Icons.picture_as_pdf_rounded,
+        const [Color(0xFFDC2626), Color(0xFFEC4899)],
+        () => PdfReaderScreen.pickAndOpenPdf(context),
+      ),
+      (
+        s.isAr ? 'استيراد مشروع' : 'Import .warda',
+        '.warda',
+        Icons.folder_zip_outlined,
+        const [Color(0xFF0D9488), Color(0xFF2563EB)],
+        () => ProjectShareService.pickAndImportWardaFile(context, ref),
+      ),
+      (
         s.editPhoto,
         s.isAr ? 'من المعرض' : 'From Gallery',
         Icons.photo_library_outlined,
@@ -443,6 +460,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                 ),
                               ),
                             ),
+                          IconButton(
+                            tooltip: s.isAr ? 'شارك التطبيق' : 'Share App',
+                            onPressed: () =>
+                                AppShareService.showShareAppSheet(context),
+                            icon: Icon(
+                              Icons.share_outlined,
+                              size: 20,
+                              color: AppColors.textPrimary(isDark),
+                            ),
+                          ),
                           IconButton(
                             onPressed: () {
                               ref.read(appSettingsProvider.notifier).toggleTheme();
@@ -749,7 +776,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                             ),
                                             padding: EdgeInsets.zero,
                                             onSelected: (val) {
-                                              if (val == 'rename') {
+                                              if (val == 'share_project') {
+                                                ProjectShareService
+                                                    .exportAndShareProject(
+                                                        context, ref, p);
+                                              } else if (val == 'rename') {
                                                 _renameProject(p);
                                               } else if (val == 'dup') {
                                                 ref
@@ -762,6 +793,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                               }
                                             },
                                             itemBuilder: (_) => [
+                                              PopupMenuItem(
+                                                value: 'share_project',
+                                                child: Row(
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.share_rounded,
+                                                      size: 16,
+                                                      color: AppColors
+                                                          .primaryViolet,
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Text(
+                                                      s.isAr
+                                                          ? 'مشاركة المشروع (.warda)'
+                                                          : 'Share Project (.warda)',
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
                                               PopupMenuItem(
                                                   value: 'rename', child: Text(s.rename)),
                                               PopupMenuItem(

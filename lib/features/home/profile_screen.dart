@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_version.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/app_share_service.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
@@ -140,6 +141,39 @@ class ProfileScreen extends ConsumerWidget {
                     onTap: () {
                       settingsNotifier.toggleLocale();
                     },
+                  ),
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.share_rounded,
+                      color: AppColors.primaryViolet,
+                    ),
+                    title: Text(
+                      s.isAr ? 'شارك التطبيق مع أصدقائك' : 'Share warda editor',
+                    ),
+                    subtitle: Text(
+                      s.isAr
+                          ? 'أرسل ملف التطبيق (APK) مباشرة أو رابط التحميل'
+                          : 'Send the app APK directly or share download link',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 6),
+                      decoration: BoxDecoration(
+                        gradient: AppColors.primaryGradient,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        s.isAr ? 'مشاركة' : 'Share',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
+                    onTap: () => AppShareService.showShareAppSheet(context),
                   ),
                   const Divider(height: 1, indent: 16, endIndent: 16),
                   ListTile(

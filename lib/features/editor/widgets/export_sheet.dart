@@ -10,6 +10,9 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../shared/widgets/gradient_button.dart';
+import '../../pdf/screens/pdf_reader_screen.dart';
+import '../../projects/models/project_model.dart';
+import '../../projects/services/project_share_service.dart';
 import '../models/background_state.dart';
 import '../providers/editor_provider.dart';
 import '../services/export_service.dart';
@@ -430,6 +433,43 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  // Share Full Editable Project Bundle (.warda) at 100% Original Quality!
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final proj = ProjectModel.fromEditorState(state);
+                              await ProjectShareService.exportAndShareProject(
+                                context,
+                                ref,
+                                proj,
+                              );
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryViolet,
+                        side: BorderSide(
+                          color: AppColors.primaryViolet.withValues(alpha: 0.4),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.folder_zip_outlined, size: 18),
+                      label: Text(
+                        s.isAr
+                            ? 'مشاركة ملف المشروع للتعديل بالجودة الأصلية (.warda)'
+                            : 'Share Editable Full-Quality Project (.warda)',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12.2,
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
       ),
@@ -485,7 +525,34 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
               ),
             ),
           ],
-          const SizedBox(height: 18),
+          if (isPdf && _savedFile != null) ...[
+            const SizedBox(height: 10),
+            TextButton.icon(
+              onPressed: () {
+                final f = _savedFile!;
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PdfReaderScreen(
+                      filePath: f.path,
+                      displayName: f.path.split('/').last,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.picture_as_pdf_rounded,
+                  size: 18, color: AppColors.primaryViolet),
+              label: Text(
+                s.isAr ? 'فتح في قارئ PDF' : 'Open in PDF Reader',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primaryViolet,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
           Row(
             children: [
               if (_savedFile != null) ...[
