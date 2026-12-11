@@ -81,79 +81,31 @@ object FaceAndPrintRestoreHelper {
 
     /**
      * Auto-detects the 4 normalized corners [tlX, tlY, trX, trY, brX, brY, blX, blY]
-     * of a printed paper photograph lying on a table/background.
+     * of ANY photographed card, ID, business card, document, or printed photo using
+     * [DocumentCornerDetector] (multi-channel Sobel + border flood + Otsu + closed edges + Hough + line snap).
      */
+    fun detectPaperCornersDetailed(imagePath: String): Map<String, Any> {
+        val bmp = decodeUprightBitmap(imagePath, 380)
+        return try {
+            val res = DocumentCornerDetector.detect(bmp)
+            mapOf(
+                "corners" to res.corners,
+                "detected" to res.detected,
+                "confidence" to res.confidence,
+                "aspectRatio" to res.aspectRatio
+            )
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     fun detectPaperCorners(imagePath: String): List<Double> {
-        val bmp = decodeUprightBitmap(imagePath, 420)
-        val w = bmp.width
-        val h = bmp.height
-        val px = IntArray(w * h)
-        bmp.getPixels(px, 0, w, 0, 0, w, h)
-        bmp.recycle()
-
-        // Estimate outer background color from 4 extreme corner 8x8 patches
-        var bgR = 0L; var bgG = 0L; var bgB = 0L; var bgN = 0L
-        val patch = max(4, min(w, h) / 28)
-        for (cy in listOf(0, h - patch)) {
-            for (cx in listOf(0, w - patch)) {
-                for (y in cy until min(h, cy + patch)) {
-                    val row = y * w
-                    for (x in cx until min(w, cx + patch)) {
-                        val p = px[row + x]
-                        bgR += (p shr 16) and 0xFF
-                        bgG += (p shr 8) and 0xFF
-                        bgB += p and 0xFF
-                        bgN++
-                    }
-                }
-            }
+        val bmp = decodeUprightBitmap(imagePath, 380)
+        return try {
+            DocumentCornerDetector.detect(bmp).corners
+        } finally {
+            bmp.recycle()
         }
-        val mr = (bgR / max(1L, bgN)).toInt()
-        val mg = (bgG / max(1L, bgN)).toInt()
-        val mb = (bgB / max(1L, bgN)).toInt()
-
-        // Find foreground photo pixels significantly different from table background
-        var tlBest = Double.POSITIVE_INFINITY; var tlX = w * 0.06; var tlY = h * 0.06
-        var trBest = Double.POSITIVE_INFINITY; var trX = w * 0.94; var trY = h * 0.06
-        var brBest = Double.POSITIVE_INFINITY; var brX = w * 0.94; var brY = h * 0.94
-        var blBest = Double.POSITIVE_INFINITY; var blX = w * 0.06; var blY = h * 0.94
-        var fgHits = 0
-
-        for (y in 2 until h - 2 step 2) {
-            val row = y * w
-            for (x in 2 until w - 2 step 2) {
-                val p = px[row + x]
-                val dr = ((p shr 16) and 0xFF) - mr
-                val dg = ((p shr 8) and 0xFF) - mg
-                val db = (p and 0xFF) - mb
-                val d = sqrt(dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11) * 1.732
-                if (d > 42.0) {
-                    fgHits++
-                    val sTL = x.toDouble() + y.toDouble()
-                    if (sTL < tlBest) { tlBest = sTL; tlX = x.toDouble(); tlY = y.toDouble() }
-                    val sTR = (w - x).toDouble() + y.toDouble()
-                    if (sTR < trBest) { trBest = sTR; trX = x.toDouble(); trY = y.toDouble() }
-                    val sBR = (w - x).toDouble() + (h - y).toDouble()
-                    if (sBR < brBest) { brBest = sBR; brX = x.toDouble(); brY = y.toDouble() }
-                    val sBL = x.toDouble() + (h - y).toDouble()
-                    if (sBL < blBest) { blBest = sBL; blX = x.toDouble(); blY = y.toDouble() }
-                }
-            }
-        }
-
-        val totalSampled = ((w - 4) / 2) * ((h - 4) / 2)
-        val fgFrac = fgHits.toDouble() / max(1, totalSampled)
-        // Only trust auto corners if a reasonable rectangular print occupies 25%..94% of the shot
-        if (fgFrac !in 0.22..0.94 || (trX - tlX) < w * 0.35 || (blY - tlY) < h * 0.35) {
-            return listOf(0.05, 0.05, 0.95, 0.05, 0.95, 0.95, 0.05, 0.95)
-        }
-
-        return listOf(
-            (tlX / w).coerceIn(0.01, 0.45), (tlY / h).coerceIn(0.01, 0.45),
-            (trX / w).coerceIn(0.55, 0.99), (trY / h).coerceIn(0.01, 0.45),
-            (brX / w).coerceIn(0.55, 0.99), (brY / h).coerceIn(0.55, 0.99),
-            (blX / w).coerceIn(0.01, 0.45), (blY / h).coerceIn(0.55, 0.99)
-        )
     }
 
     /**
@@ -184,8 +136,28 @@ object FaceAndPrintRestoreHelper {
         val leftH = hypot((x3 - x0).toDouble(), (y3 - y0).toDouble())
         val rightH = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble())
 
-        var outW = max(topW, botW).roundToInt().coerceIn(200, 2400)
-        var outH = max(leftH, rightH).roundToInt().coerceIn(200, 2400)
+        var rawW = max(topW, botW).coerceAtLeast(100.0)
+        var rawH = max(leftH, rightH).coerceAtLeast(100.0)
+
+        // Perspective-corrected true rectangle aspect ratio (Zhang & He closed-form recovery)
+        val recoveredAr = recoverTruePerspectiveAspectRatio(
+            sw.toDouble(), sh.toDouble(),
+            x0.toDouble(), y0.toDouble(),
+            x1.toDouble(), y1.toDouble(),
+            x3.toDouble(), y3.toDouble(),
+            x2.toDouble(), y2.toDouble()
+        )
+        val rawAr = rawW / rawH
+        if (recoveredAr != null && recoveredAr in (rawAr * 0.68)..(rawAr * 1.48)) {
+            if (recoveredAr >= rawAr) {
+                rawW = rawH * recoveredAr
+            } else {
+                rawH = rawW / recoveredAr
+            }
+        }
+
+        var outW = rawW.roundToInt().coerceIn(200, 2400)
+        var outH = rawH.roundToInt().coerceIn(200, 2400)
         // Maintain natural high resolution
         val longest = max(outW, outH)
         if (longest > 2200) {
@@ -217,6 +189,53 @@ object FaceAndPrintRestoreHelper {
             "width" to outW,
             "height" to outH
         )
+    }
+
+    /**
+     * Closed-form perspective aspect-ratio recovery (Zhang & He, Microsoft Research)
+     * given image size (sw, sh) and corners (m1=TL, m2=TR, m3=BL, m4=BR).
+     */
+    private fun recoverTruePerspectiveAspectRatio(
+        sw: Double, sh: Double,
+        x1: Double, y1: Double,
+        x2: Double, y2: Double,
+        x3: Double, y3: Double,
+        x4: Double, y4: Double
+    ): Double? {
+        val u0 = sw * 0.5
+        val v0 = sh * 0.5
+        val m1x = x1 - u0; val m1y = y1 - v0
+        val m2x = x2 - u0; val m2y = y2 - v0
+        val m3x = x3 - u0; val m3y = y3 - v0
+        val m4x = x4 - u0; val m4y = y4 - v0
+
+        fun det3(
+            a1: Double, b1: Double, c1: Double,
+            a2: Double, b2: Double, c2: Double,
+            a3: Double, b3: Double, c3: Double
+        ): Double =
+            a1 * (b2 * c3 - b3 * c2) - b1 * (a2 * c3 - a3 * c2) + c1 * (a2 * b3 - a3 * b2)
+
+        val den = det3(m2x, m3x, m4x, m2y, m3y, m4y, 1.0, 1.0, 1.0)
+        if (abs(den) < 1e-3) return null
+        val k2 = det3(m1x, m3x, m4x, m1y, m3y, m4y, 1.0, 1.0, 1.0) / den
+        val k3 = det3(m1x, m2x, m4x, m1y, m2y, m4y, 1.0, 1.0, 1.0) / -den
+        if (!k2.isFinite() || !k3.isFinite()) return null
+        // Only apply when real perspective foreshortening exists
+        if (abs(k2 - 1.0) < 0.025 && abs(k3 - 1.0) < 0.025) return null
+
+        val fDen = (k2 - 1.0) * (k3 - 1.0)
+        if (abs(fDen) < 1e-5) return null
+        val fSq = -((k2 * m2x - m1x) * (k3 * m3x - m1x) + (k2 * m2y - m1y) * (k3 * m3y - m1y)) / fDen
+        val minFSq = (min(sw, sh) * 0.35) * (min(sw, sh) * 0.35)
+        val maxFSq = (max(sw, sh) * 4.5) * (max(sw, sh) * 4.5)
+        if (!fSq.isFinite() || fSq < minFSq || fSq > maxFSq) return null
+
+        val wSq = (k2 * m2x - m1x) * (k2 * m2x - m1x) + (k2 * m2y - m1y) * (k2 * m2y - m1y) + (k2 - 1.0) * (k2 - 1.0) * fSq
+        val hSq = (k3 * m3x - m1x) * (k3 * m3x - m1x) + (k3 * m3y - m1y) * (k3 * m3y - m1y) + (k3 - 1.0) * (k3 - 1.0) * fSq
+        if (wSq <= 1e-3 || hSq <= 1e-3) return null
+        val ar = sqrt(wSq / hSq)
+        return if (ar.isFinite() && ar in 0.25..4.0) ar else null
     }
 
     /**

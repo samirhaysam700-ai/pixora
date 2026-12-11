@@ -646,8 +646,8 @@ class MainActivity : FlutterActivity() {
                     }
                     Thread {
                         try {
-                            val corners = FaceAndPrintRestoreHelper.detectPaperCorners(imagePath)
-                            runOnUiThread { result.success(corners) }
+                            val detailed = FaceAndPrintRestoreHelper.detectPaperCornersDetailed(imagePath)
+                            runOnUiThread { result.success(detailed) }
                         } catch (e: Exception) {
                             runOnUiThread {
                                 result.error("CORNERS_FAILED", e.message, null)

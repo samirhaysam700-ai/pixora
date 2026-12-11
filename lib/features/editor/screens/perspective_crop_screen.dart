@@ -31,8 +31,12 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
   ui.Image? _decodedImage;
   double _aspectRatio = 0.75;
   bool _loading = true;
+  bool _detecting = false;
   bool _applying = false;
+  bool _autoDetected = false;
   int? _activeCorner;
+  int? _activeEdge;
+  Offset? _lastEdgeGlobalPos;
 
   // [TL, TR, BR, BL] normalized 0..1
   List<Offset> _corners = const [
@@ -57,8 +61,8 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
   Future<void> _init() async {
     try {
       final dim = await ImageHelper.readImageDimensions(widget.imagePath);
-      final detected =
-          await ImageEnhancerService.detectPaperCorners(widget.imagePath);
+      final detection =
+          await ImageEnhancerService.detectPaperCornersDetailed(widget.imagePath);
 
       ui.Image? decoded;
       try {
@@ -76,15 +80,112 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
         decoded?.dispose();
         return;
       }
+      final exactRatio = (decoded != null && decoded.height > 0)
+          ? (decoded.width / decoded.height)
+          : dim.aspectRatio;
       setState(() {
         _decodedImage = decoded;
-        _aspectRatio = dim.aspectRatio.clamp(0.35, 2.5);
-        _corners = List<Offset>.from(detected);
+        _aspectRatio = exactRatio.clamp(0.25, 4.0);
+        _corners = List<Offset>.from(detection.corners);
+        _autoDetected = detection.detected;
         _loading = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _runAutoDetect() async {
+    if (_loading || _detecting || _applying) return;
+    setState(() => _detecting = true);
+    try {
+      final res = await ImageEnhancerService.detectPaperCornersDetailed(
+        widget.imagePath,
+      );
+      if (!mounted) return;
+      setState(() {
+        _corners = List<Offset>.from(res.corners);
+        _autoDetected = res.detected;
+        _detecting = false;
+      });
+      final s = AppStrings.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            res.detected
+                ? (s.isAr
+                    ? 'تم الكشف التلقائي عن حدود الصورة/الكارت ✓'
+                    : 'Card / document edges auto-detected ✓')
+                : (s.isAr
+                    ? 'لم تُرصد حدود واضحة — يمكنك سحب الزوايا أو الأضلاع للضبط'
+                    : 'Clear border not found — drag corners or edges to adjust'),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _detecting = false);
+    }
+  }
+
+  /// Live human-friendly format hint based on the currently selected quad's proportions
+  String _quadFormatHint(AppStrings s) {
+    final topW = math.sqrt(
+      math.pow((_corners[1].dx - _corners[0].dx) * _aspectRatio, 2) +
+          math.pow(_corners[1].dy - _corners[0].dy, 2),
+    );
+    final botW = math.sqrt(
+      math.pow((_corners[2].dx - _corners[3].dx) * _aspectRatio, 2) +
+          math.pow(_corners[2].dy - _corners[3].dy, 2),
+    );
+    final leftH = math.sqrt(
+      math.pow((_corners[3].dx - _corners[0].dx) * _aspectRatio, 2) +
+          math.pow(_corners[3].dy - _corners[0].dy, 2),
+    );
+    final rightH = math.sqrt(
+      math.pow((_corners[2].dx - _corners[1].dx) * _aspectRatio, 2) +
+          math.pow(_corners[2].dy - _corners[1].dy, 2),
+    );
+    final w = math.max(topW, botW);
+    final h = math.max(leftH, rightH);
+    if (w <= 0.001 || h <= 0.001) return '';
+    final r = w / h;
+    final big = math.max(r, 1 / r);
+    final ratioText = '${r.toStringAsFixed(2)}:1';
+    if ((big - 1.586).abs() < 0.14) {
+      return s.isAr ? 'كارت / بطاقة ($ratioText)' : 'ID / Card ($ratioText)';
+    }
+    if ((big - 1.414).abs() < 0.09) {
+      return s.isAr ? 'مستند A4 ($ratioText)' : 'A4 Document ($ratioText)';
+    }
+    if ((big - 1.0).abs() < 0.08) {
+      return s.isAr ? 'مربع ($ratioText)' : 'Square ($ratioText)';
+    }
+    return ratioText;
+  }
+
+  void _updateEdge(int edgeIdx, Offset globalPos) {
+    final box = _imgKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || _lastEdgeGlobalPos == null) return;
+    final deltaPx = globalPos - _lastEdgeGlobalPos!;
+    _lastEdgeGlobalPos = globalPos;
+    final dnx = deltaPx.dx / math.max(1.0, box.size.width);
+    final dny = deltaPx.dy / math.max(1.0, box.size.height);
+
+    final i1 = edgeIdx;
+    final i2 = (edgeIdx + 1) % 4;
+    setState(() {
+      final next = List<Offset>.from(_corners);
+      next[i1] = Offset(
+        (next[i1].dx + dnx).clamp(0.0, 1.0),
+        (next[i1].dy + dny).clamp(0.0, 1.0),
+      );
+      next[i2] = Offset(
+        (next[i2].dx + dnx).clamp(0.0, 1.0),
+        (next[i2].dy + dny).clamp(0.0, 1.0),
+      );
+      _corners = next;
+    });
   }
 
   void _updateCorner(int index, Offset globalPos) {
@@ -344,7 +445,77 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                                   ),
                                 ),
                               ),
-                              // 4 Large easy-to-grab draggable corner handles (56x56 forgiving target!)
+                                      // 4 Edge Midpoint Slide Bars (CamScanner-style whole-edge adjustment!)
+                                      for (int e = 0; e < 4; e++)
+                                        Positioned(
+                                          left: ((_corners[e].dx +
+                                                      _corners[(e + 1) % 4].dx) *
+                                                  0.5) *
+                                              w -
+                                              22,
+                                          top: ((_corners[e].dy +
+                                                      _corners[(e + 1) % 4].dy) *
+                                                  0.5) *
+                                              h -
+                                              22,
+                                          width: 44,
+                                          height: 44,
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            dragStartBehavior: DragStartBehavior.down,
+                                            onPanStart: (d) {
+                                              setState(() {
+                                                _activeEdge = e;
+                                                _lastEdgeGlobalPos = d.globalPosition;
+                                              });
+                                            },
+                                            onPanUpdate: (d) =>
+                                                _updateEdge(e, d.globalPosition),
+                                            onPanEnd: (_) => setState(() {
+                                              _activeEdge = null;
+                                              _lastEdgeGlobalPos = null;
+                                            }),
+                                            onPanCancel: () => setState(() {
+                                              _activeEdge = null;
+                                              _lastEdgeGlobalPos = null;
+                                            }),
+                                            child: Center(
+                                              child: Transform.rotate(
+                                                angle: math.atan2(
+                                                  (_corners[(e + 1) % 4].dy -
+                                                          _corners[e].dy) *
+                                                      h,
+                                                  (_corners[(e + 1) % 4].dx -
+                                                          _corners[e].dx) *
+                                                      w,
+                                                ),
+                                                child: Container(
+                                                  width: _activeEdge == e ? 26 : 20,
+                                                  height: _activeEdge == e ? 9 : 7,
+                                                  decoration: BoxDecoration(
+                                                    color: _activeEdge == e
+                                                        ? AppColors.secondaryTeal
+                                                        : Colors.white,
+                                                    borderRadius:
+                                                        BorderRadius.circular(99),
+                                                    border: Border.all(
+                                                      color: AppColors.primaryViolet,
+                                                      width: 2,
+                                                    ),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: Colors.black
+                                                            .withValues(alpha: 0.30),
+                                                        blurRadius: 6,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      // 4 Large easy-to-grab draggable corner handles (56x56 forgiving target!)
                               for (int i = 0; i < 4; i++)
                                 Positioned(
                                   left: _corners[i].dx * w - 28,
@@ -396,6 +567,58 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                   ),
                 ),
 
+                // ---- LIVE AUTO-DETECT & PROPORTION STATUS PILL ----
+                if (!_loading && !_applying && _activeCorner == null)
+                  Positioned(
+                    top: 10,
+                    left: 16,
+                    right: 16,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF181926).withValues(alpha: 0.86),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: _autoDetected
+                                ? const Color(0xFF00E0C6).withValues(alpha: 0.7)
+                                : Colors.white.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _autoDetected
+                                  ? Icons.auto_awesome_rounded
+                                  : Icons.crop_free_rounded,
+                              size: 14,
+                              color: _autoDetected
+                                  ? const Color(0xFF00E0C6)
+                                  : Colors.white70,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _autoDetected
+                                  ? (s.isAr
+                                      ? 'كشف تلقائي ✓ • ${_quadFormatHint(s)}'
+                                      : 'Auto-Detected ✓ • ${_quadFormatHint(s)}')
+                                  : (s.isAr
+                                      ? 'ضبط يدوي • ${_quadFormatHint(s)}'
+                                      : 'Manual • ${_quadFormatHint(s)}'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
                 // ---- PRO 2.8× FLOATING PRECISION MAGNIFYING LOUPE (AWAY FROM FINGER!) ----
                 if (_activeCorner != null &&
                     _decodedImage != null &&
@@ -406,7 +629,7 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                     cornerIdx: _activeCorner!,
                   ),
 
-                if (_loading || _applying)
+                if (_loading || _applying || _detecting)
                   Positioned.fill(
                     child: Container(
                       color: Colors.black.withValues(alpha: 0.45),
@@ -431,16 +654,7 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   TextButton.icon(
-                    onPressed: _loading
-                        ? null
-                        : () async {
-                            final c =
-                                await ImageEnhancerService.detectPaperCorners(
-                                    widget.imagePath);
-                            if (mounted) {
-                              setState(() => _corners = List<Offset>.from(c));
-                            }
-                          },
+                    onPressed: (_loading || _detecting) ? null : _runAutoDetect,
                     icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
                     label: Text(
                       s.isAr ? 'كشف تلقائي' : 'Auto Detect',

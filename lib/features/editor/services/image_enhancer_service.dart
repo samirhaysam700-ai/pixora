@@ -311,28 +311,62 @@ class ImageEnhancerService {
     );
   }
 
-  /// Auto-detects the 4 corners [TL, TR, BR, BL] (normalized 0..1) of a printed photo.
-  static Future<List<Offset>> detectPaperCorners(String imagePath) async {
-    try {
-      final res = await _channel.invokeMethod<List<dynamic>>(
-        'detectPaperCorners',
-        {'imagePath': imagePath},
-      );
-      if (res != null && res.length >= 8) {
-        return [
-          Offset((res[0] as num).toDouble(), (res[1] as num).toDouble()),
-          Offset((res[2] as num).toDouble(), (res[3] as num).toDouble()),
-          Offset((res[4] as num).toDouble(), (res[5] as num).toDouble()),
-          Offset((res[6] as num).toDouble(), (res[7] as num).toDouble()),
-        ];
-      }
-    } catch (_) {}
-    return const [
+  /// Auto-detects the 4 corners [TL, TR, BR, BL] (normalized 0..1) of ANY card, document, or printed photo,
+  /// returning whether boundaries were genuinely detected plus confidence & estimated aspect ratio.
+  static Future<({List<Offset> corners, bool detected, double confidence, double aspectRatio})>
+      detectPaperCornersDetailed(String imagePath) async {
+    const fallback = [
       Offset(0.05, 0.05),
       Offset(0.95, 0.05),
       Offset(0.95, 0.95),
       Offset(0.05, 0.95),
     ];
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'detectPaperCorners',
+        {'imagePath': imagePath},
+      );
+      if (raw is Map) {
+        final list = raw['corners'];
+        if (list is List && list.length >= 8) {
+          return (
+            corners: [
+              Offset((list[0] as num).toDouble(), (list[1] as num).toDouble()),
+              Offset((list[2] as num).toDouble(), (list[3] as num).toDouble()),
+              Offset((list[4] as num).toDouble(), (list[5] as num).toDouble()),
+              Offset((list[6] as num).toDouble(), (list[7] as num).toDouble()),
+            ],
+            detected: raw['detected'] == true,
+            confidence: (raw['confidence'] as num?)?.toDouble() ?? 0.0,
+            aspectRatio: (raw['aspectRatio'] as num?)?.toDouble() ?? 1.0,
+          );
+        }
+      } else if (raw is List && raw.length >= 8) {
+        return (
+          corners: [
+            Offset((raw[0] as num).toDouble(), (raw[1] as num).toDouble()),
+            Offset((raw[2] as num).toDouble(), (raw[3] as num).toDouble()),
+            Offset((raw[4] as num).toDouble(), (raw[5] as num).toDouble()),
+            Offset((raw[6] as num).toDouble(), (raw[7] as num).toDouble()),
+          ],
+          detected: true,
+          confidence: 0.7,
+          aspectRatio: 1.0,
+        );
+      }
+    } catch (_) {}
+    return (
+      corners: fallback,
+      detected: false,
+      confidence: 0.0,
+      aspectRatio: 1.0,
+    );
+  }
+
+  /// Auto-detects the 4 corners [TL, TR, BR, BL] (normalized 0..1) of a printed photo.
+  static Future<List<Offset>> detectPaperCorners(String imagePath) async {
+    final res = await detectPaperCornersDetailed(imagePath);
+    return res.corners;
   }
 
   /// Flattens a tilted printed paper photo using true 4-corner perspective homography!
