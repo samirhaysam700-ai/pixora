@@ -24,6 +24,7 @@ class MainActivity : FlutterActivity() {
         private const val BG_REMOVER_CHANNEL = "com.pixora.app/bg_remover"
         private const val PDF_CHANNEL = "com.pixora.app/pdf"
         private const val FILES_CHANNEL = "com.pixora.app/files"
+        private const val ADAWAT_CHANNEL = "com.pixora.app/adawat"
         private const val UPDATER_PREFS = "warda_updater_prefs"
         private const val KEY_DL_ID = "bg_dl_id"
         private const val KEY_DL_VERSION = "bg_dl_version"
@@ -834,6 +835,138 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }.start()
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        // ---- ADAWAT PRO TOOLS CHANNEL (PDFBox + Image/Doc Converters + CamScanner Filters) ----
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            ADAWAT_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "convertImage" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    val targetFormat = call.argument<String>("targetFormat") ?: "jpg"
+                    val quality = call.argument<Int>("quality") ?: 90
+                    val maxEdge = call.argument<Int>("maxEdge") ?: 0
+                    AdawatToolsHelper.convertImage(
+                        inputPath = inputPath,
+                        outputPath = outputPath,
+                        targetFormat = targetFormat,
+                        quality = quality,
+                        maxEdge = maxEdge,
+                        onSuccess = { res -> runOnUiThread { result.success(res) } },
+                        onError = { msg -> runOnUiThread { result.error("CONVERT_ERR", msg, null) } }
+                    )
+                }
+
+                "applyScanFilter" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    val mode = call.argument<String>("mode") ?: "magic"
+                    AdawatToolsHelper.applyScanFilter(
+                        inputPath = inputPath,
+                        outputPath = outputPath,
+                        mode = mode,
+                        onSuccess = { path -> runOnUiThread { result.success(path) } },
+                        onError = { msg -> runOnUiThread { result.error("SCAN_ERR", msg, null) } }
+                    )
+                }
+
+                "mergePdfs" -> {
+                    val inputs = call.argument<List<String>>("inputPaths") ?: emptyList()
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    AdawatToolsHelper.mergePdfs(
+                        context = applicationContext,
+                        inputPaths = inputs,
+                        outputPath = outputPath,
+                        onSuccess = { res -> runOnUiThread { result.success(res) } },
+                        onError = { msg -> runOnUiThread { result.error("MERGE_ERR", msg, null) } }
+                    )
+                }
+
+                "organizePdf" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    val pageIndices = call.argument<List<Int>>("pageIndices") ?: emptyList()
+                    val rotations = call.argument<List<Int>>("rotations") ?: emptyList()
+                    AdawatToolsHelper.organizePdf(
+                        context = applicationContext,
+                        inputPath = inputPath,
+                        outputPath = outputPath,
+                        pageIndices = pageIndices,
+                        rotations = rotations,
+                        onSuccess = { res -> runOnUiThread { result.success(res) } },
+                        onError = { msg -> runOnUiThread { result.error("ORGANIZE_ERR", msg, null) } }
+                    )
+                }
+
+                "splitPdf" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputDir = call.argument<String>("outputDir") ?: ""
+                    AdawatToolsHelper.splitPdf(
+                        context = applicationContext,
+                        inputPath = inputPath,
+                        outputDir = outputDir,
+                        onSuccess = { list -> runOnUiThread { result.success(list) } },
+                        onError = { msg -> runOnUiThread { result.error("SPLIT_ERR", msg, null) } }
+                    )
+                }
+
+                "compressPdf" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    val level = call.argument<String>("level") ?: "balanced"
+                    AdawatToolsHelper.compressPdf(
+                        context = applicationContext,
+                        inputPath = inputPath,
+                        outputPath = outputPath,
+                        level = level,
+                        onSuccess = { res -> runOnUiThread { result.success(res) } },
+                        onError = { msg -> runOnUiThread { result.error("COMPRESS_ERR", msg, null) } }
+                    )
+                }
+
+                "extractPdfText" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    AdawatToolsHelper.extractPdfText(
+                        context = applicationContext,
+                        inputPath = inputPath,
+                        onSuccess = { txt -> runOnUiThread { result.success(txt) } },
+                        onError = { msg -> runOnUiThread { result.error("TEXT_ERR", msg, null) } }
+                    )
+                }
+
+                "pdfToImages" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputDir = call.argument<String>("outputDir") ?: ""
+                    val format = call.argument<String>("format") ?: "png"
+                    val quality = call.argument<Int>("quality") ?: 92
+                    val dpi = call.argument<Int>("dpi") ?: 220
+                    AdawatToolsHelper.pdfToImages(
+                        inputPath = inputPath,
+                        outputDir = outputDir,
+                        format = format,
+                        quality = quality,
+                        dpi = dpi,
+                        onSuccess = { list -> runOnUiThread { result.success(list) } },
+                        onError = { msg -> runOnUiThread { result.error("PDF2IMG_ERR", msg, null) } }
+                    )
+                }
+
+                "documentToPdf" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    AdawatToolsHelper.documentToPdf(
+                        inputPath = inputPath,
+                        outputPath = outputPath,
+                        onSuccess = { res -> runOnUiThread { result.success(res) } },
+                        onError = { msg -> runOnUiThread { result.error("DOC2PDF_ERR", msg, null) } }
+                    )
                 }
 
                 else -> result.notImplemented()

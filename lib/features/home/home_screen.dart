@@ -21,6 +21,9 @@ import '../pdf/screens/pdf_reader_screen.dart';
 import '../projects/models/project_model.dart';
 import '../projects/providers/projects_provider.dart';
 import '../projects/services/project_share_service.dart';
+import '../tools/screens/file_converter_screen.dart';
+import '../tools/screens/id_card_scanner_screen.dart';
+import '../tools/screens/pdf_tools_screen.dart';
 
 /// Signature Royal-Violet Home Studio for warda editor:
 /// - Soft floral lavender wash + bold "خلينا نشوف ابداعك" greeting
@@ -314,6 +317,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.picture_as_pdf_rounded,
         const [Color(0xFFDC2626), Color(0xFFEC4899)],
         () => PdfReaderScreen.pickAndOpenPdf(context),
+      ),
+      (
+        s.isAr ? 'كروت وبطاقات' : 'ID & Cards',
+        s.isAr ? 'ماسح CamScanner' : 'Card Scanner',
+        Icons.credit_card_rounded,
+        const [Color(0xFF2563EB), Color(0xFF7C3AED)],
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const IdCardScannerScreen()),
+        ),
+      ),
+      (
+        s.isAr ? 'أدوات PDF' : 'PDF Tools',
+        s.isAr ? 'إنشاء • دمج • ضغط' : 'Create • Edit',
+        Icons.picture_as_pdf_outlined,
+        const [Color(0xFFE11D48), Color(0xFFF97316)],
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PdfToolsScreen()),
+        ),
+      ),
+      (
+        s.isAr ? 'محوّل الصيغ' : 'Converter',
+        'IMG • DOCX • ZIP',
+        Icons.transform_rounded,
+        const [Color(0xFF059669), Color(0xFF0D9488)],
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const FileConverterScreen()),
+        ),
       ),
       (
         s.isAr ? 'استيراد مشروع' : 'Import .warda',
