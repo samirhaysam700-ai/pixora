@@ -26,6 +26,17 @@ class CustomFontAsset {
     required this.createdAt,
   });
 
+  bool get isCloudPending =>
+      filePath.startsWith('cloud://font/') || !File(filePath).existsSync();
+
+  CustomFontAsset copyWith({String? filePath}) => CustomFontAsset(
+        id: id,
+        familyName: familyName,
+        displayName: displayName,
+        filePath: filePath ?? this.filePath,
+        createdAt: createdAt,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'familyName': familyName,
@@ -138,7 +149,9 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
       try {
         final item = CustomFontAsset.fromJson(
             jsonDecode(raw) as Map<String, dynamic>);
-        if (File(item.filePath).existsSync()) {
+        if (item.filePath.startsWith('cloud://font/')) {
+          list.add(item);
+        } else if (File(item.filePath).existsSync()) {
           list.add(item);
           if (!loadedFamilies.contains(item.familyName)) {
             registerWithEngine(item.familyName, item.filePath);
@@ -225,7 +238,7 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
     AccountDataCloudSync.deleteCustomFontInBackground(_ref, id);
   }
 
-  /// Registers and saves custom fonts restored from Firebase for [expectedScope].
+  /// Saves custom font metadata restored from Firebase in lazy mode (downloads binary only when used!).
   Future<void> mergeFromCloud(
     List<CustomFontAsset> cloudFonts, {
     required String expectedScope,
@@ -238,17 +251,54 @@ class CustomFontsNotifier extends StateNotifier<List<CustomFontAsset>> {
     for (final cf in cloudFonts) {
       if (_scope != expectedScope) return;
       if (existingIds.contains(cf.id)) continue;
-      final ok = await registerWithEngine(cf.familyName, cf.filePath);
-      if (ok) {
-        await box?.put('$expectedScope::${cf.id}', jsonEncode(cf.toJson()));
-        added.add(cf);
-        existingIds.add(cf.id);
+      if (!cf.isCloudPending) {
+        await registerWithEngine(cf.familyName, cf.filePath);
       }
+      await box?.put('$expectedScope::${cf.id}', jsonEncode(cf.toJson()));
+      added.add(cf);
+      existingIds.add(cf.id);
     }
     if (added.isNotEmpty && mounted && _scope == expectedScope) {
       final merged = [...added, ...state]
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       state = merged;
+    }
+  }
+
+  /// Ensures a cloud custom font is downloaded ONCE on demand when the user selects it,
+  /// saved permanently on disk, and registered into Flutter's FontLoader!
+  Future<bool> ensureFontLoaded(CustomFontAsset font) async {
+    if (!font.isCloudPending) {
+      if (!loadedFamilies.contains(font.familyName)) {
+        return registerWithEngine(font.familyName, font.filePath);
+      }
+      return true;
+    }
+    final sc = _scope;
+    final localPath = await AccountDataCloudSync.downloadCustomFontOnDemand(
+      font,
+      expectedScope: sc,
+    );
+    if (localPath == null) return false;
+    final ok = await registerWithEngine(font.familyName, localPath);
+    if (!ok) return false;
+    final updated = font.copyWith(filePath: localPath);
+    await _box?.put('$sc::${updated.id}', jsonEncode(updated.toJson()));
+    if (mounted && _scope == sc) {
+      state = [
+        for (final f in state) f.id == updated.id ? updated : f,
+      ];
+    }
+    return true;
+  }
+
+  /// Ensures any custom font matching [familyName] (e.g., when opening a cloud project) is loaded.
+  Future<void> ensureFontFamilyLoaded(String familyName) async {
+    for (final f in state) {
+      if (f.familyName == familyName && f.isCloudPending) {
+        await ensureFontLoaded(f);
+        break;
+      }
     }
   }
 }

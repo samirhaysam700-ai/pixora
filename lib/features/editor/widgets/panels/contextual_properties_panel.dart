@@ -598,7 +598,12 @@ class _ContextualPropertiesPanelState
                   clipBehavior: Clip.none,
                   children: [
                     GestureDetector(
-                      onTap: () {
+                      onTap: () async {
+                        if (item.customId != null) {
+                          await ref
+                              .read(customFontsProvider.notifier)
+                              .ensureFontFamilyLoaded(item.family);
+                        }
                         ref
                             .read(recentUsedFontsProvider.notifier)
                             .recordUsed(item.family);

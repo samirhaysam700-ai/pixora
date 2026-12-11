@@ -262,9 +262,14 @@ class _FavoritesLibrarySheetState
                         return _FavoriteCard(
                           item: item,
                           isDark: isDark,
-                          onInsert: () {
-                            editorNotifier.addLayersFromFavorite(item.layers);
-                            Navigator.of(context).pop();
+                          onInsert: () async {
+                            final ready =
+                                await assetsNotifier.ensureFavoriteReady(item);
+                            if (ready == null) return;
+                            editorNotifier.addLayersFromFavorite(ready.layers);
+                            if (context.mounted) {
+                              Navigator.of(context).pop();
+                            }
                           },
                           onDelete: () {
                             assetsNotifier.removeFavorite(item.id);
@@ -392,6 +397,24 @@ class _FavoriteCard extends StatelessWidget {
                               fontSize: 9,
                               fontWeight: FontWeight.w900,
                             ),
+                          ),
+                        ),
+                      ),
+                    // Cloud-lazy indicator badge (downloads on demand when tapped!)
+                    if (item.isCloudPending)
+                      Positioned(
+                        top: 4,
+                        left: 4,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.cloud_download_outlined,
+                            size: 12,
+                            color: Color(0xFF38BDF8),
                           ),
                         ),
                       ),

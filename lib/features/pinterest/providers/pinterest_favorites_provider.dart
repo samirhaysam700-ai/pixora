@@ -114,8 +114,8 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
       }
       if (!mounted || _scope != loadScope) return;
       state = items.reversed.toList();
-      // Silently download offline copies for any older favorites missing a local file.
-      _backfillOfflineCopies();
+      // Lazy data-saving mode: do NOT eagerly download all favorites on startup!
+      // Full-res files download once on demand when the user actually taps/uses a favorite.
     } catch (_) {}
   }
 
@@ -223,7 +223,22 @@ class PinterestFavoritesNotifier extends StateNotifier<List<PinterestPin>> {
     }
     if (changed && mounted && _scope == expectedScope) {
       state = merged;
-      _backfillOfflineCopies();
+      // Lazy data-saving mode: display thumbnails immediately; download full-res only when tapped/used!
+    }
+  }
+
+  /// Saves a locally-downloaded file path onto an existing favorite so future uses are instant & offline.
+  Future<void> cacheLocalPath(String pinId, String localPath) async {
+    final activeScope = _scope;
+    final idx = state.indexWhere((p) => p.id == pinId);
+    if (idx < 0) return;
+    final updated = state[idx].copyWith(localPath: localPath);
+    final box = await _openBox();
+    await box.put('$activeScope::${updated.id}', jsonEncode(updated.toJson()));
+    if (mounted && _scope == activeScope) {
+      state = [
+        for (final item in state) item.id == updated.id ? updated : item,
+      ];
     }
   }
 }

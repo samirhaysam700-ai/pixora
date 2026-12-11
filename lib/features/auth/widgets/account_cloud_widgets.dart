@@ -1,11 +1,117 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../editor/providers/custom_fonts_provider.dart';
+import '../../editor/providers/editor_provider.dart';
+import '../../editor/screens/editor_screen.dart';
+import '../../projects/models/project_model.dart';
 import '../../projects/providers/projects_provider.dart';
 import '../../projects/services/cloud_sync_service.dart';
 import '../providers/auth_provider.dart';
+
+/// Opens a project in [EditorScreen].
+/// - If all images & custom fonts are already cached locally -> opens in 0ms!
+/// - If this project was synced lazily from Firebase (only metadata + thumbnail so far),
+///   downloads ONLY this project's images & custom fonts ONCE on demand, caches them
+///   permanently on disk, and opens the editor seamlessly!
+Future<void> openProjectWithCloudHydration(
+  BuildContext context,
+  WidgetRef ref,
+  ProjectModel project,
+) async {
+  final s = AppStrings.of(context);
+  final uid = ref.read(authProvider).uid;
+  final needsAssets =
+      uid != null && CloudSyncService.hasPendingCloudAssets(project);
+
+  // Check if any custom font used inside this project is still cloud-pending
+  final rawDoc = jsonEncode(project.documentJson);
+  final customFonts = ref.read(customFontsProvider);
+  final pendingFonts = customFonts
+      .where((f) => f.isCloudPending && rawDoc.contains(f.familyName))
+      .toList();
+
+  if (!needsAssets && pendingFonts.isEmpty) {
+    ref.read(editorProvider.notifier).openProject(project);
+    if (context.mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const EditorScreen()),
+      );
+    }
+    return;
+  }
+
+  // Show a sleek lightweight loading dialog while fetching ONLY this project's files
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: Center(
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+          decoration: BoxDecoration(
+            color: AppColors.cardSurface(
+                Theme.of(context).brightness == Brightness.dark),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              const SizedBox(width: 14),
+              Flexible(
+                child: Text(
+                  s.isAr
+                      ? 'جاري تحميل ملفات التصميم...'
+                      : 'Downloading design assets...',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  ProjectModel hydrated = project;
+  try {
+    if (needsAssets) {
+      hydrated = await CloudSyncService.hydrateProjectAssetsOnDemand(
+        uid: uid,
+        project: project,
+      );
+      await ref
+          .read(projectsProvider.notifier)
+          .upsert(hydrated, activeInEditor: false, syncToCloud: false);
+    }
+    for (final pf in pendingFonts) {
+      await ref.read(customFontsProvider.notifier).ensureFontLoaded(pf);
+    }
+  } catch (_) {}
+
+  if (context.mounted) {
+    Navigator.of(context, rootNavigator: true).pop();
+    ref.read(editorProvider.notifier).openProject(hydrated);
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const EditorScreen()),
+    );
+  }
+}
 
 /// Opens a sleek Royal-Violet bottom sheet for Gmail & Email Sign-In / Cloud Backup status.
 void showAccountCloudSheet(BuildContext context) {

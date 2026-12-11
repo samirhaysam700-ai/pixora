@@ -261,19 +261,17 @@ class AccountDataCloudSync {
         );
     if (!isStillValid()) return;
 
-    // Recent used fonts + auto-restore downloaded Google Fonts in background
+    // Recent used fonts + merge synced Google Font names into recent list (LAZY: zero eager font downloads!)
+    final cloudRecentFonts = strList('recentUsedFonts');
+    final cloudGoogleFonts = strList('downloadedGoogleFonts');
+    final mergedFontNames = <String>[
+      ...cloudRecentFonts,
+      ...cloudGoogleFonts,
+    ];
     await ref.read(recentUsedFontsProvider.notifier).mergeFromCloud(
-          strList('recentUsedFonts'),
+          mergedFontNames,
           expectedScope: expectedScope,
         );
-    final cloudGoogleFonts = strList('downloadedGoogleFonts');
-    if (cloudGoogleFonts.isNotEmpty) {
-      unawaited(
-        ref
-            .read(downloadedGoogleFontsProvider.notifier)
-            .ensureCloudFontsDownloaded(cloudGoogleFonts),
-      );
-    }
 
     // Custom filters
     final filtersRaw = data['customFiltersJson'];
@@ -340,25 +338,84 @@ class AccountDataCloudSync {
 
   static Future<void> _uploadCustomFont(String uid, CustomFontAsset font) async {
     try {
+      if (font.isCloudPending) return;
       final f = File(font.filePath);
       if (!await f.exists()) return;
       final bytes = await f.readAsBytes();
       if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) return;
       final ext = font.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
 
+      final docRef = _fontsCol(uid).doc(font.id);
+      // Store binary payload inside sub-doc `payload/bin` so listing custom_fonts
+      // downloads ONLY tiny ~120-byte metadata on login (zero heavy binary transfer!).
       await _writeBinaryDoc(
-        docRef: _fontsCol(uid).doc(font.id),
-        meta: {
-          'id': font.id,
-          'familyName': font.familyName,
-          'displayName': font.displayName,
-          'ext': ext,
-          'createdAt': font.createdAt.toIso8601String(),
-        },
+        docRef: docRef.collection('payload').doc('bin'),
+        meta: {'ext': ext},
         bytes: bytes,
       );
+      await docRef.set({
+        'id': font.id,
+        'familyName': font.familyName,
+        'displayName': font.displayName,
+        'ext': ext,
+        'byteLength': bytes.length,
+        'createdAt': font.createdAt.toIso8601String(),
+        'syncedAt': FieldValue.serverTimestamp(),
+      });
     } catch (e) {
       debugPrint('AccountDataCloudSync: _uploadCustomFont error: $e');
+    }
+  }
+
+  /// Lazy on-demand download of ONE custom `.ttf`/`.otf` font when the user actually selects it.
+  static Future<String?> downloadCustomFontOnDemand(
+    CustomFontAsset font, {
+    required String expectedScope,
+  }) async {
+    final uid = _activeUid;
+    if (uid == null) return null;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final fontsDir =
+          Directory('${docs.path}/warda_custom_fonts/$expectedScope');
+      if (!await fontsDir.exists()) {
+        await fontsDir.create(recursive: true);
+      }
+      for (final ext in const ['ttf', 'otf']) {
+        final existing = File('${fontsDir.path}/${font.id}.$ext');
+        if (await existing.exists() && await existing.length() >= 16) {
+          return existing.path;
+        }
+      }
+
+      final docRef = _fontsCol(uid).doc(font.id);
+      final payloadSnap = await docRef.collection('payload').doc('bin').get();
+      Uint8List? bytes;
+      String ext = font.filePath.toLowerCase().endsWith('.otf') ? 'otf' : 'ttf';
+
+      if (payloadSnap.exists && payloadSnap.data() != null) {
+        final pd = payloadSnap.data()!;
+        ext = ((pd['ext'] as String?) ?? ext) == 'otf' ? 'otf' : 'ttf';
+        bytes = await _readBinaryDoc(payloadSnap.reference, pd);
+      } else {
+        // Backwards-compatible fallback for docs uploaded in v2.34.0
+        final parentSnap = await docRef.get();
+        if (parentSnap.exists && parentSnap.data() != null) {
+          final d = parentSnap.data()!;
+          ext = ((d['ext'] as String?) ?? ext) == 'otf' ? 'otf' : 'ttf';
+          bytes = await _readBinaryDoc(docRef, d);
+        }
+      }
+
+      if (bytes == null || bytes.length < 16) return null;
+      final target = File('${fontsDir.path}/${font.id}.$ext');
+      final tmp = File('${target.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+      return target.path;
+    } catch (e) {
+      debugPrint('AccountDataCloudSync: downloadCustomFontOnDemand error: $e');
+      return null;
     }
   }
 
@@ -378,9 +435,6 @@ class AccountDataCloudSync {
 
     final docs = await getApplicationDocumentsDirectory();
     final fontsDir = Directory('${docs.path}/warda_custom_fonts/$expectedScope');
-    if (!await fontsDir.exists()) {
-      await fontsDir.create(recursive: true);
-    }
 
     for (final doc in snap.docs) {
       if (!isStillValid()) return;
@@ -389,20 +443,17 @@ class AccountDataCloudSync {
       try {
         final data = doc.data();
         final ext = ((data['ext'] as String?) ?? 'ttf') == 'otf' ? 'otf' : 'ttf';
-        final target = File('${fontsDir.path}/${doc.id}.$ext');
-        if (!await target.exists() || await target.length() < 16) {
-          final bytes = await _readBinaryDoc(doc.reference, data);
-          if (bytes == null || bytes.length < 16) continue;
-          final tmp = File('${target.path}.tmp');
-          await tmp.writeAsBytes(bytes, flush: true);
-          await tmp.rename(target.path);
-        }
+        // Check if already cached locally; otherwise keep lightweight cloud token (0 bytes downloaded!)
+        final cachedFile = File('${fontsDir.path}/${doc.id}.$ext');
+        final path = (await cachedFile.exists() && await cachedFile.length() >= 16)
+            ? cachedFile.path
+            : 'cloud://font/${doc.id}.$ext';
         restored.add(
           CustomFontAsset(
             id: (data['id'] as String?) ?? doc.id,
             familyName: (data['familyName'] as String?) ?? 'WardaFont_${doc.id}',
             displayName: (data['displayName'] as String?) ?? 'Custom Font',
-            filePath: target.path,
+            filePath: path,
             createdAt: DateTime.tryParse((data['createdAt'] as String?) ?? '') ??
                 DateTime.now(),
           ),
@@ -417,10 +468,10 @@ class AccountDataCloudSync {
           );
     }
 
-    // Upload any local custom fonts not yet in Firebase
+    // Upload any local (non-cloud-pending) custom fonts not yet in Firebase
     for (final lf in localFonts) {
       if (!isStillValid()) return;
-      if (!cloudIds.contains(lf.id)) {
+      if (!lf.isCloudPending && !cloudIds.contains(lf.id)) {
         await _uploadCustomFont(uid, lf);
       }
     }
@@ -451,27 +502,154 @@ class AccountDataCloudSync {
   static Future<void> _uploadCustomElement(
       String uid, CustomElementAsset elem) async {
     try {
+      if (elem.isCloudPending) return;
       final f = File(elem.filePath);
       if (!await f.exists()) return;
       final prepared = await _compressImageForCloud(f);
       if (prepared == null) return;
+      final tinyThumb = await _makeTinyPreviewThumb(f);
+
+      final docRef = _libraryCol(uid).doc('img_${elem.id}');
+      // Put heavy full-res bytes in `payload/bin` sub-doc; parent doc keeps ONLY tiny ~4 KB preview!
       await _writeBinaryDoc(
-        docRef: _libraryCol(uid).doc('img_${elem.id}'),
-        meta: {
-          'kind': 'image',
-          'id': elem.id,
-          'name': elem.name,
-          'pixelW': elem.pixelW,
-          'pixelH': elem.pixelH,
-          'aspectRatio': elem.aspectRatio,
-          'category': elem.category,
-          'ext': prepared.ext,
-          'createdAt': elem.createdAt.toIso8601String(),
-        },
+        docRef: docRef.collection('payload').doc('bin'),
+        meta: {'ext': prepared.ext},
         bytes: prepared.bytes,
       );
+      await docRef.set({
+        'kind': 'image',
+        'id': elem.id,
+        'name': elem.name,
+        'pixelW': elem.pixelW,
+        'pixelH': elem.pixelH,
+        'aspectRatio': elem.aspectRatio,
+        'category': elem.category,
+        'ext': prepared.ext,
+        if (tinyThumb != null) 'thumbB64': base64Encode(tinyThumb.bytes),
+        if (tinyThumb != null) 'thumbExt': tinyThumb.ext,
+        'createdAt': elem.createdAt.toIso8601String(),
+        'syncedAt': FieldValue.serverTimestamp(),
+      });
     } catch (e) {
       debugPrint('AccountDataCloudSync: _uploadCustomElement error: $e');
+    }
+  }
+
+  /// Downloads ONE custom element's full-res image on demand when the user taps to insert it.
+  static Future<String?> downloadCustomElementOnDemand(
+    CustomElementAsset elem, {
+    required String expectedScope,
+  }) async {
+    final uid = _activeUid;
+    if (uid == null) return null;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final libDir = Directory('${docs.path}/warda_cloud_library/$expectedScope');
+      if (!await libDir.exists()) {
+        await libDir.create(recursive: true);
+      }
+      for (final ext in const ['png', 'jpg']) {
+        final existing = File('${libDir.path}/elem_${elem.id}.$ext');
+        if (await existing.exists() && await existing.length() > 0) {
+          return existing.path;
+        }
+      }
+
+      final docRef = _libraryCol(uid).doc('img_${elem.id}');
+      final payloadSnap = await docRef.collection('payload').doc('bin').get();
+      Uint8List? bytes;
+      String ext = 'png';
+      if (payloadSnap.exists && payloadSnap.data() != null) {
+        final pd = payloadSnap.data()!;
+        ext = ((pd['ext'] as String?) ?? 'png') == 'jpg' ? 'jpg' : 'png';
+        bytes = await _readBinaryDoc(payloadSnap.reference, pd);
+      } else {
+        final parentSnap = await docRef.get();
+        if (parentSnap.exists && parentSnap.data() != null) {
+          final d = parentSnap.data()!;
+          ext = ((d['ext'] as String?) ?? 'png') == 'jpg' ? 'jpg' : 'png';
+          bytes = await _readBinaryDoc(docRef, d);
+        }
+      }
+      if (bytes == null || bytes.isEmpty) return null;
+      final target = File('${libDir.path}/elem_${elem.id}.$ext');
+      final tmp = File('${target.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+      return target.path;
+    } catch (e) {
+      debugPrint('AccountDataCloudSync: downloadCustomElementOnDemand error: $e');
+      return null;
+    }
+  }
+
+  /// Downloads ONE canvas favorite's images on demand when the user taps to insert it.
+  static Future<FavoriteCanvasItem?> downloadCanvasFavoriteOnDemand(
+    FavoriteCanvasItem fav, {
+    required String expectedScope,
+  }) async {
+    final uid = _activeUid;
+    if (uid == null) return null;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final libDir = Directory('${docs.path}/warda_cloud_library/$expectedScope');
+      if (!await libDir.exists()) {
+        await libDir.create(recursive: true);
+      }
+      final docRef = _libraryCol(uid).doc('fav_${fav.id}');
+      final hydratedLayers = <EditorLayer>[];
+
+      for (final layer in fav.layers) {
+        final imgToken = layer.imagePath;
+        if (layer.type == LayerType.image &&
+            imgToken != null &&
+            imgToken.startsWith('cloud://fav_img/')) {
+          final imgKey = imgToken.substring('cloud://fav_img/'.length);
+          String? localPath;
+          for (final ext in const ['png', 'jpg']) {
+            final existing =
+                File('${libDir.path}/fav_${fav.id}_$imgKey.$ext');
+            if (await existing.exists() && await existing.length() > 0) {
+              localPath = existing.path;
+              break;
+            }
+          }
+          if (localPath == null) {
+            final imgDoc =
+                await docRef.collection('images').doc(imgKey).get();
+            if (imgDoc.exists && imgDoc.data() != null) {
+              final imgData = imgDoc.data()!;
+              final ext = ((imgData['ext'] as String?) ?? 'png') == 'jpg'
+                  ? 'jpg'
+                  : 'png';
+              final bytes = await _readBinaryDoc(imgDoc.reference, imgData);
+              if (bytes != null && bytes.isNotEmpty) {
+                final target =
+                    File('${libDir.path}/fav_${fav.id}_$imgKey.$ext');
+                final tmp = File('${target.path}.tmp');
+                await tmp.writeAsBytes(bytes, flush: true);
+                await tmp.rename(target.path);
+                localPath = target.path;
+              }
+            }
+          }
+          hydratedLayers.add(
+            localPath != null
+                ? layer.copyWith(
+                    imagePath: localPath,
+                    fullResImagePath: localPath,
+                  )
+                : layer,
+          );
+        } else {
+          hydratedLayers.add(layer);
+        }
+      }
+      return fav.copyWith(layers: hydratedLayers);
+    } catch (e) {
+      debugPrint(
+          'AccountDataCloudSync: downloadCanvasFavoriteOnDemand error: $e');
+      return null;
     }
   }
 
@@ -553,19 +731,31 @@ class AccountDataCloudSync {
         if (localElemIds.contains(id)) continue;
         try {
           final ext = ((data['ext'] as String?) ?? 'png') == 'jpg' ? 'jpg' : 'png';
-          final target = File('${libDir.path}/elem_$id.$ext');
-          if (!await target.exists() || await target.length() == 0) {
-            final bytes = await _readBinaryDoc(doc.reference, data);
-            if (bytes == null || bytes.isEmpty) continue;
-            final tmp = File('${target.path}.tmp');
-            await tmp.writeAsBytes(bytes, flush: true);
-            await tmp.rename(target.path);
+          // Check if full-res already cached locally; otherwise save ONLY tiny ~4 KB preview thumb!
+          final cachedFull = File('${libDir.path}/elem_$id.$ext');
+          String filePath = 'cloud://elem/$id';
+          if (await cachedFull.exists() && await cachedFull.length() > 0) {
+            filePath = cachedFull.path;
           }
+
+          String? previewPath;
+          final thumbB64 = data['thumbB64'] as String?;
+          if (thumbB64 != null && thumbB64.isNotEmpty) {
+            final tExt =
+                ((data['thumbExt'] as String?) ?? 'png') == 'jpg' ? 'jpg' : 'png';
+            final thumbFile = File('${libDir.path}/thumb_elem_$id.$tExt');
+            if (!await thumbFile.exists()) {
+              await thumbFile.writeAsBytes(base64Decode(thumbB64), flush: true);
+            }
+            previewPath = thumbFile.path;
+          }
+
           restoredElements.add(
             CustomElementAsset(
               id: id,
               name: (data['name'] as String?) ?? 'Element',
-              filePath: target.path,
+              filePath: filePath,
+              previewPath: previewPath,
               pixelW: (data['pixelW'] as num?)?.toInt() ?? 500,
               pixelH: (data['pixelH'] as num?)?.toInt() ?? 500,
               aspectRatio: (data['aspectRatio'] as num?)?.toDouble() ?? 1.0,
@@ -586,28 +776,17 @@ class AccountDataCloudSync {
           final layers = <EditorLayer>[];
           for (final item in rawList.whereType<Map>()) {
             final j = Map<String, dynamic>.from(item);
+            // Lazy mode: if already cached on disk use it, otherwise keep `cloud://fav_img/...`
+            // so ZERO heavy images download until the user actually taps this favorite!
             final imgToken = j['imagePath'] as String?;
             if (imgToken != null && imgToken.startsWith('cloud://fav_img/')) {
               final imgKey = imgToken.substring('cloud://fav_img/'.length);
-              final imgDoc =
-                  await doc.reference.collection('images').doc(imgKey).get();
-              if (imgDoc.exists && imgDoc.data() != null) {
-                final imgData = imgDoc.data()!;
-                final ext = ((imgData['ext'] as String?) ?? 'png') == 'jpg'
-                    ? 'jpg'
-                    : 'png';
-                final target = File('${libDir.path}/fav_${id}_$imgKey.$ext');
-                if (!await target.exists() || await target.length() == 0) {
-                  final bytes = await _readBinaryDoc(imgDoc.reference, imgData);
-                  if (bytes != null && bytes.isNotEmpty) {
-                    final tmp = File('${target.path}.tmp');
-                    await tmp.writeAsBytes(bytes, flush: true);
-                    await tmp.rename(target.path);
-                  }
-                }
-                if (await target.exists()) {
-                  j['imagePath'] = target.path;
-                  j['fullResImagePath'] = target.path;
+              for (final ext in const ['png', 'jpg']) {
+                final cached = File('${libDir.path}/fav_${id}_$imgKey.$ext');
+                if (await cached.exists() && await cached.length() > 0) {
+                  j['imagePath'] = cached.path;
+                  j['fullResImagePath'] = cached.path;
+                  break;
                 }
               }
             }
@@ -639,16 +818,16 @@ class AccountDataCloudSync {
           );
     }
 
-    // Upload any local elements/favorites not yet in cloud
+    // Upload any local (non-cloud-pending) elements/favorites not yet in cloud
     for (final le in localState.elements) {
       if (!isStillValid()) return;
-      if (!cloudDocIds.contains('img_${le.id}')) {
+      if (!le.isCloudPending && !cloudDocIds.contains('img_${le.id}')) {
         await _uploadCustomElement(uid, le);
       }
     }
     for (final lf in localState.favorites) {
       if (!isStillValid()) return;
-      if (!cloudDocIds.contains('fav_${lf.id}')) {
+      if (!lf.isCloudPending && !cloudDocIds.contains('fav_${lf.id}')) {
         await _uploadCanvasFavorite(uid, lf);
       }
     }
@@ -721,12 +900,47 @@ class AccountDataCloudSync {
       for (final c in chunks.docs) {
         await c.reference.delete();
       }
+      final payloads = await docRef.collection('payload').get();
+      for (final p in payloads.docs) {
+        await _deleteDocWithChunks(p.reference);
+      }
       final images = await docRef.collection('images').get();
       for (final im in images.docs) {
         await _deleteDocWithChunks(im.reference);
       }
       await docRef.delete();
     } catch (_) {}
+  }
+
+  /// Generates a tiny <= 160px preview thumbnail (~4-8 KB) so users see every
+  /// custom element immediately on login without downloading full-res images!
+  static Future<({String ext, Uint8List bytes})?> _makeTinyPreviewThumb(
+      File file) async {
+    try {
+      final raw = await file.readAsBytes();
+      if (raw.isEmpty) return null;
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return null;
+      final oriented = img.bakeOrientation(decoded);
+      const int maxThumb = 160;
+      final resized = (oriented.width > maxThumb || oriented.height > maxThumb)
+          ? (oriented.width >= oriented.height
+              ? img.copyResize(oriented, width: maxThumb)
+              : img.copyResize(oriented, height: maxThumb))
+          : oriented;
+      if (resized.hasAlpha) {
+        return (
+          ext: 'png',
+          bytes: Uint8List.fromList(img.encodePng(resized, level: 7)),
+        );
+      }
+      return (
+        ext: 'jpg',
+        bytes: Uint8List.fromList(img.encodeJpg(resized, quality: 72)),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<({String ext, Uint8List bytes})?> _compressImageForCloud(

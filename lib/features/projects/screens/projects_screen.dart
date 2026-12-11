@@ -7,8 +7,6 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/widgets/account_cloud_widgets.dart';
-import '../../editor/providers/editor_provider.dart';
-import '../../editor/screens/editor_screen.dart';
 import '../models/project_model.dart';
 import '../providers/projects_provider.dart';
 import '../services/cloud_sync_service.dart';
@@ -160,13 +158,11 @@ class ProjectsScreen extends ConsumerWidget {
                         itemCount: projects.length,
                         itemBuilder: (_, idx) {
                           final p = projects[idx];
+                          final isCloudLazy =
+                              CloudSyncService.hasPendingCloudAssets(p);
                           return GestureDetector(
                             onTap: () {
-                              ref.read(editorProvider.notifier).openProject(p);
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const EditorScreen()),
-                              );
+                              openProjectWithCloudHydration(context, ref, p);
                             },
                             child: Container(
                               decoration: BoxDecoration(
@@ -241,8 +237,9 @@ class ProjectsScreen extends ConsumerWidget {
                                           ),
                                         ),
                                         if (auth.isSignedIn &&
-                                            sync.syncedProjectIds
-                                                .contains(p.id))
+                                            (sync.syncedProjectIds
+                                                    .contains(p.id) ||
+                                                isCloudLazy))
                                           Positioned(
                                             top: 8,
                                             right: 8,
@@ -253,10 +250,15 @@ class ProjectsScreen extends ConsumerWidget {
                                                     .withValues(alpha: 0.55),
                                                 shape: BoxShape.circle,
                                               ),
-                                              child: const Icon(
-                                                Icons.cloud_done_rounded,
+                                              child: Icon(
+                                                isCloudLazy
+                                                    ? Icons
+                                                        .cloud_download_outlined
+                                                    : Icons.cloud_done_rounded,
                                                 size: 13,
-                                                color: Color(0xFF34D399),
+                                                color: isCloudLazy
+                                                    ? const Color(0xFF38BDF8)
+                                                    : const Color(0xFF34D399),
                                               ),
                                             ),
                                           ),

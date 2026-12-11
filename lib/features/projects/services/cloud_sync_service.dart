@@ -140,7 +140,11 @@ class CloudSyncService {
     );
   }
 
-  /// Downloads all cloud projects for [uid] and returns them with hydrated local assets.
+  /// Downloads all cloud projects for [uid] in ULTRA-LIGHTWEIGHT LAZY mode:
+  /// Fetches ONLY metadata + tiny JPEG thumbnail (~25 KB) so the user sees EVERY
+  /// project immediately without burning mobile data! Heavy layer/page photos stay
+  /// as `cloud://asset/...` tokens and download ONCE on-demand when the user opens
+  /// that specific project.
   static Future<List<ProjectModel>> fetchCloudProjects({
     required String uid,
     Map<String, ProjectModel> localById = const {},
@@ -157,8 +161,7 @@ class CloudSyncService {
                 ?.millisecondsSinceEpoch ??
             0;
 
-        // Skip re-downloading heavy assets if local copy is already same or newer
-        // and still has its thumbnail on disk!
+        // Skip if local copy is already same or newer and has its thumbnail on disk
         final local = localById[id];
         if (local != null &&
             local.updatedAt.millisecondsSinceEpoch >= cloudUpdatedMs - 1500) {
@@ -173,6 +176,7 @@ class CloudSyncService {
           uid: uid,
           projectId: id,
           data: data,
+          downloadHeavyAssets: false,
         );
         if (project != null) {
           results.add(project);
@@ -183,6 +187,84 @@ class CloudSyncService {
     }
 
     return results;
+  }
+
+  /// Fast O(1) check whether a project still has any lazy `cloud://asset/...` images
+  /// waiting to be downloaded on first open.
+  static bool hasPendingCloudAssets(ProjectModel project) {
+    try {
+      return jsonEncode(project.documentJson).contains(_cloudPrefix);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Downloads ONLY the referenced `cloud://asset/...` images for THIS single [project]
+  /// on demand when the user opens it, caching them permanently on disk for offline use!
+  static Future<ProjectModel> hydrateProjectAssetsOnDemand({
+    required String uid,
+    required ProjectModel project,
+  }) async {
+    if (!hasPendingCloudAssets(project)) return project;
+
+    final assetsDir = await _localAssetsDir(uid, project.id);
+    final assetsCol = _projectsCol(uid).doc(project.id).collection('assets');
+    final assetPathCache = <String, String?>{};
+
+    Future<String?> downloadAssetIfNeeded(String assetId) async {
+      if (assetPathCache.containsKey(assetId)) return assetPathCache[assetId];
+
+      for (final ext in const ['png', 'jpg']) {
+        final existing = File('${assetsDir.path}/$assetId.$ext');
+        if (await existing.exists() && await existing.length() > 0) {
+          assetPathCache[assetId] = existing.path;
+          return existing.path;
+        }
+      }
+
+      final snap = await assetsCol.doc(assetId).get();
+      if (!snap.exists || snap.data() == null) {
+        assetPathCache[assetId] = null;
+        return null;
+      }
+      final ad = snap.data()!;
+      final ext = ((ad['ext'] as String?) ?? 'jpg') == 'png' ? 'png' : 'jpg';
+      final chunkCount = (ad['chunkCount'] as num?)?.toInt() ?? 1;
+
+      String b64;
+      if (chunkCount <= 1) {
+        b64 = (ad['data'] as String?) ?? '';
+      } else {
+        final chunksSnap = await assetsCol
+            .doc(assetId)
+            .collection('chunks')
+            .orderBy('index')
+            .get();
+        final sb = StringBuffer();
+        for (final c in chunksSnap.docs) {
+          sb.write((c.data()['data'] as String?) ?? '');
+        }
+        b64 = sb.toString();
+      }
+      if (b64.isEmpty) {
+        assetPathCache[assetId] = null;
+        return null;
+      }
+
+      final bytes = base64Decode(b64);
+      final target = File('${assetsDir.path}/$assetId.$ext');
+      final tmp = File('${target.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+
+      assetPathCache[assetId] = target.path;
+      return target.path;
+    }
+
+    final clonedDoc =
+        jsonDecode(jsonEncode(project.documentJson)) as Map<String, dynamic>;
+    await _rewritePathsForDownload(clonedDoc, downloadAssetIfNeeded);
+    return project.copyWith(documentJson: clonedDoc);
   }
 
   /// Deletes a project and its asset sub-documents from Firestore.
@@ -227,6 +309,7 @@ class CloudSyncService {
     required String uid,
     required String projectId,
     required Map<String, dynamic> data,
+    bool downloadHeavyAssets = false,
   }) async {
     final assetsDir = await _localAssetsDir(uid, projectId);
     final assetsCol = _projectsCol(uid).doc(projectId).collection('assets');
@@ -283,6 +366,7 @@ class CloudSyncService {
       return target.path;
     }
 
+    // Always fetch the tiny JPEG thumbnail (~25 KB) so project cards render immediately!
     String? thumbPath;
     final thumbAssetId = data['thumbnailAssetId'] as String?;
     if (thumbAssetId != null && thumbAssetId.isNotEmpty) {
@@ -295,7 +379,13 @@ class CloudSyncService {
       documentJson = Map<String, dynamic>.from(
         jsonDecode(docStr) as Map,
       );
-      await _rewritePathsForDownload(documentJson, downloadAssetIfNeeded);
+      if (downloadHeavyAssets) {
+        await _rewritePathsForDownload(documentJson, downloadAssetIfNeeded);
+      } else {
+        // Zero-network local cache check: swap any already-cached assets immediately,
+        // leaving un-cached ones as `cloud://asset/...` for lazy on-demand download!
+        await _rewriteAlreadyCachedPaths(documentJson, assetsDir);
+      }
     }
 
     final updatedMs = (data['updatedAtMs'] as num?)?.toInt();
@@ -337,6 +427,39 @@ class CloudSyncService {
       for (final item in node) {
         if (item is Map || item is List) {
           await _rewritePathsForUpload(item, uploader);
+        }
+      }
+    }
+  }
+
+  /// Zero-network check: resolves any `cloud://asset/...` that is ALREADY cached locally.
+  static Future<void> _rewriteAlreadyCachedPaths(
+    dynamic node,
+    Directory assetsDir,
+  ) async {
+    if (node is Map<String, dynamic>) {
+      final keys = node.keys.toList();
+      for (final k in keys) {
+        final v = node[k];
+        if (_imagePathKeys.contains(k) &&
+            v is String &&
+            v.startsWith(_cloudPrefix)) {
+          final assetId = v.substring(_cloudPrefix.length);
+          for (final ext in const ['png', 'jpg']) {
+            final existing = File('${assetsDir.path}/$assetId.$ext');
+            if (await existing.exists() && await existing.length() > 0) {
+              node[k] = existing.path;
+              break;
+            }
+          }
+        } else if (v is Map || v is List) {
+          await _rewriteAlreadyCachedPaths(v, assetsDir);
+        }
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        if (item is Map || item is List) {
+          await _rewriteAlreadyCachedPaths(item, assetsDir);
         }
       }
     }

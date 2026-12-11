@@ -17,6 +17,7 @@ class CustomElementAsset {
   final String id;
   final String name;
   final String filePath;
+  final String? previewPath;
   final int pixelW;
   final int pixelH;
   final double aspectRatio;
@@ -27,6 +28,7 @@ class CustomElementAsset {
     required this.id,
     required this.name,
     required this.filePath,
+    this.previewPath,
     required this.pixelW,
     required this.pixelH,
     required this.aspectRatio,
@@ -34,11 +36,31 @@ class CustomElementAsset {
     required this.createdAt,
   });
 
+  bool get isCloudPending =>
+      filePath.startsWith('cloud://elem/') || !File(filePath).existsSync();
+
+  String get displayImagePath =>
+      !isCloudPending ? filePath : (previewPath ?? filePath);
+
+  CustomElementAsset copyWith({String? filePath, String? previewPath}) =>
+      CustomElementAsset(
+        id: id,
+        name: name,
+        filePath: filePath ?? this.filePath,
+        previewPath: previewPath ?? this.previewPath,
+        pixelW: pixelW,
+        pixelH: pixelH,
+        aspectRatio: aspectRatio,
+        category: category,
+        createdAt: createdAt,
+      );
+
   Map<String, dynamic> toJson() => {
         'kind': 'image',
         'id': id,
         'name': name,
         'filePath': filePath,
+        if (previewPath != null) 'previewPath': previewPath,
         'pixelW': pixelW,
         'pixelH': pixelH,
         'aspectRatio': aspectRatio,
@@ -51,6 +73,7 @@ class CustomElementAsset {
         id: j['id'] as String,
         name: j['name'] as String? ?? 'Element',
         filePath: j['filePath'] as String,
+        previewPath: j['previewPath'] as String?,
         pixelW: (j['pixelW'] as num?)?.toInt() ?? 500,
         pixelH: (j['pixelH'] as num?)?.toInt() ?? 500,
         aspectRatio: (j['aspectRatio'] as num?)?.toDouble() ?? 1.0,
@@ -108,6 +131,20 @@ class FavoriteCanvasItem {
     required this.layers,
     required this.createdAt,
   });
+
+  bool get isCloudPending => layers.any((l) =>
+      l.type == LayerType.image &&
+      l.imagePath != null &&
+      l.imagePath!.startsWith('cloud://fav_img/'));
+
+  FavoriteCanvasItem copyWith({List<EditorLayer>? layers}) =>
+      FavoriteCanvasItem(
+        id: id,
+        name: name,
+        category: category,
+        layers: layers ?? this.layers,
+        createdAt: createdAt,
+      );
 
   Map<String, dynamic> toJson() => {
         'kind': 'favorite',
@@ -237,7 +274,8 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
         final kind = j['kind'] as String?;
         if (kind == 'image') {
           final item = CustomElementAsset.fromJson(j);
-          if (File(item.filePath).existsSync()) {
+          if (item.filePath.startsWith('cloud://elem/') ||
+              File(item.filePath).existsSync()) {
             loadedElements.add(item);
           }
         } else if (kind == 'text') {
@@ -245,10 +283,10 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
         } else if (kind == 'favorite') {
           final fav = FavoriteCanvasItem.fromJson(j);
           if (fav.layers.isNotEmpty) {
-            // Keep if non-image or image file still exists
             final allValid = fav.layers.every((l) =>
                 l.type != LayerType.image ||
                 l.imagePath == null ||
+                l.imagePath!.startsWith('cloud://fav_img/') ||
                 File(l.imagePath!).existsSync());
             if (allValid) {
               loadedFavorites.add(fav);
@@ -562,7 +600,9 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
     final elemIds = {for (final e in nextElements) e.id};
     bool elemChanged = false;
     for (final ce in cloudElements) {
-      if (elemIds.add(ce.id) && File(ce.filePath).existsSync()) {
+      if (elemIds.add(ce.id) &&
+          (ce.filePath.startsWith('cloud://elem/') ||
+              File(ce.filePath).existsSync())) {
         await box?.put('$expectedScope::img_${ce.id}', jsonEncode(ce.toJson()));
         nextElements.add(ce);
         elemChanged = true;
@@ -594,6 +634,48 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
         customTemplates: nextTemplates,
       );
     }
+  }
+
+  /// Downloads a cloud custom element's full-res image ONCE on demand when the user taps to insert it!
+  Future<CustomElementAsset?> ensureElementReady(CustomElementAsset el) async {
+    if (!el.isCloudPending) return el;
+    final sc = _scope;
+    final localPath = await AccountDataCloudSync.downloadCustomElementOnDemand(
+      el,
+      expectedScope: sc,
+    );
+    if (localPath == null) return null;
+    final updated = el.copyWith(filePath: localPath);
+    await _box?.put('$sc::img_${updated.id}', jsonEncode(updated.toJson()));
+    if (mounted && _scope == sc) {
+      state = state.copyWith(
+        elements: [
+          for (final e in state.elements) e.id == updated.id ? updated : e,
+        ],
+      );
+    }
+    return updated;
+  }
+
+  /// Downloads a cloud canvas favorite's images ONCE on demand when the user taps to insert it!
+  Future<FavoriteCanvasItem?> ensureFavoriteReady(
+      FavoriteCanvasItem fav) async {
+    if (!fav.isCloudPending) return fav;
+    final sc = _scope;
+    final hydrated = await AccountDataCloudSync.downloadCanvasFavoriteOnDemand(
+      fav,
+      expectedScope: sc,
+    );
+    if (hydrated == null) return null;
+    await _box?.put('$sc::fav_${hydrated.id}', jsonEncode(hydrated.toJson()));
+    if (mounted && _scope == sc) {
+      state = state.copyWith(
+        favorites: [
+          for (final f in state.favorites) f.id == hydrated.id ? hydrated : f,
+        ],
+      );
+    }
+    return hydrated;
   }
 }
 

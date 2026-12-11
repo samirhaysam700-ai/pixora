@@ -1063,9 +1063,16 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
         ? _sampleCtrl.text.trim()
         : (s.isAr ? 'خطك المستورد • ${cf.displayName}' : cf.displayName);
     return GestureDetector(
-      onTap: () {
+      onTap: () async {
+        if (cf.isCloudPending) {
+          final ok =
+              await ref.read(customFontsProvider.notifier).ensureFontLoaded(cf);
+          if (!ok || !mounted) return;
+        }
         ref.read(recentUsedFontsProvider.notifier).recordUsed(cf.familyName);
-        setState(() => _selectedFamily = cf.familyName);
+        if (mounted) {
+          setState(() => _selectedFamily = cf.familyName);
+        }
         widget.onSelectFont(cf.familyName);
       },
       child: Container(
@@ -1137,15 +1144,22 @@ class _CanvaFontLibraryViewState extends ConsumerState<_CanvaFontLibraryView> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    color: (cf.isCloudPending
+                            ? const Color(0xFF0EA5E9)
+                            : const Color(0xFF10B981))
+                        .withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
-                    s.isAr ? 'خطي • بدون نت' : 'Imported',
-                    style: const TextStyle(
+                    cf.isCloudPending
+                        ? (s.isAr ? 'سحابي ☁️' : 'Cloud ☁️')
+                        : (s.isAr ? 'خطي • بدون نت' : 'Imported'),
+                    style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF10B981),
+                      color: cf.isCloudPending
+                          ? const Color(0xFF0EA5E9)
+                          : const Color(0xFF10B981),
                     ),
                   ),
                 ),

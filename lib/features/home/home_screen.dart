@@ -678,11 +678,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       final p = projects[idx];
                       return GestureDetector(
                         onTap: () {
-                          ref.read(editorProvider.notifier).openProject(p);
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const EditorScreen()),
-                          );
+                          openProjectWithCloudHydration(context, ref, p);
                         },
                         child: SizedBox(
                           width: 144,
@@ -1044,11 +1040,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget _searchProjectTile(ProjectModel p, bool isDark) {
     return GestureDetector(
       onTap: () {
-        ref.read(editorProvider.notifier).openProject(p);
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const EditorScreen()),
-        );
+        openProjectWithCloudHydration(context, ref, p);
       },
       child: Container(
         padding: const EdgeInsets.all(10),

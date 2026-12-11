@@ -698,13 +698,16 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                       clipBehavior: Clip.none,
                       children: [
                         GestureDetector(
-                          onTap: () {
+                          onTap: () async {
+                            final ready =
+                                await assetsNotifier.ensureElementReady(el);
+                            if (ready == null) return;
                             notifier.addImageLayer(
-                              el.filePath,
-                              fullResPath: el.filePath,
-                              pixelW: el.pixelW,
-                              pixelH: el.pixelH,
-                              aspectRatio: el.aspectRatio,
+                              ready.filePath,
+                              fullResPath: ready.filePath,
+                              pixelW: ready.pixelW,
+                              pixelH: ready.pixelH,
+                              aspectRatio: ready.aspectRatio,
                             );
                           },
                           child: Container(
@@ -714,15 +717,47 @@ class _StickersShapesPanelState extends ConsumerState<StickersShapesPanel> {
                             decoration: BoxDecoration(
                               color: AppColors.chipFill(isDark),
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: AppColors.borderSubtle(isDark)),
+                              border: Border.all(
+                                  color: AppColors.borderSubtle(isDark)),
                             ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(9),
-                              child: Image.file(
-                                File(el.filePath),
-                                fit: BoxFit.contain,
-                                cacheWidth: 160,
-                              ),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: File(el.displayImagePath).existsSync()
+                                      ? Image.file(
+                                          File(el.displayImagePath),
+                                          fit: BoxFit.contain,
+                                          cacheWidth: 160,
+                                        )
+                                      : const Center(
+                                          child: Icon(
+                                            Icons.cloud_download_outlined,
+                                            size: 24,
+                                            color: AppColors.primaryViolet,
+                                          ),
+                                        ),
+                                ),
+                                if (el.isCloudPending)
+                                  Positioned(
+                                    bottom: 1,
+                                    left: 1,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(2.5),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.6),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.cloud_download_outlined,
+                                        size: 11,
+                                        color: Color(0xFF38BDF8),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
