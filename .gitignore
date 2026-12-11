@@ -14,7 +14,8 @@ android/app/release/
 *.iws
 .idea/
 
-# Permanent release signing keys (never commit!)
+# Permanent release signing keys & Firebase config (injected via GitHub Secrets!)
 android/key.properties
 android/app/*.jks
 android/app/*.keystore
+android/app/google-services.json

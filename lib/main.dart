@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'app.dart';
+import 'core/services/firebase_bootstrap.dart';
 import 'features/editor/providers/custom_fonts_provider.dart';
 import 'features/editor/services/google_fonts_library_service.dart';
 import 'features/pinterest/services/picsart_service.dart';
@@ -21,6 +22,9 @@ Future<void> main() async {
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
   ));
+
+  // Initialize Firebase safely (falls back cleanly to offline mode if unconfigured)
+  await FirebaseBootstrap.initializeSafely();
 
   // Initialize Hive & crash-safe two-phase atomic project storage
   await Hive.initFlutter();

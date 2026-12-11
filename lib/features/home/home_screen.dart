@@ -10,6 +10,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_helper.dart';
 import '../../shared/widgets/update_notice_widgets.dart';
+import '../auth/widgets/account_cloud_widgets.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
 import '../editor/providers/editor_provider.dart';
 import '../editor/screens/cutout_studio_screen.dart';
@@ -454,6 +455,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                               color: AppColors.textPrimary(isDark),
                             ),
                           ),
+                          const SizedBox(width: 4),
+                          const HomeAccountAvatarButton(),
                         ],
                       ),
                       const SizedBox(height: 8),

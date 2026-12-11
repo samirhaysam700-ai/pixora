@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../shared/widgets/glass_panel.dart';
 import '../../shared/widgets/pixora_logo.dart';
 import '../../shared/widgets/update_notice_widgets.dart';
+import '../auth/widgets/account_cloud_widgets.dart';
 import '../filters/providers/custom_filters_provider.dart';
 import '../projects/providers/projects_provider.dart';
 
@@ -53,6 +54,10 @@ class ProfileScreen extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 18),
+
+            // Google / Gmail Account & Firebase Cloud Sync Card
+            const AccountCloudCard(),
+            const SizedBox(height: 16),
 
             // Quick stats
             Row(

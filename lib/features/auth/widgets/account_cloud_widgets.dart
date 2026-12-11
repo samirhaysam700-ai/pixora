@@ -1,0 +1,604 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/l10n/app_strings.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../projects/providers/projects_provider.dart';
+import '../../projects/services/cloud_sync_service.dart';
+import '../providers/auth_provider.dart';
+
+/// Opens a sleek Royal-Violet bottom sheet for Gmail Sign-In & Cloud Backup status.
+void showAccountCloudSheet(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => const _AccountCloudBottomSheet(),
+  );
+}
+
+class _AccountCloudBottomSheet extends ConsumerWidget {
+  const _AccountCloudBottomSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.cardSurface(isDark),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(top: BorderSide(color: AppColors.borderSubtle(isDark))),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        18,
+        12,
+        18,
+        20 + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: AppColors.borderSubtle(isDark),
+              borderRadius: BorderRadius.circular(99),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const AccountCloudCard(compact: false),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact circular Google Avatar / Cloud Account button for the Home header.
+class HomeAccountAvatarButton extends ConsumerWidget {
+  const HomeAccountAvatarButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authProvider);
+    final sync = ref.watch(cloudSyncProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final s = AppStrings.of(context);
+
+    return GestureDetector(
+      onTap: () => showAccountCloudSheet(context),
+      child: Tooltip(
+        message: auth.isSignedIn
+            ? auth.email
+            : (s.isAr ? 'تسجيل الدخول بـ Gmail' : 'Sign in with Google'),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: auth.isSignedIn ? null : AppColors.primaryGradient,
+                color: auth.isSignedIn
+                    ? AppColors.primaryViolet.withValues(alpha: 0.16)
+                    : null,
+                border: Border.all(
+                  color: auth.isSignedIn
+                      ? AppColors.primaryViolet
+                      : Colors.white.withValues(alpha: isDark ? 0.25 : 0.7),
+                  width: 1.8,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: auth.isSignedIn && auth.photoUrl != null
+                  ? Image.network(
+                      auth.photoUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Center(
+                        child: Text(
+                          auth.displayName.isNotEmpty
+                              ? auth.displayName[0].toUpperCase()
+                              : 'W',
+                          style: const TextStyle(
+                            color: AppColors.primaryViolet,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    )
+                  : Icon(
+                      auth.isSignedIn
+                          ? Icons.person_rounded
+                          : Icons.cloud_outlined,
+                      size: 18,
+                      color: auth.isSignedIn
+                          ? AppColors.primaryViolet
+                          : Colors.white,
+                    ),
+            ),
+            if (auth.isSignedIn)
+              Positioned(
+                right: -1,
+                bottom: -1,
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: sync.isSyncing
+                        ? AppColors.primaryViolet
+                        : const Color(0xFF10B981),
+                    border: Border.all(
+                      color: AppColors.cardSurface(isDark),
+                      width: 1.6,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full Account & Firebase Cloud Sync card used in ProfileScreen and the Home sheet.
+class AccountCloudCard extends ConsumerWidget {
+  final bool compact;
+
+  const AccountCloudCard({super.key, this.compact = false});
+
+  String _formatLastSync(DateTime? dt, bool isAr) {
+    if (dt == null) {
+      return isAr ? 'لم تتم المزامنة بعد' : 'Not synced yet';
+    }
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 45) {
+      return isAr ? 'تمت المزامنة الآن ✓' : 'Synced just now ✓';
+    }
+    if (diff.inMinutes < 60) {
+      return isAr
+          ? 'آخر مزامنة منذ ${diff.inMinutes} د ✓'
+          : 'Synced ${diff.inMinutes}m ago ✓';
+    }
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return isAr ? 'آخر مزامنة $hh:$mm ✓' : 'Last sync $hh:$mm ✓';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final auth = ref.watch(authProvider);
+    final authNotifier = ref.read(authProvider.notifier);
+    final sync = ref.watch(cloudSyncProvider);
+    final syncNotifier = ref.read(cloudSyncProvider.notifier);
+    final totalProjects = ref.watch(projectsProvider).length;
+
+    if (!auth.isSignedIn) {
+      return Container(
+        width: double.infinity,
+        padding: EdgeInsets.all(compact ? 14 : 18),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: isDark
+                ? const [Color(0xFF231942), Color(0xFF1A162D)]
+                : const [Color(0xFFF5F0FF), Color(0xFFFDF2F8)],
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: AppColors.primaryViolet.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.cloud_done_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.isAr
+                            ? 'احفظ مشاريعك سحابياً'
+                            : 'Cloud Backup & Sync',
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        s.isAr
+                            ? 'سجّل دخولك بـ Gmail لمزامنة تصاميمك تلقائياً واستعادتها على أي جهاز'
+                            : 'Sign in with Gmail to auto-save and restore designs across devices',
+                        style: TextStyle(
+                          fontSize: 11.8,
+                          color: AppColors.textMuted(isDark),
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (auth.error != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  auth.error!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            if (!auth.isFirebaseReady) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  s.isAr
+                      ? 'في انتظار ربط ملف Firebase (google-services.json) لتفعيل الدخول السحابي.'
+                      : 'Waiting for Firebase google-services.json to activate cloud sign-in.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: isDark ? Colors.amber[200] : Colors.amber[900],
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton(
+                onPressed: auth.isLoading
+                    ? null
+                    : () async {
+                        final ok =
+                            await authNotifier.signInWithGoogle(isAr: s.isAr);
+                        if (ok && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                s.isAr
+                                    ? 'أهلاً بك! جاري مزامنة مشاريعك سحابياً ☁️'
+                                    : 'Welcome! Syncing your projects to the cloud ☁️',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor:
+                      isDark ? Colors.white : const Color(0xFF1F1F24),
+                  foregroundColor: isDark ? Colors.black87 : Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: auth.isLoading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.3),
+                      )
+                    : Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 22,
+                            height: 22,
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: const Text(
+                              'G',
+                              style: TextStyle(
+                                color: Color(0xFF4285F4),
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            s.isAr
+                                ? 'تسجيل الدخول بحساب Gmail'
+                                : 'Continue with Google',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // ---- SIGNED-IN USER CARD ----
+    final syncedCount = sync.syncedProjectIds.length;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(compact ? 14 : 18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF231942), Color(0xFF1A162D)]
+              : const [Color(0xFFF5F0FF), Color(0xFFFDF2F8)],
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppColors.primaryViolet.withValues(alpha: 0.30),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: AppColors.primaryViolet.withValues(alpha: 0.2),
+                backgroundImage:
+                    auth.photoUrl != null ? NetworkImage(auth.photoUrl!) : null,
+                child: auth.photoUrl == null
+                    ? Text(
+                        auth.displayName.isNotEmpty
+                            ? auth.displayName[0].toUpperCase()
+                            : 'W',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 18,
+                          color: AppColors.primaryViolet,
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      auth.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      auth.email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textMuted(isDark),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: sync.isSyncing
+                      ? AppColors.primaryViolet.withValues(alpha: 0.14)
+                      : const Color(0xFF10B981).withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (sync.isSyncing)
+                      const SizedBox(
+                        width: 11,
+                        height: 11,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      const Icon(
+                        Icons.cloud_done_rounded,
+                        size: 13,
+                        color: Color(0xFF10B981),
+                      ),
+                    const SizedBox(width: 4),
+                    Text(
+                      sync.isSyncing
+                          ? (s.isAr ? 'مزامنة...' : 'Syncing...')
+                          : (s.isAr ? 'متصل' : 'Synced'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: sync.isSyncing
+                            ? AppColors.primaryViolet
+                            : const Color(0xFF10B981),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: AppColors.cardSurface(isDark).withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: AppColors.borderSubtle(isDark)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.backup_rounded,
+                  size: 17,
+                  color: AppColors.primaryViolet,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    sync.isSyncing
+                        ? (s.isAr
+                            ? 'جاري رفع ومزامنة التصاميم مع Firebase...'
+                            : 'Syncing your designs with Firebase...')
+                        : '${_formatLastSync(sync.lastSyncedAt, s.isAr)} • '
+                            '${s.isAr ? '$syncedCount/$totalProjects مشروع' : '$syncedCount/$totalProjects projects'}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary(isDark),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (sync.error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              s.isAr
+                  ? 'ملاحظة المزامنة: تأكد من تفعيل Cloud Firestore وقواعد الأمان.'
+                  : 'Sync notice: verify Firestore is enabled and accessible.',
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.danger,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: sync.isSyncing
+                      ? null
+                      : () async {
+                          final ok = await syncNotifier.syncAllNow();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  ok
+                                      ? (s.isAr
+                                          ? 'تمت مزامنة جميع مشاريعك بنجاح ✓'
+                                          : 'All projects synced to cloud ✓')
+                                      : (s.isAr
+                                          ? 'تعذّرت المزامنة، تحقق من الاتصال وإعداد Firestore.'
+                                          : 'Sync failed, check internet & Firestore rules.'),
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primaryViolet,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.sync_rounded, size: 17),
+                  label: Text(
+                    s.isAr ? 'مزامنة الآن' : 'Sync Now',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: auth.isLoading
+                    ? null
+                    : () async {
+                        await authNotifier.signOut();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                s.isAr
+                                    ? 'تم تسجيل الخروج (مشاريعك المحلية ما زالت محفوظة على جهازك).'
+                                    : 'Signed out (your local projects remain safe on device).',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.danger,
+                  side: BorderSide(
+                    color: AppColors.danger.withValues(alpha: 0.4),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.logout_rounded, size: 16),
+                label: Text(
+                  s.isAr ? 'خروج' : 'Sign out',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

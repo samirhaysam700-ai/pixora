@@ -62,9 +62,22 @@ jobs:
           mkdir -p android/gradle/wrapper
           cp -n /tmp/pixora_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar || true
           cp -f /tmp/pixora_scaffold/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/gradle-wrapper.properties
-          cp -f /tmp/pixora_scaffold/android/settings.gradle android/settings.gradle
-          cp -f /tmp/pixora_scaffold/android/build.gradle android/build.gradle
+          cp -n /tmp/pixora_scaffold/android/settings.gradle android/settings.gradle || true
+          cp -n /tmp/pixora_scaffold/android/build.gradle android/build.gradle || true
           chmod +x android/gradlew
+
+      - name: Configure Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
+            echo "Firebase google-services.json restored from GitHub Secret ✓"
+          elif [ -f android/app/google-services.json ]; then
+            echo "Using committed android/app/google-services.json ✓"
+          else
+            echo "NOTE: google-services.json not provided yet — building in offline-safe mode"
+          fi
 
       - name: Configure Permanent Release Signing
         env:

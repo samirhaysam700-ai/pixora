@@ -5,10 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../auth/widgets/account_cloud_widgets.dart';
 import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
 import '../models/project_model.dart';
 import '../providers/projects_provider.dart';
+import '../services/cloud_sync_service.dart';
 
 class ProjectsScreen extends ConsumerWidget {
   const ProjectsScreen({super.key});
@@ -44,6 +47,8 @@ class ProjectsScreen extends ConsumerWidget {
     final s = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final projects = ref.watch(projectsProvider);
+    final auth = ref.watch(authProvider);
+    final sync = ref.watch(cloudSyncProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -60,6 +65,67 @@ class ProjectsScreen extends ConsumerWidget {
                         .textTheme
                         .headlineSmall
                         ?.copyWith(fontWeight: FontWeight.w900),
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () {
+                      if (!auth.isSignedIn) {
+                        showAccountCloudSheet(context);
+                      } else if (!sync.isSyncing) {
+                        ref.read(cloudSyncProvider.notifier).syncAllNow();
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: auth.isSignedIn
+                            ? const Color(0xFF10B981).withValues(alpha: 0.13)
+                            : AppColors.primaryViolet.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: auth.isSignedIn
+                              ? const Color(0xFF10B981).withValues(alpha: 0.35)
+                              : AppColors.primaryViolet.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (sync.isSyncing)
+                            const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Icon(
+                              auth.isSignedIn
+                                  ? Icons.cloud_done_rounded
+                                  : Icons.cloud_upload_outlined,
+                              size: 15,
+                              color: auth.isSignedIn
+                                  ? const Color(0xFF10B981)
+                                  : AppColors.primaryViolet,
+                            ),
+                          const SizedBox(width: 5),
+                          Text(
+                            sync.isSyncing
+                                ? (s.isAr ? 'مزامنة...' : 'Syncing...')
+                                : auth.isSignedIn
+                                    ? (s.isAr ? 'متزامن' : 'Synced')
+                                    : (s.isAr ? 'حفظ سحابي' : 'Cloud Sync'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: auth.isSignedIn
+                                  ? const Color(0xFF10B981)
+                                  : AppColors.primaryViolet,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -174,6 +240,26 @@ class ProjectsScreen extends ConsumerWidget {
                                             ),
                                           ),
                                         ),
+                                        if (auth.isSignedIn &&
+                                            sync.syncedProjectIds
+                                                .contains(p.id))
+                                          Positioned(
+                                            top: 8,
+                                            right: 8,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(4),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black
+                                                    .withValues(alpha: 0.55),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                Icons.cloud_done_rounded,
+                                                size: 13,
+                                                color: Color(0xFF34D399),
+                                              ),
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),

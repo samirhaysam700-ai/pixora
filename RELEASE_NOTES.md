@@ -1,9 +1,9 @@
 ### بالعربية
-- **تعديل النص بضغطتين متتاليتين وثبات أبعاد سبورة التصميم تماماً**:
-  - فتح الكتابة وتعديل النص مباشرة داخل التصميم يتم الآن بالضغط **ضغطتين متتاليتين** على أي نص (سواء كان محدداً أم لا)، بينما الضغطة الواحدة تحدد النص فقط بدون إزعاج لوحة المفاتيح
-  - الحفاظ الكامل على مقاس وأبعاد سبورة التصميم ثابتة `100%` عند فتح لوحة المفاتيح للكتابة **وعند فتح قوائم وأدوات الكتابة والتعديل السفلية** (بدون تصغير أو إبعاد اللوحة للخلف أبداً)، مع تمرير لطيف للأعلى فقط إذا كان النص أسفل الصفحة لتظل الكتابة واضحة تماماً فوق لوحة المفاتيح
+- **حسابات Gmail والمزامنة السحابية عبر Firebase**:
+  - تسجيل دخول سلس بحساب **Google / Gmail** من الشاشة الرئيسية أو صفحة الإعدادات أو شاشة المشاريع (اختياري مع استمرار العمل الكامل أوفلاين)
+  - حفظ ومزامنة تلقائية لجميع مشاريعك وصورها وصفحاتها سحابياً عبر **Firebase Firestore** (تعمل مجاناً بالكامل على باقة Spark)، مع شارة الحفظ السحابي على المشاريع واستعادة تصاميمك على أي جهاز بمجرد تسجيل الدخول
 
 ### English
-- **Double-Tap Text to Edit & Keep Full Artboard Size at All Times**:
-  - Double-tapping any text element (selected or unselected) opens direct inline on-canvas typing; single tap cleanly selects without accidentally popping up the keyboard
-  - Floated the bottom tool/properties sheets and inline keyboard bar over the canvas with `resizeToAvoidBottomInset: false` so the design artboard keeps its exact `100%` full dimensions whenever text controls or the keyboard open (only gliding smoothly upward if the edited text would sit behind the keyboard)
+- **Gmail Accounts & Firebase Cloud Project Sync**:
+  - Seamless optional **Google / Gmail Sign-In** from Home, Profile, and Projects while keeping full offline editing support
+  - Automatic two-way **Firebase Firestore** cloud backup and restore for all projects, thumbnails, pages, and image assets (100% compatible with the free Spark plan), complete with live sync status indicators
