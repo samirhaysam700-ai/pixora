@@ -29,12 +29,11 @@ enum _PdfToolTab {
 class _ImagePdfItem {
   String rawPath;
   String activePath;
-  String filterMode;
+  String filterMode = 'original';
 
   _ImagePdfItem({
     required this.rawPath,
     required this.activePath,
-    this.filterMode = 'original',
   });
 }
 
