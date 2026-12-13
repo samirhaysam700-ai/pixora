@@ -16,6 +16,7 @@ import '../../editor/screens/perspective_crop_screen.dart';
 import '../../pdf/screens/pdf_reader_screen.dart';
 import '../../pdf/services/pdf_native_service.dart';
 import '../services/adawat_tools_service.dart';
+import '../services/image_ocr_service.dart';
 
 enum _PdfToolTab {
   imagesToPdf,
@@ -108,6 +109,8 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
   String? _textSourcePath;
   int _textPageCount = 0;
   bool _textAllPages = true;
+  bool _textUseAiOcr = false;
+  bool _textScannedHint = false;
   final Set<int> _textSelectedPages = <int>{}; // 0-based indices
   List<({int pageNumber, String text})> _extractedPages = [];
 
@@ -637,6 +640,7 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
       _busyLabel = isAr ? 'جاري قراءة صفحات الملف...' : 'Reading PDF pages...';
       _textSourcePath = path;
       _extractedPages = [];
+      _textScannedHint = false;
     });
     try {
       final info = await PdfNativeService.getPdfInfo(path);
@@ -671,28 +675,69 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
 
     setState(() {
       _busy = true;
-      _busyLabel = allPages
-          ? (isAr ? 'جاري استخراج النص من كل الصفحات...' : 'Extracting text from all pages...')
-          : (isAr
-              ? 'جاري استخراج النص من ${targetIndices!.length} صفحة...'
-              : 'Extracting text from ${targetIndices!.length} pages...');
+      _textScannedHint = false;
+      _busyLabel = _textUseAiOcr
+          ? (isAr
+              ? 'جاري قراءة الصفحات بالذكاء الاصطناعي (AI OCR)...'
+              : 'Running AI OCR on PDF pages...')
+          : (allPages
+              ? (isAr
+                  ? 'جاري استخراج النص من كل الصفحات...'
+                  : 'Extracting text from all pages...')
+              : (isAr
+                  ? 'جاري استخراج النص من ${targetIndices!.length} صفحة...'
+                  : 'Extracting text from ${targetIndices!.length} pages...'));
     });
     try {
-      final pages = await AdawatToolsService.extractPdfTextByPages(
-        path,
-        pageIndices: targetIndices,
-      );
+      final List<({int pageNumber, String text})> pages;
+      if (_textUseAiOcr) {
+        final paths = await ImageOcrService.ensureModelsReady(
+          onProgress: (p, _, __) {
+            if (!mounted) return;
+            setState(() {
+              _busyLabel = isAr
+                  ? 'جاري تجهيز محرك القراءة الذكي (${(p * 100).round()}%)...'
+                  : 'Downloading AI OCR Engine (${(p * 100).round()}%)...';
+            });
+          },
+        );
+        if (!mounted) return;
+        setState(() {
+          _busyLabel = isAr
+              ? 'جاري قراءة النصوص العربية والإنجليزية من الصفحات...'
+              : 'Reading Arabic & English text from pages...';
+        });
+        final ocrPages = await ImageOcrService.recognizePdfPages(
+          pdfPath: path,
+          detModelPath: paths.detPath,
+          recModelPath: paths.recPath,
+          pageIndices: targetIndices,
+        );
+        pages = ocrPages
+            .map((e) => (pageNumber: e.pageNumber, text: e.text))
+            .toList();
+      } else {
+        pages = await AdawatToolsService.extractPdfTextByPages(
+          path,
+          pageIndices: targetIndices,
+        );
+      }
       if (!mounted) return;
+      final hasAnyText = pages.any((p) => p.text.trim().isNotEmpty);
       setState(() {
         _extractedPages = pages;
+        _textScannedHint = !_textUseAiOcr && !hasAnyText;
         _busy = false;
       });
-      final hasAnyText = pages.any((p) => p.text.trim().isNotEmpty);
       if (!hasAnyText) {
         _snack(
-          isAr
-              ? 'الصفحات المختارة عبارة عن صور ممسوحة (لا تحتوي نصًا رقميًا مدمجًا).'
-              : 'Selected pages appear to be scanned images (no embedded text).',
+          _textUseAiOcr
+              ? (isAr
+                  ? 'لم يتم العثور على نص واضح في الصفحات المختارة.'
+                  : 'No clear text detected on selected pages.')
+              : (isAr
+                  ? 'الصفحات عبارة عن صور ممسوحة — اضغط زر AI OCR لقراءتها!'
+                  : 'Pages look like scanned images — tap AI OCR to read them!'),
         );
       }
     } catch (e) {
@@ -1511,6 +1556,25 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
                     label: Text(isAr ? 'مشاركة كل الملفات' : 'Share All Split PDFs'),
                   ),
                 ),
+                if (_textScannedHint) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        setState(() => _textUseAiOcr = true);
+                        _runExtractText(allPages: _textAllPages);
+                      },
+                      icon: const Icon(Icons.document_scanner_rounded, size: 18),
+                      label: Text(
+                        isAr
+                            ? 'الملف مصوّر! استخرج النص بالذكاء الاصطناعي AI OCR ✨'
+                            : 'Scanned PDF detected! Extract with AI OCR ✨',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1592,6 +1656,25 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
                     label: Text(isAr ? 'ضغط الآن' : 'Compress Now'),
                   ),
                 ),
+                if (_textScannedHint) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        setState(() => _textUseAiOcr = true);
+                        _runExtractText(allPages: _textAllPages);
+                      },
+                      icon: const Icon(Icons.document_scanner_rounded, size: 18),
+                      label: Text(
+                        isAr
+                            ? 'الملف مصوّر! استخرج النص بالذكاء الاصطناعي AI OCR ✨'
+                            : 'Scanned PDF detected! Extract with AI OCR ✨',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ],
           ),
@@ -1693,6 +1776,25 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
                     label: Text(isAr ? 'تحويل كل الصفحات لصور' : 'Convert All Pages'),
                   ),
                 ),
+                if (_textScannedHint) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        setState(() => _textUseAiOcr = true);
+                        _runExtractText(allPages: _textAllPages);
+                      },
+                      icon: const Icon(Icons.document_scanner_rounded, size: 18),
+                      label: Text(
+                        isAr
+                            ? 'الملف مصوّر! استخرج النص بالذكاء الاصطناعي AI OCR ✨'
+                            : 'Scanned PDF detected! Extract with AI OCR ✨',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ],
           ),
@@ -1796,6 +1898,42 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
               ),
               if (_textSourcePath != null && _textPageCount > 0) ...[
                 const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: Center(
+                          child: Text(
+                            isAr ? 'نص رقمي سريع' : 'Fast Digital Text',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
+                          ),
+                        ),
+                        selected: !_textUseAiOcr,
+                        selectedColor: AppColors.primaryViolet,
+                        labelStyle: TextStyle(color: !_textUseAiOcr ? Colors.white : null),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _textUseAiOcr = false),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: Center(
+                          child: Text(
+                            isAr ? 'صور ممسوحة AI OCR' : 'Scanned AI OCR',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
+                          ),
+                        ),
+                        selected: _textUseAiOcr,
+                        selectedColor: const Color(0xFF0EA5E9),
+                        labelStyle: TextStyle(color: _textUseAiOcr ? Colors.white : null),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _textUseAiOcr = true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
@@ -1926,6 +2064,25 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
                     ),
                   ),
                 ),
+                if (_textScannedHint) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        setState(() => _textUseAiOcr = true);
+                        _runExtractText(allPages: _textAllPages);
+                      },
+                      icon: const Icon(Icons.document_scanner_rounded, size: 18),
+                      label: Text(
+                        isAr
+                            ? 'الملف مصوّر! استخرج النص بالذكاء الاصطناعي AI OCR ✨'
+                            : 'Scanned PDF detected! Extract with AI OCR ✨',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ],
           ),

@@ -497,6 +497,12 @@ class QuickShareActivity : Activity() {
             })
             bodyContainer.addView(studioRow2)
 
+            val studioRow3 = buttonRow()
+            studioRow3.addView(softButton("📝 استخراج النص من الصورة (AI OCR)") {
+                launchMainApp("open_ocr", listOf(images[0].file.absolutePath))
+            })
+            bodyContainer.addView(studioRow3)
+
             // ---------- SECTION 2: INSTANT IMAGE FORMAT CONVERSION & COMPRESSION ----------
             bodyContainer.addView(sectionTitle("تعديل وضغط وتحويل فوري"))
 

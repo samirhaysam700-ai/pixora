@@ -16,6 +16,7 @@ import '../../projects/services/project_share_service.dart';
 import '../../templates/models/template_model.dart';
 import 'file_converter_screen.dart';
 import 'id_card_scanner_screen.dart';
+import 'image_ocr_screen.dart';
 import 'pdf_tools_screen.dart';
 import 'qr_generator_screen.dart';
 
@@ -317,6 +318,111 @@ class ToolsHubScreen extends ConsumerWidget {
                               isAr
                                   ? 'كل الأشكال والتدرجات + شعار فيسبوك/إنستغرام/واتساب أو شعارك الخاص بالمنتصف'
                                   : 'Custom shapes, gradients, frames + Social & custom center logos',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.9),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Featured Banner 2: AI Image Text Extractor (OCR)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            sliver: SliverToBoxAdapter(
+              child: GestureDetector(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ImageOcrScreen()),
+                ),
+                child: Container(
+                  padding: const EdgeInsets.all(15),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF0EA5E9), Color(0xFF7C3AED)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF0EA5E9).withValues(alpha: 0.26),
+                        blurRadius: 16,
+                        offset: const Offset(0, 7),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: const Icon(
+                          Icons.text_fields_rounded,
+                          color: Colors.white,
+                          size: 30,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    isAr
+                                        ? 'استخراج النص من الصور (AI OCR)'
+                                        : 'AI Image Text Extractor (OCR)',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    isAr ? 'بدون نت' : 'OFFLINE',
+                                    style: const TextStyle(
+                                      color: Color(0xFF0284C7),
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              isAr
+                                  ? 'انسخ أي نص عربي أو إنجليزي من الصور واللقطات والكتب بضغطة واحدة وأضفه لتصميمك'
+                                  : 'Read Arabic & English text from photos, screenshots & books offline in 1 tap',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.9),
                                 fontSize: 11.5,

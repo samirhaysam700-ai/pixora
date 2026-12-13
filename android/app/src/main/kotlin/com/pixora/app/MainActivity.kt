@@ -1008,6 +1008,41 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "recognizeImageText" -> {
+                    val imagePath = call.argument<String>("imagePath") ?: ""
+                    val detModelPath = call.argument<String>("detModelPath") ?: ""
+                    val recModelPath = call.argument<String>("recModelPath") ?: ""
+                    val applyBidi = call.argument<Boolean>("applyBidi") ?: true
+                    ImageOcrHelper.recognizeImageText(
+                        context = applicationContext,
+                        imagePath = imagePath,
+                        detModelPath = detModelPath,
+                        recModelPath = recModelPath,
+                        applyBidi = applyBidi,
+                        onSuccess = { res -> runOnUiThread { result.success(res) } },
+                        onError = { msg -> runOnUiThread { result.error("OCR_ERR", msg, null) } }
+                    )
+                }
+
+                "recognizePdfPages" -> {
+                    val pdfPath = call.argument<String>("pdfPath") ?: ""
+                    val detModelPath = call.argument<String>("detModelPath") ?: ""
+                    val recModelPath = call.argument<String>("recModelPath") ?: ""
+                    val rawPages = call.argument<List<Any>>("pageIndices")
+                    val pageIndices = rawPages?.mapNotNull { (it as? Number)?.toInt() }
+                    val applyBidi = call.argument<Boolean>("applyBidi") ?: true
+                    ImageOcrHelper.recognizePdfPages(
+                        context = applicationContext,
+                        pdfPath = pdfPath,
+                        detModelPath = detModelPath,
+                        recModelPath = recModelPath,
+                        pageIndices = pageIndices,
+                        applyBidi = applyBidi,
+                        onSuccess = { pages -> runOnUiThread { result.success(pages) } },
+                        onError = { msg -> runOnUiThread { result.error("OCR_PDF_ERR", msg, null) } }
+                    )
+                }
+
                 else -> result.notImplemented()
             }
         }

@@ -11,6 +11,7 @@ import '../../editor/screens/perspective_crop_screen.dart';
 import '../../pdf/screens/pdf_reader_screen.dart';
 import '../screens/file_converter_screen.dart';
 import '../screens/id_card_scanner_screen.dart';
+import '../screens/image_ocr_screen.dart';
 import '../screens/pdf_tools_screen.dart';
 import '../services/adawat_tools_service.dart';
 
@@ -250,7 +251,17 @@ class _WardaQuickToolsSheetState extends State<_WardaQuickToolsSheet> {
       final text = await AdawatToolsService.extractPdfText(widget.filePath);
       if (!mounted) return;
       if (text.trim().isEmpty) {
-        _snack(isAr ? 'الملف لا يحتوي على نص رقمي مدمج' : 'No embedded text found');
+        if (!mounted) return;
+        Navigator.pop(context);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PdfToolsScreen(
+              initialTabIndex: 5,
+              initialPdfPath: widget.filePath,
+            ),
+          ),
+        );
         return;
       }
       await Clipboard.setData(ClipboardData(text: text));
@@ -637,6 +648,19 @@ class _WardaQuickToolsSheetState extends State<_WardaQuickToolsSheet> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.text_fields_rounded, size: 16, color: AppColors.primaryViolet),
+                      label: Text(isAr ? 'استخراج النص (OCR)' : 'Extract Text (OCR)'),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ImageOcrScreen(initialImagePath: widget.filePath),
+                          ),
+                        );
+                      },
+                    ),
                     ActionChip(
                       avatar: const Icon(Icons.portrait_rounded, size: 16, color: AppColors.primaryViolet),
                       label: Text(isAr ? 'ورقة صور 4×6' : '4×6 ID Sheet'),

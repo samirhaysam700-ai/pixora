@@ -9,6 +9,7 @@ import '../../features/editor/screens/photo_enhancer_studio_screen.dart';
 import '../../features/pdf/screens/pdf_reader_screen.dart';
 import '../../features/projects/services/project_share_service.dart';
 import '../../features/tools/screens/id_card_scanner_screen.dart';
+import '../../features/tools/screens/image_ocr_screen.dart';
 import '../utils/image_helper.dart';
 
 /// Listens to Android `ACTION_VIEW`, `ACTION_SEND`, and `QuickShareActivity` deep-link
@@ -197,6 +198,17 @@ class IncomingFileService {
           MaterialPageRoute(builder: (_) => const EditorScreen()),
         );
       }
+      return;
+    }
+
+    // 5b. Open directly in Offline Arabic/English AI OCR Text Extractor
+    if (action == 'open_ocr') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ImageOcrScreen(initialImagePath: firstPath),
+        ),
+      );
       return;
     }
 

@@ -18,6 +18,7 @@ import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/services/collaboration_service.dart';
 import '../../projects/widgets/share_collaborate_sheet.dart';
+import '../../tools/screens/image_ocr_screen.dart';
 import '../../tools/screens/qr_generator_screen.dart';
 import '../models/background_state.dart';
 import '../models/editor_layer.dart';
@@ -340,6 +341,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         );
   }
 
+  /// Opens Pro AI OCR screen (optionally preloaded with an image layer) and inserts
+  /// the extracted text onto the current design!
+  Future<void> _extractTextIntoDesign({String? initialImagePath}) async {
+    ref.read(editorProvider.notifier).closeTool();
+    if (_sheetOpen) setState(() => _sheetOpen = false);
+    final extracted = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => ImageOcrScreen(
+          initialImagePath: initialImagePath,
+          returnForEditorInsert: true,
+        ),
+      ),
+    );
+    if (extracted == null || extracted.trim().isEmpty || !mounted) return;
+    ref.read(editorProvider.notifier).addTextLayer(text: extracted.trim());
+  }
+
   /// Opens Pro QR Studio and inserts the created QR code directly onto the current design!
   Future<void> _insertQrCodeIntoDesign() async {
     ref.read(editorProvider.notifier).closeTool();
@@ -422,6 +440,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         icon: Icons.auto_fix_high_rounded,
         colors: const [Color(0xFFEC4899), Color(0xFF7C3AED)],
         onTap: _pickPhotoAndInsertCutout,
+      ),
+      (
+        title: isAr ? 'استخراج نص' : 'Extract Text',
+        subtitle: isAr ? 'قراءة نص من صورة AI' : 'Offline Image OCR',
+        icon: Icons.text_fields_rounded,
+        colors: const [Color(0xFF0EA5E9), Color(0xFF7C3AED)],
+        onTap: () => _extractTextIntoDesign(),
       ),
       (
         title: isAr ? 'قوالب صور' : 'Templates',
@@ -1090,6 +1115,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () {
             final cur = ref.read(editorProvider).selectedLayer;
             if (cur != null) _openImageEnhancer(cur);
+          },
+        ),
+        BottomBarToolItem(
+          id: 'img_ocr',
+          label: s.isAr ? 'استخراج نص' : 'Extract Text',
+          icon: Icons.text_fields_rounded,
+          onTap: () {
+            final cur = ref.read(editorProvider).selectedLayer;
+            final path = cur?.fullResImagePath ?? cur?.imagePath;
+            _extractTextIntoDesign(initialImagePath: path);
           },
         ),
         BottomBarToolItem(
