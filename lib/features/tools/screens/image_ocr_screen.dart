@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -331,7 +332,7 @@ class _ImageOcrScreenState extends ConsumerState<ImageOcrScreen> {
                       Expanded(
                         child: _sourceBtn(
                           icon: Icons.photo_library_rounded,
-                          label: isAr ? 'اختيار من المعرض' : 'From Gallery',
+                          label: isAr ? 'اختيار صورة' : 'Pick Image',
                           gradient: const [
                             Color(0xFF7C3AED),
                             Color(0xFFEC4899),
@@ -341,20 +342,22 @@ class _ImageOcrScreenState extends ConsumerState<ImageOcrScreen> {
                               : () => _pickImage(ImageSource.gallery),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _sourceBtn(
-                          icon: Icons.camera_alt_rounded,
-                          label: isAr ? 'تصوير بالكاميرا' : 'Take Photo',
-                          gradient: const [
-                            Color(0xFF0EA5E9),
-                            Color(0xFF6366F1),
-                          ],
-                          onTap: _downloading || _extracting
-                              ? null
-                              : () => _pickImage(ImageSource.camera),
+                      if (kIsWeb || Platform.isAndroid || Platform.isIOS) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _sourceBtn(
+                            icon: Icons.camera_alt_rounded,
+                            label: isAr ? 'تصوير بالكاميرا' : 'Take Photo',
+                            gradient: const [
+                              Color(0xFF0EA5E9),
+                              Color(0xFF6366F1),
+                            ],
+                            onTap: _downloading || _extracting
+                                ? null
+                                : () => _pickImage(ImageSource.camera),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
 

@@ -1,6 +1,10 @@
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:uuid/uuid.dart';
 
 import '../../templates/models/template_model.dart';
@@ -96,6 +100,13 @@ class TableauCloneService {
     required String imagePath,
     double sensitivity = 0.50,
   }) async {
+    if (!kIsWeb && !Platform.isAndroid) {
+      return _analyzeDesktopFallback(
+        imagePath: imagePath,
+        sensitivity: sensitivity,
+      );
+    }
+
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'analyzeTableauLayout',
       {
@@ -162,6 +173,130 @@ class TableauCloneService {
       gradientColors: gradRaw.length >= 2
           ? gradRaw
           : [bgColor, bgColor],
+      regions: regions,
+    );
+  }
+
+  static Future<TableauAnalysisResult> _analyzeDesktopFallback({
+    required String imagePath,
+    required double sensitivity,
+  }) async {
+    final raw = await File(imagePath).readAsBytes();
+    final analyzed = await Isolate.run(() {
+      final dec = img.decodeImage(raw);
+      if (dec == null) return null;
+      final oriented = img.bakeOrientation(dec);
+      final sw = oriented.width;
+      final sh = oriented.height;
+      final work = img.copyResize(oriented, width: 220);
+      final w = work.width;
+      final h = work.height;
+
+      // Sample top/bottom background color
+      int topR = 0, topG = 0, topB = 0, botR = 0, botG = 0, botB = 0;
+      for (int x = 0; x < w; x++) {
+        final tp = work.getPixel(x, 2);
+        final bp = work.getPixel(x, h - 3);
+        topR += tp.r.toInt(); topG += tp.g.toInt(); topB += tp.b.toInt();
+        botR += bp.r.toInt(); botG += bp.g.toInt(); botB += bp.b.toInt();
+      }
+      topR ~/= w; topG ~/= w; topB ~/= w;
+      botR ~/= w; botG ~/= w; botB ~/= w;
+      final bgColor = 0xFF000000 | (topR << 16) | (topG << 8) | topB;
+      final botColor = 0xFF000000 | (botR << 16) | (botG << 8) | botB;
+      final bgDiff = (topR - botR).abs() + (topG - botG).abs() + (topB - botB).abs();
+
+      // Connected components differing from background
+      final thresh = (42 - sensitivity * 20).clamp(18.0, 50.0);
+      final fg = Uint8List(w * h);
+      for (int y = 0; y < h; y++) {
+        final t = y / math.max(1, h - 1);
+        final er = (topR * (1 - t) + botR * t).round();
+        final eg = (topG * (1 - t) + botG * t).round();
+        final eb = (topB * (1 - t) + botB * t).round();
+        for (int x = 0; x < w; x++) {
+          final p = work.getPixel(x, y);
+          final d = (p.r.toInt() - er).abs() +
+              (p.g.toInt() - eg).abs() +
+              (p.b.toInt() - eb).abs();
+          if (d > thresh * 2.2) fg[y * w + x] = 1;
+        }
+      }
+
+      final visited = Uint8List(w * h);
+      final boxes = <({double x, double y, double w, double h})>[];
+      for (int sy = 0; sy < h; sy++) {
+        for (int sx = 0; sx < w; sx++) {
+          final sIdx = sy * w + sx;
+          if (fg[sIdx] == 0 || visited[sIdx] != 0) continue;
+          final q = <int>[sIdx];
+          visited[sIdx] = 1;
+          int head = 0;
+          int minX = sx, maxX = sx, minY = sy, maxY = sy;
+          while (head < q.length) {
+            final cur = q[head++];
+            final cx = cur % w;
+            final cy = cur ~/ w;
+            if (cx < minX) minX = cx;
+            if (cx > maxX) maxX = cx;
+            if (cy < minY) minY = cy;
+            if (cy > maxY) maxY = cy;
+            for (int dy = -1; dy <= 1; dy++) {
+              final ny = cy + dy;
+              if (ny < 0 || ny >= h) continue;
+              for (int dx = -1; dx <= 1; dx++) {
+                final nx = cx + dx;
+                if (nx < 0 || nx >= w) continue;
+                final nIdx = ny * w + nx;
+                if (fg[nIdx] == 1 && visited[nIdx] == 0) {
+                  visited[nIdx] = 1;
+                  q.add(nIdx);
+                }
+              }
+            }
+          }
+          final bw = (maxX - minX + 1) / w;
+          final bh = (maxY - minY + 1) / h;
+          if (bw >= 0.08 && bh >= 0.06 && bw * bh < 0.78) {
+            boxes.add((
+              x: ((minX + maxX) * 0.5) / w,
+              y: ((minY + maxY) * 0.5) / h,
+              w: bw,
+              h: bh,
+            ));
+          }
+        }
+      }
+
+      return (
+        sw: sw,
+        sh: sh,
+        bgColor: bgColor,
+        botColor: botColor,
+        isGradient: bgDiff > 45,
+        boxes: boxes,
+      );
+    });
+    if (analyzed == null) throw Exception('Cannot decode reference image');
+    final regions = analyzed.boxes
+        .map(
+          (b) => DetectedTableauRegion(
+            id: const Uuid().v4(),
+            kind: DetectedRegionKind.photo,
+            x: b.x.clamp(0.05, 0.95),
+            y: b.y.clamp(0.05, 0.95),
+            w: b.w.clamp(0.06, 0.92),
+            h: b.h.clamp(0.06, 0.92),
+          ),
+        )
+        .toList();
+    return TableauAnalysisResult(
+      sourceWidth: analyzed.sw,
+      sourceHeight: analyzed.sh,
+      backgroundType:
+          analyzed.isGradient ? BackgroundType.gradient : BackgroundType.solid,
+      backgroundColor: analyzed.bgColor,
+      gradientColors: [analyzed.bgColor, analyzed.botColor],
       regions: regions,
     );
   }

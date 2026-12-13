@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -58,9 +60,11 @@ class AuthState {
 
 class AuthNotifier extends StateNotifier<AuthState> {
   StreamSubscription<User?>? _authSub;
-  final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: const ['email', 'profile'],
-  );
+  GoogleSignIn? _googleSignIn;
+
+  GoogleSignIn get _googleClient => _googleSignIn ??= GoogleSignIn(
+        scopes: const ['email', 'profile'],
+      );
 
   AuthNotifier()
       : super(
@@ -96,10 +100,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return false;
     }
 
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
+      state = state.copyWith(
+        error: isAr
+            ? 'على نسخة الكمبيوتر استخدم تسجيل الدخول بالبريد الإلكتروني وكلمة المرور لمزامنة نفس حسابك.'
+            : 'On desktop, please sign in with Email & Password to sync the same account.',
+      );
+      return false;
+    }
+
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       // Allow picking a different Gmail account smoothly if previously cancelled.
-      final googleAccount = await _googleSignIn.signIn();
+      final googleAccount = await _googleClient.signIn();
       if (googleAccount == null) {
         state = state.copyWith(isLoading: false);
         return false;
@@ -324,7 +337,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     if (!FirebaseBootstrap.isReady) return;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
-      await _googleSignIn.signOut();
+      if (!kIsWeb && !(Platform.isWindows || Platform.isLinux)) {
+        await _googleClient.signOut();
+      }
     } catch (_) {}
     try {
       await FirebaseAuth.instance.signOut();

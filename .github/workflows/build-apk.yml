@@ -1,4 +1,4 @@
-name: Build Pixora APK
+name: Build Pixora APK & Windows EXE
 
 on:
   push:
@@ -120,24 +120,164 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
 
-      - name: Publish Public GitHub Release for In-App Auto-Updates
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.27.4
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows Desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: Sync AppVersion from pubspec.yaml
+        shell: pwsh
+        run: |
+          $line = (Get-Content pubspec.yaml | Where-Object { $_ -match '^version:' } | Select-Object -First 1)
+          $raw = ($line -split '\s+')[1].Trim()
+          $parts = $raw -split '\+'
+          $verName = $parts[0]
+          $buildNum = if ($parts.Length -gt 1) { $parts[1] } else { '1' }
+          "VER_NAME=$verName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "BUILD_NUM=$buildNum" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $lines = @(
+            '/// Automatically kept in sync with pubspec.yaml during CI release builds.',
+            'class AppVersion {',
+            '  AppVersion._();',
+            '',
+            "  static const String versionName = '$verName';",
+            "  static const int buildNumber = $buildNum;",
+            "  static const String githubOwner = 'samirhaysam700-ai';",
+            "  static const String githubRepo = 'pixora';",
+            '',
+            '  static String get displayLabel => ''v$versionName'';',
+            '  static String get latestReleaseApi =>',
+            '      ''https://api.github.com/repos/$githubOwner/$githubRepo/releases/latest'';',
+            '  static String get releasesPageUrl =>',
+            '      ''https://github.com/$githubOwner/$githubRepo/releases/latest'';',
+            '}'
+          )
+          Set-Content -Path lib/core/constants/app_version.dart -Value $lines -Encoding utf8
+          Write-Host "Synced AppVersion -> v$verName+$buildNum"
+
+      - name: Bootstrap & Customize Windows Runner
+        shell: pwsh
+        run: |
+          $scaffold = Join-Path $env:TEMP "pixora_win_scaffold"
+          if (Test-Path $scaffold) { Remove-Item -Recurse -Force $scaffold }
+          flutter create --platforms=windows --org com.pixora --project-name pixora $scaffold
+          if (Test-Path windows) { Remove-Item -Recurse -Force windows }
+          Copy-Item -Recurse -Force (Join-Path $scaffold "windows") "windows"
+          if (Test-Path assets/images/warda_icon.ico) {
+            Copy-Item -Force assets/images/warda_icon.ico windows/runner/resources/app_icon.ico
+          }
+          $cmake = Get-Content windows/CMakeLists.txt -Raw
+          $cmake = $cmake -replace 'set\(BINARY_NAME "pixora"\)', 'set(BINARY_NAME "warda_editor")'
+          Set-Content -Path windows/CMakeLists.txt -Value $cmake -Encoding utf8
+
+          $mainCpp = Get-Content windows/runner/main.cpp -Raw
+          $mainCpp = $mainCpp -replace 'L"pixora"', 'L"warda editor"'
+          $mainCpp = $mainCpp -replace 'size\(1280, 720\)', 'size(1280, 800)'
+          Set-Content -Path windows/runner/main.cpp -Value $mainCpp -Encoding utf8
+
+          $rc = Get-Content windows/runner/Runner.rc -Raw
+          $rc = $rc -replace 'pixora\.exe', 'warda_editor.exe'
+          $rc = $rc -replace '"pixora"', '"warda editor"'
+          $rc = $rc -replace 'com\.pixora', 'warda editor'
+          Set-Content -Path windows/runner/Runner.rc -Value $rc -Encoding utf8
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Flutter Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build Windows Release EXE
+        run: flutter build windows --release
+
+      - name: Bundle Runtime DLLs & Create Portable ZIP + Setup EXE
+        shell: pwsh
+        run: |
+          $relDir = "build\windows\x64\runner\Release"
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            $sysDll = Join-Path "$env:SystemRoot\System32" $dll
+            if (Test-Path $sysDll) {
+              Copy-Item -Force $sysDll $relDir
+            }
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zipPath = "dist\warda-editor-windows-portable-v$($env:VER_NAME).zip"
+          Compress-Archive -Path "$relDir\*" -DestinationPath $zipPath -Force
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$($env:VER_NAME)" ".github\windows\warda_installer.iss"
+          Get-ChildItem dist
+
+      - name: Upload Windows EXE & Portable ZIP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixora-release-windows
+          path: |
+            dist/warda-editor-setup-v*.exe
+            dist/warda-editor-windows-portable-v*.zip
+          retention-days: 30
+
+  publish-release:
+    needs: [ build-android, build-windows ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read Version
+        run: |
+          RAW_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}')
+          VER_NAME="${RAW_VER%%+*}"
+          echo "VER_NAME=$VER_NAME" >> "$GITHUB_ENV"
+
+      - name: Download Android & Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+
+      - name: Publish Public GitHub Release (APK + Windows EXE + Portable ZIP)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VER_NAME}"
-          APK_NAMED="build/app/outputs/flutter-apk/warda-editor-v${VER_NAME}.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "$APK_NAMED"
+          mkdir -p upload_ready
+          APK_SRC=$(find release_assets -name "app-release.apk" | head -n 1)
+          APK_NAMED="upload_ready/warda-editor-v${VER_NAME}.apk"
+          cp "$APK_SRC" "$APK_NAMED"
+
+          WIN_EXE=$(find release_assets -name "warda-editor-setup-v*.exe" | head -n 1)
+          WIN_ZIP=$(find release_assets -name "warda-editor-windows-portable-v*.zip" | head -n 1)
+          cp "$WIN_EXE" upload_ready/
+          cp "$WIN_ZIP" upload_ready/
+
           if [ -f RELEASE_NOTES.md ]; then
             NOTES=$(cat RELEASE_NOTES.md)
           else
             COMMIT_MSG=$(git log -1 --pretty=%B)
             NOTES=$(printf "### ما الجديد / What's New\n%s" "$COMMIT_MSG")
           fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_NAMED" --clobber
+            gh release upload "$TAG" upload_ready/* --clobber
             gh release edit "$TAG" --title "warda editor v${VER_NAME}" --notes "$NOTES" --latest
           else
-            gh release create "$TAG" "$APK_NAMED" \
+            gh release create "$TAG" upload_ready/* \
               --title "warda editor v${VER_NAME}" \
               --notes "$NOTES" \
               --latest

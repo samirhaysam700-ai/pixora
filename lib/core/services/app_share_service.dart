@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/app_version.dart';
 import '../l10n/app_strings.dart';
@@ -30,6 +32,25 @@ class AppShareService {
     final msg = s.isAr
         ? 'جرّب تطبيق warda editor (${AppVersion.displayLabel}) للتصميم وتعديل الصور وإزالة الخلفية بالذكاء الاصطناعي وقراءة PDF!\n\nرابط التحميل المباشر:\n${AppVersion.releasesPageUrl}'
         : 'Try warda editor (${AppVersion.displayLabel}) — graphic design, AI background removal, cloud sync & built-in PDF reader!\n\nDirect download:\n${AppVersion.releasesPageUrl}';
+    if (!kIsWeb && Platform.isWindows) {
+      await Clipboard.setData(ClipboardData(text: AppVersion.releasesPageUrl));
+      await launchUrl(
+        Uri.parse(AppVersion.releasesPageUrl),
+        mode: LaunchMode.externalApplication,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              s.isAr
+                  ? 'تم نسخ رابط التحميل وفتح صفحة الإصدار ✓'
+                  : 'Copied download link & opened release page ✓',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     await Share.share(
       msg,
       subject: s.isAr ? 'تطبيق warda editor للتصميم' : 'warda editor App',
@@ -154,60 +175,62 @@ class _ShareAppBottomSheetState extends State<_ShareAppBottomSheet> {
           ),
           const SizedBox(height: 18),
 
-          // Option 1: Send Actual Installed APK File Directly
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: FilledButton.icon(
-              onPressed: _preparingApk
-                  ? null
-                  : () async {
-                      setState(() => _preparingApk = true);
-                      final err =
-                          await AppShareService.shareInstalledApk(context);
-                      if (!mounted) return;
-                      setState(() => _preparingApk = false);
-                      if (err != null && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(err)),
-                        );
-                      } else if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.primaryViolet,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15),
+          if (!kIsWeb && Platform.isAndroid) ...[
+            // Option 1: Send Actual Installed APK File Directly (Android)
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: FilledButton.icon(
+                onPressed: _preparingApk
+                    ? null
+                    : () async {
+                        setState(() => _preparingApk = true);
+                        final err =
+                            await AppShareService.shareInstalledApk(context);
+                        if (!mounted) return;
+                        setState(() => _preparingApk = false);
+                        if (err != null && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(err)),
+                          );
+                        } else if (context.mounted) {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primaryViolet,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
                 ),
-              ),
-              icon: _preparingApk
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.android_rounded, color: Colors.white),
-              label: Text(
-                _preparingApk
-                    ? (s.isAr
-                        ? 'جاري تجهيز ملف التطبيق...'
-                        : 'Preparing APK file...')
-                    : (s.isAr
-                        ? 'إرسال ملف التطبيق (APK) مباشرة'
-                        : 'Send App File (APK) Directly'),
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13.5,
-                  color: Colors.white,
+                icon: _preparingApk
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.android_rounded, color: Colors.white),
+                label: Text(
+                  _preparingApk
+                      ? (s.isAr
+                          ? 'جاري تجهيز ملف التطبيق...'
+                          : 'Preparing APK file...')
+                      : (s.isAr
+                          ? 'إرسال ملف التطبيق (APK) مباشرة'
+                          : 'Send App File (APK) Directly'),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 10),
+            const SizedBox(height: 10),
+          ],
 
           // Option 2: Share Direct Download Link
           SizedBox(

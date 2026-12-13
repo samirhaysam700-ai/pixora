@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
@@ -320,17 +323,41 @@ class BackgroundRemovalService {
     final outPath = '${tempDir.path}/warda_cutout_src_${const Uuid().v4()}.png';
 
     String pathToDecode = sourcePath;
-    try {
-      await _channel.invokeMethod<Map<dynamic, dynamic>>('normalizeImage', {
-        'imagePath': sourcePath,
-        'outPath': outPath,
-        'maxDim': maxDim,
-      });
-      if (File(outPath).existsSync()) {
-        pathToDecode = outPath;
+    if (!kIsWeb && !Platform.isAndroid) {
+      try {
+        final raw = await File(sourcePath).readAsBytes();
+        final normPng = await Isolate.run(() {
+          final im = img.decodeImage(raw);
+          if (im == null) return null;
+          var work = img.bakeOrientation(im);
+          final longest = math.max(work.width, work.height);
+          if (longest > maxDim) {
+            work = work.width >= work.height
+                ? img.copyResize(work, width: maxDim, interpolation: img.Interpolation.cubic)
+                : img.copyResize(work, height: maxDim, interpolation: img.Interpolation.cubic);
+          }
+          return Uint8List.fromList(img.encodePng(work));
+        });
+        if (normPng != null) {
+          await File(outPath).writeAsBytes(normPng, flush: true);
+          pathToDecode = outPath;
+        }
+      } catch (_) {
+        pathToDecode = sourcePath;
       }
-    } catch (_) {
-      pathToDecode = sourcePath;
+    } else {
+      try {
+        await _channel.invokeMethod<Map<dynamic, dynamic>>('normalizeImage', {
+          'imagePath': sourcePath,
+          'outPath': outPath,
+          'maxDim': maxDim,
+        });
+        if (File(outPath).existsSync()) {
+          pathToDecode = outPath;
+        }
+      } catch (_) {
+        pathToDecode = sourcePath;
+      }
     }
 
     final bytes = await File(pathToDecode).readAsBytes();
@@ -358,7 +385,7 @@ class BackgroundRemovalService {
     );
   }
 
-  /// Runs on-device AI segmentation via native Kotlin.
+  /// Runs on-device AI segmentation via native Kotlin (or smart border-flood fallback on Desktop).
   /// [mode]: `'isnet'` (1024x1024 studio ONNX), `'subject'` (ML Kit), or `'person'` (offline portrait).
   static Future<AiSegmentationResult> segmentWithAi({
     required String imagePath,
@@ -366,6 +393,10 @@ class BackgroundRemovalService {
     String? modelPath,
     int maxDim = workingMaxDim,
   }) async {
+    if (!kIsWeb && !Platform.isAndroid) {
+      return _segmentDesktopFallback(imagePath: imagePath, maxDim: maxDim);
+    }
+
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'segmentBackground',
       {
@@ -387,6 +418,129 @@ class BackgroundRemovalService {
       height: h,
       mask: Uint8List.fromList(mask),
       engine: engine,
+    );
+  }
+
+  static Future<AiSegmentationResult> _segmentDesktopFallback({
+    required String imagePath,
+    required int maxDim,
+  }) async {
+    final raw = await File(imagePath).readAsBytes();
+    final out = await Isolate.run(() {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return null;
+      var work = img.bakeOrientation(decoded);
+      final longest = math.max(work.width, work.height);
+      if (longest > maxDim) {
+        work = work.width >= work.height
+            ? img.copyResize(work, width: maxDim, interpolation: img.Interpolation.cubic)
+            : img.copyResize(work, height: maxDim, interpolation: img.Interpolation.cubic);
+      }
+      final w = work.width;
+      final h = work.height;
+      final total = w * h;
+      final mask = Uint8List(total)..fillRange(0, total, 255);
+      final visited = Uint8List(total);
+
+      // Estimate border color median from 4 corners
+      final samples = <({int r, int g, int b})>[];
+      for (int sx = 0; sx < w; sx += math.max(1, w ~/ 16)) {
+        final pTop = work.getPixel(sx, 0);
+        final pBot = work.getPixel(sx, h - 1);
+        samples.add((r: pTop.r.toInt(), g: pTop.g.toInt(), b: pTop.b.toInt()));
+        samples.add((r: pBot.r.toInt(), g: pBot.g.toInt(), b: pBot.b.toInt()));
+      }
+      final bgR = samples.fold<int>(0, (a, s) => a + s.r) ~/ math.max(1, samples.length);
+      final bgG = samples.fold<int>(0, (a, s) => a + s.g) ~/ math.max(1, samples.length);
+      final bgB = samples.fold<int>(0, (a, s) => a + s.b) ~/ math.max(1, samples.length);
+
+      const maxDistSq = 46 * 46;
+      final queue = <int>[];
+      void trySeed(int x, int y) {
+        final idx = y * w + x;
+        if (visited[idx] != 0) return;
+        final p = work.getPixel(x, y);
+        if (p.a.toInt() < 20) {
+          visited[idx] = 1;
+          mask[idx] = 0;
+          queue.add(idx);
+          return;
+        }
+        final dr = p.r.toInt() - bgR;
+        final dg = p.g.toInt() - bgG;
+        final db = p.b.toInt() - bgB;
+        if (dr * dr + dg * dg + db * db <= maxDistSq) {
+          visited[idx] = 1;
+          mask[idx] = 0;
+          queue.add(idx);
+        }
+      }
+
+      for (int x = 0; x < w; x++) {
+        trySeed(x, 0);
+        trySeed(x, h - 1);
+      }
+      for (int y = 0; y < h; y++) {
+        trySeed(0, y);
+        trySeed(w - 1, y);
+      }
+
+      int head = 0;
+      while (head < queue.length) {
+        final cur = queue[head++];
+        final cx = cur % w;
+        final cy = cur ~/ w;
+        final cp = work.getPixel(cx, cy);
+        final cr = cp.r.toInt();
+        final cg = cp.g.toInt();
+        final cb = cp.b.toInt();
+        for (final dir in const [1, -1, 0, 0]) {
+          final nx = cx + dir;
+          final ny = cy + (dir == 0 ? 1 : 0);
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          final nIdx = ny * w + nx;
+          if (visited[nIdx] != 0) continue;
+          final np = work.getPixel(nx, ny);
+          final dr = np.r.toInt() - bgR;
+          final dg = np.g.toInt() - bgG;
+          final db = np.b.toInt() - bgB;
+          final d2Bg = dr * dr + dg * dg + db * db;
+          final d2Nbr = (np.r.toInt() - cr) * (np.r.toInt() - cr) +
+              (np.g.toInt() - cg) * (np.g.toInt() - cg) +
+              (np.b.toInt() - cb) * (np.b.toInt() - cb);
+          if (np.a.toInt() < 20 || (d2Bg <= maxDistSq * 1.35 && d2Nbr <= 34 * 34)) {
+            visited[nIdx] = 1;
+            mask[nIdx] = 0;
+            queue.add(nIdx);
+          }
+        }
+        if (cy > 0) {
+          final nIdx = (cy - 1) * w + cx;
+          if (visited[nIdx] == 0) {
+            final np = work.getPixel(cx, cy - 1);
+            final dr = np.r.toInt() - bgR;
+            final dg = np.g.toInt() - bgG;
+            final db = np.b.toInt() - bgB;
+            final d2Bg = dr * dr + dg * dg + db * db;
+            final d2Nbr = (np.r.toInt() - cr) * (np.r.toInt() - cr) +
+                (np.g.toInt() - cg) * (np.g.toInt() - cg) +
+                (np.b.toInt() - cb) * (np.b.toInt() - cb);
+            if (np.a.toInt() < 20 || (d2Bg <= maxDistSq * 1.35 && d2Nbr <= 34 * 34)) {
+              visited[nIdx] = 1;
+              mask[nIdx] = 0;
+              queue.add(nIdx);
+            }
+          }
+        }
+      }
+      return (w: w, h: h, mask: mask);
+    });
+    if (out == null) throw Exception('Cannot decode image');
+    return AiSegmentationResult(
+      width: out.w,
+      height: out.h,
+      mask: out.mask,
+      engine: 'desktop_smart_cut',
     );
   }
 

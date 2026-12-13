@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
@@ -1018,14 +1019,16 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
                       label: Text(isAr ? 'إضافة صور' : 'Add Photos'),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pickImagesForPdf(fromCamera: true),
-                      icon: const Icon(Icons.camera_alt_rounded, size: 18),
-                      label: Text(isAr ? 'تصوير مستند' : 'Camera Scan'),
+                  if (kIsWeb || Platform.isAndroid || Platform.isIOS) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _pickImagesForPdf(fromCamera: true),
+                        icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                        label: Text(isAr ? 'تصوير مستند' : 'Camera Scan'),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
               const SizedBox(height: 12),

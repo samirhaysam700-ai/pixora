@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/app_version.dart';
 
@@ -193,15 +195,27 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       final body = (data['body'] as String? ?? '').trim();
       final publishedAt = data['published_at'] as String?;
 
-      // Find the direct .apk asset attached to the GitHub Release
+      // Find the matching release asset for the current OS (.exe/.zip on Windows, .apk on Android)
       String downloadUrl = htmlUrl;
       int apkSize = 0;
       final assets = (data['assets'] as List<dynamic>? ?? const []);
+      final isWindows = !kIsWeb && Platform.isWindows;
       for (final rawAsset in assets) {
         if (rawAsset is Map<String, dynamic>) {
           final name = (rawAsset['name'] as String? ?? '').toLowerCase();
           final url = rawAsset['browser_download_url'] as String?;
-          if (name.endsWith('.apk') && url != null && url.isNotEmpty) {
+          if (url == null || url.isEmpty) continue;
+          if (isWindows) {
+            if (name.endsWith('.exe')) {
+              downloadUrl = url;
+              apkSize = (rawAsset['size'] as num?)?.toInt() ?? 0;
+              break;
+            }
+            if (name.contains('windows') && name.endsWith('.zip') && downloadUrl == htmlUrl) {
+              downloadUrl = url;
+              apkSize = (rawAsset['size'] as num?)?.toInt() ?? 0;
+            }
+          } else if (name.endsWith('.apk')) {
             downloadUrl = url;
             apkSize = (rawAsset['size'] as num?)?.toInt() ?? 0;
             break;
@@ -249,6 +263,7 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
   /// If a download is still running in the background, restores live progress;
   /// if it finished while the user was outside the app, opens the installer automatically!
   Future<void> syncBackgroundDownload({bool autoInstallWhenReady = true}) async {
+    if (kIsWeb || !Platform.isAndroid) return;
     try {
       final raw = await _channel.invokeMethod<dynamic>('getBackgroundDownloadStatus');
       if (raw is! Map) return;
@@ -342,9 +357,18 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
     }
   }
 
-  /// Opens the direct APK download link in Android's browser / download manager.
+  /// Opens the direct download link in the OS browser.
   Future<bool> openDirectDownloadInBrowser() async {
     final url = state.availableUpdate?.downloadUrl ?? AppVersion.releasesPageUrl;
+    if (!kIsWeb && !Platform.isAndroid) {
+      try {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        return true;
+      } catch (e) {
+        state = state.copyWith(errorMessage: '$e');
+        return false;
+      }
+    }
     try {
       await _channel.invokeMethod<bool>('openUrl', {'url': url});
       return true;
@@ -367,8 +391,14 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       return;
     }
 
-    // If release has no direct .apk asset, fall back to opening release page
-    if (!update.downloadUrl.toLowerCase().endsWith('.apk')) {
+    final isWindows = !kIsWeb && Platform.isWindows;
+    final dlLower = update.downloadUrl.toLowerCase();
+    final canDirectStream = isWindows
+        ? dlLower.endsWith('.exe')
+        : dlLower.endsWith('.apk');
+
+    // If release has no direct installer asset, fall back to opening release page
+    if (!canDirectStream) {
       await openDirectDownloadInBrowser();
       return;
     }
@@ -382,25 +412,27 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       clearError: true,
     );
 
-    // 1. Prefer Android's native DownloadManager so the user can freely leave/close
+    // 1. On Android, prefer native DownloadManager so the user can freely leave/close
     //    the app while the update keeps downloading in the background with a system notification!
-    try {
-      final bgRes = await _channel.invokeMethod<dynamic>(
-        'startBackgroundDownload',
-        {
-          'url': update.downloadUrl,
-          'version': update.versionName,
-          'title': 'warda editor v${update.versionName}',
-          'description': 'جاري تنزيل التحديث في الخلفية...',
-        },
-      );
-      if (bgRes is Map && (bgRes['downloadId'] as num? ?? -1) > 0) {
-        _autoInstalledDownloadId = null;
-        _startBgPolling();
-        return;
+    if (!isWindows) {
+      try {
+        final bgRes = await _channel.invokeMethod<dynamic>(
+          'startBackgroundDownload',
+          {
+            'url': update.downloadUrl,
+            'version': update.versionName,
+            'title': 'warda editor v${update.versionName}',
+            'description': 'جاري تنزيل التحديث في الخلفية...',
+          },
+        );
+        if (bgRes is Map && (bgRes['downloadId'] as num? ?? -1) > 0) {
+          _autoInstalledDownloadId = null;
+          _startBgPolling();
+          return;
+        }
+      } catch (_) {
+        // Fall through to in-app streaming fallback if DownloadManager is unavailable.
       }
-    } catch (_) {
-      // Fall through to in-app streaming fallback if DownloadManager is unavailable.
     }
 
     IOSink? sink;
@@ -411,7 +443,9 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       if (!await updatesDir.exists()) {
         await updatesDir.create(recursive: true);
       }
-      final apkPath = '${updatesDir.path}/warda-editor-v${update.versionName}.apk';
+      final ext = isWindows ? 'exe' : 'apk';
+      final prefix = isWindows ? 'warda-editor-setup-v' : 'warda-editor-v';
+      final apkPath = '${updatesDir.path}/$prefix${update.versionName}.$ext';
       final apkFile = File(apkPath);
       tmpFile = File('$apkPath.tmp');
       if (await tmpFile.exists()) await tmpFile.delete();
@@ -477,7 +511,7 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       client.close(force: true);
       _activeHttpClient = null;
 
-      // Integrity check: verify full file size & APK/ZIP header (PK\x03\x04)
+      // Integrity check: verify full file size & archive/executable header (PE MZ or APK PK)
       final fileLen = await tmpFile.length();
       if (fileLen < 1024 * 1024 ||
           (total > 0 && fileLen < (total * 0.98).round())) {
@@ -486,12 +520,15 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
       final raf = await tmpFile.open(mode: FileMode.read);
       final header = await raf.read(4);
       await raf.close();
-      if (header.length < 4 ||
-          header[0] != 0x50 ||
-          header[1] != 0x4B ||
-          header[2] != 0x03 ||
-          header[3] != 0x04) {
-        throw Exception('Invalid APK header');
+      final validHeader = isWindows
+          ? (header.length >= 2 && header[0] == 0x4D && header[1] == 0x5A)
+          : (header.length >= 4 &&
+              header[0] == 0x50 &&
+              header[1] == 0x4B &&
+              header[2] == 0x03 &&
+              header[3] == 0x04);
+      if (!validHeader) {
+        throw Exception(isWindows ? 'Invalid EXE header' : 'Invalid APK header');
       }
 
       await tmpFile.rename(apkPath);
@@ -536,6 +573,19 @@ class AppUpdateNotifier extends StateNotifier<AppUpdateState> {
   }
 
   Future<void> _triggerNativeInstall(String apkPath) async {
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        await Process.start(
+          apkPath,
+          const [],
+          mode: ProcessStartMode.detached,
+        );
+        state = state.copyWith(needsInstallPermission: false);
+      } catch (e) {
+        state = state.copyWith(errorMessage: '$e');
+      }
+      return;
+    }
     try {
       final res = await _channel.invokeMethod<String>(
         'installApk',

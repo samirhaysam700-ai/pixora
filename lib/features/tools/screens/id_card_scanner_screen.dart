@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
@@ -365,32 +366,34 @@ class _IdCardScannerScreenState extends ConsumerState<IdCardScannerScreen> {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        if (isDocument) {
-                          _captureDocumentPage(source: ImageSource.camera);
-                        } else {
-                          _captureSide(isFront: isFront, source: ImageSource.camera);
-                        }
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primaryViolet,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                  if (kIsWeb || Platform.isAndroid || Platform.isIOS) ...[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          if (isDocument) {
+                            _captureDocumentPage(source: ImageSource.camera);
+                          } else {
+                            _captureSide(isFront: isFront, source: ImageSource.camera);
+                          }
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primaryViolet,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.camera_alt_rounded, color: Colors.white),
+                        label: Text(
+                          s.isAr ? 'الكاميرا' : 'Camera',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w800, color: Colors.white),
                         ),
                       ),
-                      icon: const Icon(Icons.camera_alt_rounded, color: Colors.white),
-                      label: Text(
-                        s.isAr ? 'الكاميرا' : 'Camera',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w800, color: Colors.white),
-                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () {
@@ -413,7 +416,7 @@ class _IdCardScannerScreenState extends ConsumerState<IdCardScannerScreen> {
                       ),
                       icon: const Icon(Icons.photo_library_rounded),
                       label: Text(
-                        s.isAr ? 'المعرض' : 'Gallery',
+                        s.isAr ? 'اختر صورة' : 'Pick Image',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),

@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:gal/gal.dart';
@@ -261,6 +261,25 @@ class ExportService {
     final fileName = '$baseName.${_ext(options.format)}';
 
     File file;
+    if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
+      // Desktop (Windows/Linux/macOS): always save cleanly into Downloads/warda_editor!
+      final dl = await getDownloadsDirectory() ??
+          await getApplicationDocumentsDirectory();
+      final sep = Platform.pathSeparator;
+      final targetDir = Directory('${dl.path}${sep}warda_editor');
+      if (!await targetDir.exists()) {
+        await targetDir.create(recursive: true);
+      }
+      file = File('${targetDir.path}$sep$fileName');
+      await file.writeAsBytes(bytes, flush: true);
+      if (saveToGallery && options.format != ExportFormat.pdf) {
+        try {
+          await Gal.putImage(file.path, album: 'warda editor');
+        } catch (_) {}
+      }
+      return file;
+    }
+
     if (options.format == ExportFormat.pdf) {
       // Save PDF in public Downloads/warda_editor when accessible, with safe fallback to app docs
       Directory targetDir;
@@ -297,7 +316,7 @@ class ExportService {
   }
 
   static Future<void> shareFile(File file, {String? subject}) async {
-    final name = file.path.split('/').last;
+    final name = file.path.split(RegExp(r'[/\\]')).last;
     await Share.shareXFiles(
       [XFile(file.path, name: name)],
       text: subject ?? 'Created with warda editor',

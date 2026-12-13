@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
@@ -243,6 +247,20 @@ class ImageEnhancerService {
     double vibrance = 0.14,
     void Function(double progress, int doneTiles, int totalTiles)? onProgress,
   }) async {
+    if (!kIsWeb && !Platform.isAndroid) {
+      onProgress?.call(0.35, 1, 2);
+      final res = await _desktopEnhance(
+        imagePath: imagePath,
+        scale: model == UpscaleAiModel.realesrganX4 ? 3 : 2,
+        clarity: clarity + 0.25,
+        autoTone: autoTone,
+        vibrance: vibrance,
+        engine: 'desktop_hd',
+      );
+      onProgress?.call(1.0, 2, 2);
+      return res;
+    }
+
     _ensureMethodHandler();
     _progressCb = onProgress;
     final outPath = await _createTempPreviewPath();
@@ -287,6 +305,17 @@ class ImageEnhancerService {
     double autoTone = 0.40,
     double vibrance = 0.25,
   }) async {
+    if (!kIsWeb && !Platform.isAndroid) {
+      return _desktopEnhance(
+        imagePath: imagePath,
+        scale: upscale2x ? 2 : 1,
+        clarity: clarity,
+        autoTone: autoTone,
+        vibrance: vibrance,
+        engine: 'desktop_studio',
+      );
+    }
+
     final outPath = await _createTempPreviewPath();
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'enhanceImageStudio',
@@ -375,6 +404,13 @@ class ImageEnhancerService {
     required List<Offset> corners,
   }) async {
     final outPath = await _createTempPreviewPath();
+    if (!kIsWeb && !Platform.isAndroid) {
+      return _desktopPerspectiveCrop(
+        imagePath: imagePath,
+        outPath: outPath,
+        corners: corners,
+      );
+    }
     final flat = <double>[
       corners[0].dx, corners[0].dy,
       corners[1].dx, corners[1].dy,
@@ -403,6 +439,20 @@ class ImageEnhancerService {
     bool restorePrintColors = true,
     void Function(double progress, String stage)? onStageProgress,
   }) async {
+    if (!kIsWeb && !Platform.isAndroid) {
+      onStageProgress?.call(0.4, 'Enhancing print & details...');
+      final res = await _desktopEnhance(
+        imagePath: imagePath,
+        scale: 2,
+        clarity: 0.45,
+        autoTone: restorePrintColors ? 0.55 : 0.20,
+        vibrance: 0.22,
+        engine: 'desktop_restore',
+      );
+      onStageProgress?.call(1.0, 'Done');
+      return res;
+    }
+
     _ensureMethodHandler();
     _restoreStageCb = onStageProgress;
     final outPath = await _createTempPreviewPath();
@@ -446,6 +496,15 @@ class ImageEnhancerService {
     }
     final dest = '${dir.path}/hd_${const Uuid().v4()}.png';
     if (originalPath != null && strength < 0.995) {
+      if (!kIsWeb && !Platform.isAndroid) {
+        await _desktopBlendImages(
+          originalPath: originalPath,
+          enhancedPath: enhancedPath,
+          outPath: dest,
+          strength: strength.clamp(0.0, 1.0),
+        );
+        return dest;
+      }
       await _channel.invokeMethod<String>(
         'blendEnhancedImage',
         {
@@ -469,6 +528,15 @@ class ImageEnhancerService {
   }) async {
     if (strength >= 0.995) return enhancedPath;
     final outPath = await _createTempPreviewPath();
+    if (!kIsWeb && !Platform.isAndroid) {
+      await _desktopBlendImages(
+        originalPath: originalPath,
+        enhancedPath: enhancedPath,
+        outPath: outPath,
+        strength: strength.clamp(0.0, 1.0),
+      );
+      return outPath;
+    }
     await _channel.invokeMethod<String>(
       'blendEnhancedImage',
       {
@@ -478,6 +546,184 @@ class ImageEnhancerService {
         'strength': strength.clamp(0.0, 1.0),
       },
     );
+    return outPath;
+  }
+
+  static Future<ImageEnhanceResult> _desktopEnhance({
+    required String imagePath,
+    required int scale,
+    required double clarity,
+    required double autoTone,
+    required double vibrance,
+    required String engine,
+  }) async {
+    final outPath = await _createTempPreviewPath();
+    final raw = await File(imagePath).readAsBytes();
+    final res = await Isolate.run(() {
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return null;
+      var work = img.bakeOrientation(decoded);
+      final srcW = work.width;
+      final srcH = work.height;
+      if (scale > 1) {
+        final maxOut = 2800;
+        final factor = math.min(
+          scale.toDouble(),
+          maxOut / math.max(1, math.max(srcW, srcH)),
+        );
+        if (factor > 1.05) {
+          work = img.copyResize(
+            work,
+            width: math.max(1, (srcW * factor).round()),
+            height: math.max(1, (srcH * factor).round()),
+            interpolation: img.Interpolation.cubic,
+          );
+        }
+      }
+      final contrast = 1.0 + autoTone * 0.28 + clarity * 0.14;
+      final sat = 1.0 + vibrance * 0.45;
+      work = img.adjustColor(
+        work,
+        contrast: contrast,
+        saturation: sat,
+        brightness: 1.0 + autoTone * 0.04,
+      );
+      final outBytes = Uint8List.fromList(img.encodePng(work));
+      return (srcW: srcW, srcH: srcH, outW: work.width, outH: work.height, bytes: outBytes);
+    });
+    if (res == null) throw Exception('Cannot decode image');
+    await File(outPath).writeAsBytes(res.bytes, flush: true);
+    return ImageEnhanceResult(
+      outPath: outPath,
+      srcWidth: res.srcW,
+      srcHeight: res.srcH,
+      outWidth: res.outW,
+      outHeight: res.outH,
+      engine: engine,
+    );
+  }
+
+  static Future<void> _desktopBlendImages({
+    required String originalPath,
+    required String enhancedPath,
+    required String outPath,
+    required double strength,
+  }) async {
+    final origRaw = await File(originalPath).readAsBytes();
+    final enhRaw = await File(enhancedPath).readAsBytes();
+    final outBytes = await Isolate.run(() {
+      final origDec = img.decodeImage(origRaw);
+      final enhDec = img.decodeImage(enhRaw);
+      if (enhDec == null) return enhRaw;
+      if (origDec == null) return Uint8List.fromList(img.encodePng(enhDec));
+      var orig = img.bakeOrientation(origDec);
+      final enh = img.bakeOrientation(enhDec);
+      if (orig.width != enh.width || orig.height != enh.height) {
+        orig = img.copyResize(orig,
+            width: enh.width,
+            height: enh.height,
+            interpolation: img.Interpolation.cubic);
+      }
+      final out = img.Image(width: enh.width, height: enh.height);
+      final s = strength.clamp(0.0, 1.0);
+      final inv = 1.0 - s;
+      for (int y = 0; y < enh.height; y++) {
+        for (int x = 0; x < enh.width; x++) {
+          final op = orig.getPixel(x, y);
+          final ep = enh.getPixel(x, y);
+          out.setPixelRgba(
+            x,
+            y,
+            (op.r * inv + ep.r * s).round().clamp(0, 255),
+            (op.g * inv + ep.g * s).round().clamp(0, 255),
+            (op.b * inv + ep.b * s).round().clamp(0, 255),
+            (op.a * inv + ep.a * s).round().clamp(0, 255),
+          );
+        }
+      }
+      return Uint8List.fromList(img.encodePng(out));
+    });
+    await File(outPath).writeAsBytes(outBytes, flush: true);
+  }
+
+  static Future<String> _desktopPerspectiveCrop({
+    required String imagePath,
+    required String outPath,
+    required List<Offset> corners,
+  }) async {
+    final raw = await File(imagePath).readAsBytes();
+    final flatCorners = [
+      corners[0].dx, corners[0].dy,
+      corners[1].dx, corners[1].dy,
+      corners[2].dx, corners[2].dy,
+      corners[3].dx, corners[3].dy,
+    ];
+    final outBytes = await Isolate.run(() {
+      final dec = img.decodeImage(raw);
+      if (dec == null) return raw;
+      final src = img.bakeOrientation(dec);
+      final sw = src.width.toDouble();
+      final sh = src.height.toDouble();
+      final sx = [flatCorners[0] * sw, flatCorners[2] * sw, flatCorners[4] * sw, flatCorners[6] * sw];
+      final sy = [flatCorners[1] * sh, flatCorners[3] * sh, flatCorners[5] * sh, flatCorners[7] * sh];
+
+      double dist(int a, int b) =>
+          math.sqrt(math.pow(sx[a] - sx[b], 2) + math.pow(sy[a] - sy[b], 2));
+      final topW = dist(0, 1);
+      final botW = dist(3, 2);
+      final leftH = dist(0, 3);
+      final rightH = dist(1, 2);
+      int outW = math.max(topW, botW).round().clamp(64, 2400);
+      int outH = math.max(leftH, rightH).round().clamp(64, 2400);
+
+      final dx = [0.0, outW.toDouble(), outW.toDouble(), 0.0];
+      final dy = [0.0, 0.0, outH.toDouble(), outH.toDouble()];
+      final a = List.generate(8, (_) => List<double>.filled(9, 0.0));
+      for (int i = 0; i < 4; i++) {
+        a[i * 2][0] = dx[i];
+        a[i * 2][1] = dy[i];
+        a[i * 2][2] = 1;
+        a[i * 2][6] = -dx[i] * sx[i];
+        a[i * 2][7] = -dy[i] * sx[i];
+        a[i * 2][8] = sx[i];
+
+        a[i * 2 + 1][3] = dx[i];
+        a[i * 2 + 1][4] = dy[i];
+        a[i * 2 + 1][5] = 1;
+        a[i * 2 + 1][6] = -dx[i] * sy[i];
+        a[i * 2 + 1][7] = -dy[i] * sy[i];
+        a[i * 2 + 1][8] = sy[i];
+      }
+      for (int col = 0; col < 8; col++) {
+        int piv = col;
+        for (int r = col + 1; r < 8; r++) {
+          if (a[r][col].abs() > a[piv][col].abs()) piv = r;
+        }
+        final tmp = a[col];
+        a[col] = a[piv];
+        a[piv] = tmp;
+        final div = a[col][col].abs() < 1e-12 ? 1e-12 : a[col][col];
+        for (int c = col; c < 9; c++) a[col][c] /= div;
+        for (int r = 0; r < 8; r++) {
+          if (r == col) continue;
+          final f = a[r][col];
+          for (int c = col; c < 9; c++) a[r][c] -= f * a[col][c];
+        }
+      }
+      final h = List<double>.generate(8, (i) => a[i][8]);
+      final out = img.Image(width: outW, height: outH);
+      for (int y = 0; y < outH; y++) {
+        for (int x = 0; x < outW; x++) {
+          final w = h[6] * x + h[7] * y + 1.0;
+          final px = ((h[0] * x + h[1] * y + h[2]) / w).round().clamp(0, src.width - 1);
+          final py = ((h[3] * x + h[4] * y + h[5]) / w).round().clamp(0, src.height - 1);
+          final p = src.getPixel(px, py);
+          out.setPixelRgba(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt(), p.a.toInt());
+        }
+      }
+      return Uint8List.fromList(img.encodePng(out));
+    });
+    await File(outPath).writeAsBytes(outBytes, flush: true);
     return outPath;
   }
 }
