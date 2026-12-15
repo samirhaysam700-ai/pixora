@@ -40,16 +40,36 @@ class OpenAiCompatibleProvider implements AiProvider {
     return '$trimmed/chat/completions';
   }
 
-  Map<String, String> _buildHeaders() {
+  bool get _isGitHubModels {
+    final u = baseUrl.toLowerCase();
+    return u.contains('models.github.ai') ||
+        u.contains('models.inference.ai.azure.com');
+  }
+
+  Map<String, String> _buildHeaders({bool stream = true}) {
     final headers = <String, String>{
       'Content-Type': 'application/json',
-      'Accept': 'text/event-stream',
+      if (_isGitHubModels) ...{
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      } else
+        'Accept': stream ? 'text/event-stream' : 'application/json',
       ...extraHeaders,
     };
     if (apiKey.trim().isNotEmpty && !headers.containsKey('Authorization')) {
       headers['Authorization'] = 'Bearer ${apiKey.trim()}';
     }
     return headers;
+  }
+
+  /// Trims verbose prose inside tool descriptions for endpoints with strict
+  /// free-tier input token budgets (e.g., GitHub Models 8K token cap) while
+  /// keeping EVERY tool name and parameter schema 100% intact!
+  String _compactDescription(String desc) {
+    if (!_isGitHubModels || desc.length <= 120) return desc;
+    final dot = desc.indexOf('.');
+    if (dot > 20 && dot <= 130) return desc.substring(0, dot + 1);
+    return '${desc.substring(0, 117)}...';
   }
 
   List<Map<String, dynamic>> _encodeMessages(
@@ -189,7 +209,7 @@ class OpenAiCompatibleProvider implements AiProvider {
               'type': 'function',
               'function': {
                 'name': t.name,
-                'description': t.description,
+                'description': _compactDescription(t.description),
                 'parameters': t.parameters,
               },
             },
@@ -205,7 +225,7 @@ class OpenAiCompatibleProvider implements AiProvider {
         data: jsonEncode(payload),
         cancelToken: cancelToken,
         options: Options(
-          headers: _buildHeaders(),
+          headers: _buildHeaders(stream: true),
           responseType: ResponseType.stream,
         ),
       );
@@ -227,7 +247,49 @@ class OpenAiCompatibleProvider implements AiProvider {
     }
 
     final toolBuffers = <int, _PartialToolCall>{};
+    final nonSseBuffer = StringBuffer();
+    bool sawAnySseLine = false;
+    bool yieldedAnyText = false;
     String? finishReason;
+
+    void absorbToolCallList(List rawCalls) {
+      for (final item in rawCalls) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final rawIdx = (map['index'] as num?)?.toInt();
+        final id = map['id']?.toString();
+        int idx;
+        if (rawIdx != null) {
+          idx = rawIdx;
+        } else if (id != null && id.isNotEmpty) {
+          final existing = toolBuffers.entries
+              .where((e) => e.value.id == id)
+              .map((e) => e.key)
+              .toList();
+          idx = existing.isNotEmpty ? existing.first : toolBuffers.length;
+        } else {
+          idx = toolBuffers.isEmpty ? 0 : toolBuffers.keys.last;
+        }
+        final buf = toolBuffers.putIfAbsent(idx, _PartialToolCall.new);
+        if (id != null && id.isNotEmpty) buf.id = id;
+        final fn = map['function'];
+        if (fn is Map) {
+          final name = fn['name']?.toString();
+          if (name != null && name.isNotEmpty) {
+            if (buf.name.isEmpty || !buf.name.endsWith(name)) {
+              buf.name += name;
+            }
+          }
+          final args = fn['arguments'];
+          if (args is String && args.isNotEmpty) {
+            buf.argsBuf.write(args);
+          } else if (args is Map) {
+            buf.argsBuf.clear();
+            buf.argsBuf.write(jsonEncode(args));
+          }
+        }
+      }
+    }
 
     try {
       await for (final line in AiSseUtils.decodeLines(body.stream)) {
@@ -239,7 +301,11 @@ class OpenAiCompatibleProvider implements AiProvider {
         }
         final trimmed = line.trim();
         if (trimmed.isEmpty || trimmed.startsWith(':')) continue;
-        if (!trimmed.startsWith('data:')) continue;
+        if (!trimmed.startsWith('data:')) {
+          nonSseBuffer.writeln(trimmed);
+          continue;
+        }
+        sawAnySseLine = true;
         final dataStr = trimmed.substring(5).trim();
         if (dataStr == '[DONE]') {
           break;
@@ -266,34 +332,63 @@ class OpenAiCompatibleProvider implements AiProvider {
         final fr = first['finish_reason'] as String?;
         if (fr != null && fr.isNotEmpty) finishReason = fr;
 
-        final delta = first['delta'];
+        final delta = first['delta'] ?? first['message'];
         if (delta is Map<String, dynamic>) {
           final text = delta['content'];
           if (text is String && text.isNotEmpty) {
+            yieldedAnyText = true;
             yield AiStreamChunk(textDelta: text);
           }
 
           final rawCalls = delta['tool_calls'];
           if (rawCalls is List) {
-            for (final item in rawCalls) {
-              if (item is! Map<String, dynamic>) continue;
-              final idx = (item['index'] as num?)?.toInt() ?? 0;
-              final buf = toolBuffers.putIfAbsent(idx, _PartialToolCall.new);
-              final id = item['id'] as String?;
-              if (id != null && id.isNotEmpty) buf.id = id;
-              final fn = item['function'];
-              if (fn is Map<String, dynamic>) {
-                final name = fn['name'] as String?;
-                if (name != null && name.isNotEmpty) buf.name += name;
-                final args = fn['arguments'] as String?;
-                if (args != null && args.isNotEmpty) buf.argsBuf.write(args);
-              }
-            }
+            absorbToolCallList(rawCalls);
           }
         }
       }
     } on DioException catch (e) {
       throw AiSseUtils.classifyDioError(e);
+    }
+
+    // Fallback: handle providers (e.g., GitHub Models / Azure gateways) that
+    // returned a single non-SSE JSON completion body instead of `data:` lines!
+    if (!sawAnySseLine && nonSseBuffer.isNotEmpty) {
+      final rawBody = nonSseBuffer.toString().trim();
+      Map<String, dynamic>? decodedMap;
+      try {
+        final decoded = jsonDecode(rawBody);
+        if (decoded is Map<String, dynamic>) decodedMap = decoded;
+      } catch (_) {}
+
+      if (decodedMap != null) {
+        if (decodedMap['error'] != null) {
+          throw AiSseUtils.classifyHttpError(400, rawBody);
+        }
+        final choices = decodedMap['choices'];
+        if (choices is List && choices.isNotEmpty && choices.first is Map) {
+          final first = Map<String, dynamic>.from(choices.first as Map);
+          final fr = first['finish_reason']?.toString();
+          if (fr != null && fr.isNotEmpty) finishReason = fr;
+          final msg = first['message'] ?? first['delta'];
+          if (msg is Map) {
+            final text = msg['content'];
+            if (text is String && text.isNotEmpty) {
+              yieldedAnyText = true;
+              yield AiStreamChunk(textDelta: text);
+            }
+            final rawCalls = msg['tool_calls'];
+            if (rawCalls is List) {
+              absorbToolCallList(rawCalls);
+            }
+          }
+        }
+      } else {
+        throw AiProviderException(
+          kind: AiErrorKind.invalidResponse,
+          message:
+              'Unexpected non-JSON response from model endpoint (${rawBody.length > 120 ? rawBody.substring(0, 120) : rawBody}).',
+        );
+      }
     }
 
     final completedCalls = <AiToolCall>[];
@@ -322,6 +417,14 @@ class OpenAiCompatibleProvider implements AiProvider {
       );
     }
 
+    if (!yieldedAnyText && completedCalls.isEmpty) {
+      throw const AiProviderException(
+        kind: AiErrorKind.invalidResponse,
+        message:
+            'Model returned an empty response with no text or tool calls. Check your token permissions (e.g. models:read) or try another model.',
+      );
+    }
+
     yield AiStreamChunk(
       toolCalls: completedCalls,
       isDone: true,
@@ -347,8 +450,8 @@ class OpenAiCompatibleProvider implements AiProvider {
         cancelToken: cancelToken,
         options: Options(
           headers: {
-            ..._buildHeaders(),
-            'Accept': 'application/json',
+            ..._buildHeaders(stream: false),
+            if (!_isGitHubModels) 'Accept': 'application/json',
           },
           responseType: ResponseType.plain,
         ),

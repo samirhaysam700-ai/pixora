@@ -1,14 +1,15 @@
 ### بالعربية
-- **تفعيل «مساعد وردة المجاني المدمج ⚡ (`Warda AI Free`)» افتراضياً لكل مستخدمي التطبيق!**
-  - يعمل فوراً لكل من يثبّت التطبيق أو يجرّبه **بدون أي مفتاح API أو تسجيل دخول أو قيود** — لا توجد شاشة «أدخل مفتاح API» للمستخدم الجديد!
-  - يفهم أوامر التصميم العربية والإنجليزية (الفردية والمركّبة) وينفّذها مباشرة على اللوحة مع خطة حية وتراجع بضغطة واحدة: تغيير الخلفية والتدرجات وسماء النجوم وخلفيات بنترست، إضافة وتعديل النصوص والخطوط العربية (رقعة/كوفي/نسخ/أميري/كايرو مع تحميل تلقائي للخط)، ترتيب الصور (بولارويد/شبكة/أقواس/دوائر)، تظبيط التصميم وفصل التداخلات، إطارات الصور، إزالة الخلفية، الفلاتر، البحث التلقائي وإضافة عبارات وملصقات بيكس ارت وبنترست، صنع الملصقات وتوليد الصور، ومحاكاة أبعاد وألوان التصميم المرجعي!
-  - المستخدمون الحاليون الذين ربطوا حساب Google AI Studio أو OpenRouter يحتفظون بإعداداتهم كما هي، مع إمكانية التبديل بضغطة واحدة بين **«مساعد وردة المجاني ⚡»** و**Gemini / OpenRouter / OpenAI** في أي وقت!
-  - تصحيح تلقائي لأي نموذج Gemini قديم من نوع `-image` أو `transcribe` إلى `gemini-3.5-flash` تلقائياً.
-- **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~1 ميجا فقط!
+- **إصلاح جذري لنماذج GitHub Models (GPT-4o / GPT-4.1) وعدم تنفيذ الأدوات!**:
+  - إضافة الترويسات الرسمية المطلوبة لبوابة **GitHub Models** (`Accept: application/vnd.github+json` + `X-GitHub-Api-Version: 2022-11-28`).
+  - دعم قراءة الاستجابات بنوعيها (**SSE Streaming** وكذلك **JSON غير المتدفق** `choices[0].message.tool_calls`!) بحيث لا تُهمل استدعاءات الأدوات أبداً!
+  - ضغط تلقائي ذكي لوصف الأدوات والكتالوج ومعاينة الصورة لـ GitHub Models حتى تبقى الرسائل دائماً تحت الحد المجاني (`8,000 توكن`) وتنفّذ التعديلات بسرعة ودقة!
+  - منع ظهور رسالة «تم تنفيذ المطلوب بنجاح ✓» الوهمية عند عودة استجابة فارغة بدون تنفيذ أي أداة — الآن يظهر تشخيص واضح ومباشر للسبب.
+- **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~0.6 ميجا فقط!
 
 ### English
-- **Built-In Default Free AI (`Warda AI Free ⚡`) Enabled Out-of-the-Box for Everyone!**
-  - Works immediately on fresh install for every user with **ZERO API key, ZERO login, and ZERO rate limits** — no more API-key wall!
-  - Understands natural Arabic & English single and compound design commands and drives the full editor natively (backgrounds, gradients, starry night, Pinterest textures, texts & auto-downloaded Google Fonts, Polaroid/Grid/Arch/Circle layouts, overlap fixing, photo frames, cutout, filters, Picsart/Pinterest stickers, custom vector stickers, AI image generation, and reference color/layout cloning) with live checklists and 1-tap Undo.
-  - Preserves existing users' Gemini / OpenRouter / OpenAI keys, allows 1-tap switching anytime, auto-migrates legacy `-image`/`transcribe` Gemini models to `gemini-3.5-flash`, and supports zero-update shared cloud LLM proxy activation via Firestore `app_config/ai_copilot`.
-- Includes ~1 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!
+- **Fixed GitHub Models (`models.github.ai/inference`) Tool Calling & Silent Empty Responses!**:
+  - Added required GitHub Models headers (`Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`).
+  - Added full non-SSE JSON fallback parsing (`choices[0].message.tool_calls` + resilient `tool_calls` index matching) so tool calls are never silently dropped.
+  - Auto-compacted tool descriptions, catalogs, history, and preview size for GitHub Models' 8K free-tier token cap.
+  - Eliminated false "Done!" replies when a provider returns an empty response with zero executed tools.
+- Includes ~0.6 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!

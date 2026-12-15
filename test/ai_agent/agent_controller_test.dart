@@ -828,5 +828,38 @@ void main() {
         expect(textLayers.first.y, lessThan(0.25));
       },
     );
+
+    test(
+      'AgentController reports an explicit error instead of falsely claiming success when a provider returns an empty response with zero tool calls',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'EmptyReplyTest', width: 1080, height: 1080);
+
+        final emptyProvider = FakeAiProvider([
+          [const AiStreamChunk(textDelta: '', toolCalls: [], isDone: true)],
+        ]);
+
+        final agent = AgentController(
+          editor: editor,
+          registry: ToolRegistry(),
+          persistHistory: false,
+          stepVisualDelay: Duration.zero,
+          providerBuilder: () async => (
+            provider: emptyProvider,
+            config: const AiProviderConfig(allowImagePreview: false),
+            apiKey: 'test',
+          ),
+        );
+        addTearDown(agent.dispose);
+
+        await agent.sendMessage('غيّر الخلفية', isAr: true);
+        expect(agent.state.lastErrorKind, AiErrorKind.invalidResponse);
+        expect(agent.state.messages.last.isError, isTrue);
+        expect(agent.state.messages.last.content.contains('تم تنفيذ المطلوب'), isFalse);
+      },
+    );
   });
 }

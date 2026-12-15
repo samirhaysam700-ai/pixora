@@ -346,10 +346,14 @@ class AgentController extends StateNotifier<AgentState> {
     final visionImages = <AiVisionImage>[];
     final referenceVisionImages = <AiVisionImage>[];
     String? previewB64;
+    final isGitHubModels =
+        config.baseUrl.toLowerCase().contains('models.github.ai') ||
+        config.baseUrl.toLowerCase().contains('models.inference.ai.azure.com');
+
     if (config.allowImagePreview && canvasBoundaryKey != null) {
       previewB64 = await EditorStateSerializer.captureCanvasPreviewBase64(
         canvasBoundaryKey,
-        maxDim: 1024,
+        maxDim: isGitHubModels ? 512 : 1024,
       );
     }
     for (final att in attachments) {
@@ -424,10 +428,11 @@ class AgentController extends StateNotifier<AgentState> {
         state = state.copyWith(currentStep: step, streamingText: '');
 
         // Refresh serialized editor state each turn so the model sees every edit!
+        // For GitHub Models' 8K free-tier input budget, omit bulky catalogs & trim older turns.
         final stateJson = EditorStateSerializer.serialize(
           _editor.currentState,
           extraFonts: _extraFontsBuilder?.call() ?? const [],
-          includeCatalogs: step == 1,
+          includeCatalogs: step == 1 && !isGitHubModels,
         );
         final hasVisualThisTurn = pendingTurnCanvasB64 != null ||
             pendingTurnVision.isNotEmpty;
@@ -438,10 +443,14 @@ class AgentController extends StateNotifier<AgentState> {
           sessionAttachments: allSessionAttachments,
         );
 
+        final turnMessages = isGitHubModels && state.messages.length > 8
+            ? state.messages.sublist(state.messages.length - 8)
+            : state.messages;
+
         final turnResult = await _streamTurnWithFreeFallback(
           provider: provider,
           config: config,
-          messages: state.messages,
+          messages: turnMessages,
           tools: _registry.specs,
           systemPrompt: systemPrompt,
           imageBase64Jpeg: pendingTurnCanvasB64,
@@ -464,6 +473,31 @@ class AgentController extends StateNotifier<AgentState> {
 
         // Case A: Model returned final answer (no tool calls)
         if (turn.toolCalls.isEmpty) {
+          // NEVER falsely claim "Done!" when the provider returned empty text AND zero tools ran!
+          if (extracted.cleanedText.isEmpty && !anyMutation) {
+            final emptyErr = isAr
+                ? 'لم يُرجع النموذج أي تعديل أو استجابة (تحقق من صلاحية مفتاح API مثل models:read في GitHub، أو جرّب نموذجاً آخر مثل Gemini أو مساعد وردة المجاني ⚡).'
+                : 'The model returned an empty response without calling any tools. Check your API token permissions (e.g. models:read on GitHub) or try another model.';
+            final errMsg = AiChatMessage(
+              id: const Uuid().v4(),
+              role: AiMessageRole.assistant,
+              content: emptyErr,
+              timestamp: DateTime.now(),
+              isError: true,
+              errorKind: AiErrorKind.invalidResponse,
+            );
+            state = state.copyWith(
+              messages: [...state.messages, errMsg],
+              isRunning: false,
+              streamingText: '',
+              lastErrorKind: AiErrorKind.invalidResponse,
+              lastErrorMessage: emptyErr,
+              lastRunCanUndo: false,
+            );
+            await _saveHistory();
+            return;
+          }
+
           final finalAssistant = AiChatMessage(
             id: const Uuid().v4(),
             role: AiMessageRole.assistant,
