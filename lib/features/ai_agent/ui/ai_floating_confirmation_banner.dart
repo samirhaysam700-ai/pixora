@@ -236,12 +236,10 @@ class AiFloatingConfirmationBanner extends ConsumerWidget {
                       ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
-    );
+        );
   }
 }
