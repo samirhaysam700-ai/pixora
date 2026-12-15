@@ -414,63 +414,57 @@ class AiCreativeStudioService {
         continue;
       }
 
-      ui.Path? path;
       final rect = ui.Rect.fromCenter(
         center: ui.Offset(cx, cy),
         width: w,
         height: h,
       );
 
-      if (type == 'path') {
-        final d = (el['d'] ?? '').toString();
-        path = _parseSvgPath(d, scale);
-      } else {
-        path = _buildPrimitivePath(
-          type,
-          rect,
-          radius: ((el['radius'] as num?)?.toDouble() ?? 14.0) * scale,
-          points: ((el['points'] as num?)?.toInt() ?? 5).clamp(3, 32),
-        );
+      final ui.Path path = type == 'path'
+          ? _parseSvgPath((el['d'] ?? '').toString(), scale)
+          : _buildPrimitivePath(
+              type,
+              rect,
+              radius: ((el['radius'] as num?)?.toDouble() ?? 14.0) * scale,
+              points: ((el['points'] as num?)?.toInt() ?? 5).clamp(3, 32),
+            );
+
+      if (hasShadow) {
+        final shadowPaint = ui.Paint()
+          ..color = const ui.Color(0x55000000)
+          ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 18);
+        canvas.save();
+        canvas.translate(0, 10);
+        canvas.drawPath(path, shadowPaint);
+        canvas.restore();
       }
 
-      if (path != null) {
-        if (hasShadow) {
-          final shadowPaint = ui.Paint()
-            ..color = const ui.Color(0x55000000)
-            ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 18);
-          canvas.save();
-          canvas.translate(0, 10);
-          canvas.drawPath(path, shadowPaint);
-          canvas.restore();
+      final shouldFill = gradList.length >= 2 ||
+          fillInt != null ||
+          (strokeInt == null && fillHex != 'none');
+      if (shouldFill && fillHex != 'none') {
+        final fillPaint = ui.Paint()..style = ui.PaintingStyle.fill;
+        if (gradList.length >= 2) {
+          fillPaint.shader = ui.Gradient.linear(
+            rect.topLeft,
+            rect.bottomRight,
+            gradList,
+          );
+        } else {
+          fillPaint.color =
+              ui.Color(fillInt ?? 0xFFFFD700).withValues(alpha: opacity);
         }
+        canvas.drawPath(path, fillPaint);
+      }
 
-        final shouldFill = gradList.length >= 2 ||
-            fillInt != null ||
-            (strokeInt == null && fillHex != 'none');
-        if (shouldFill && fillHex != 'none') {
-          final fillPaint = ui.Paint()..style = ui.PaintingStyle.fill;
-          if (gradList.length >= 2) {
-            fillPaint.shader = ui.Gradient.linear(
-              rect.topLeft,
-              rect.bottomRight,
-              gradList,
-            );
-          } else {
-            fillPaint.color =
-                ui.Color(fillInt ?? 0xFFFFD700).withValues(alpha: opacity);
-          }
-          canvas.drawPath(path, fillPaint);
-        }
-
-        if (strokeInt != null && strokeW > 0) {
-          final strokePaint = ui.Paint()
-            ..style = ui.PaintingStyle.stroke
-            ..strokeWidth = strokeW
-            ..strokeCap = ui.StrokeCap.round
-            ..strokeJoin = ui.StrokeJoin.round
-            ..color = ui.Color(strokeInt).withValues(alpha: opacity);
-          canvas.drawPath(path, strokePaint);
-        }
+      if (strokeInt != null && strokeW > 0) {
+        final strokePaint = ui.Paint()
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = strokeW
+          ..strokeCap = ui.StrokeCap.round
+          ..strokeJoin = ui.StrokeJoin.round
+          ..color = ui.Color(strokeInt).withValues(alpha: opacity);
+        canvas.drawPath(path, strokePaint);
       }
 
       canvas.restore();
