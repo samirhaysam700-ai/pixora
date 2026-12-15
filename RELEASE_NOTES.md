@@ -1,12 +1,17 @@
 ### بالعربية
-- **معاينة بصرية حقيقية لأبعاد ومقاسات التصميم (`A4، ستوري، 1:1، كارت 9×5، مقاس مخصص...`)**:
-  - كل مقاس في الشاشة الرئيسية («بدء التصميم» و«مقاسات الطباعة والسوشيال») وداخل «مقاس اللوحة» في المحرر أصبح يعرض **معاينة مصغّرة بنفس نسبة العرض والارتفاع الحقيقية** (عمودي، أفقي، مربع) تماماً مثل برامج التصميم الاحترافية!
-  - في نافذة **«مقاس مخصص / كولاج»**، أضفت **بطاقة معاينة حيّة متحركة** تتغيّر فوراً أثناء كتابة العرض والارتفاع أو التبديل بين الطول والعرض (`↔`) مع توضيح الاتجاه (`عمودي / أفقي / مربع`) والمقاس بالـ `سم` والـ `px`!
-- **خيارات اختيار الصفحات عند الحفظ والتنزيل (`v2.45.2`)**: حفظ الصفحة الحالية فقط، أو كل الصفحات، أو تحديد أرقام صفحات معينة (`1، 3، 5-7`) لكل الصيغ (`PNG / JPG / PDF`).
+- **إصلاح نهائي لمشكلة الإطار حول الصور (التصاق كامل بدون فراغات في الزوايا!)**:
+  - عالجت مشكلة تدوير الصورة الزائد داخل الإطار وظهور فراغات عند الزوايا: الآن يُرسم الإطار كطبقة علوية متطابقة 100% فوق أطراف الصورة (`foregroundDecoration`) بحيث تلتصق الصورة بالإطار من جميع الجوانب والزوايا بدقة تامة سواء كانت الزوايا حادة أو مدوّرة أو دائرية أو قوسية أو نجمية أو سداسية!
+- **بطاقة طلب إذن عائمة للمساعد الذكي (`AI Copilot`) عند إغلاق أو تنزيل المحادثة**:
+  - عندما يطلب المساعد الذكي موافقتك على أي إجراء حساس أثناء إغلاقك أو تنزيلك لنافذة المحادثة، تظهر لك بطاقة زجاجية عائمة مباشرة فوق التصميم لتضغط **«موافقة وتنفيذ»** أو **«رفض / تخطي»** أو **«المحادثة»** دون أن يتوقف التصميم أو يختفي الطلب.
+- **زر مساعد `AI` شبه شفاف وأنيق فوق التصميم**:
+  - تم جعل زر المساعد الذكي العائم في المحرر زجاجياً وشبه شفاف في الوضع العادي حتى لا يحجب التصميم خلفه، ويصبح أوضح تلقائياً أثناء العمل أو عند وجود طلب إذن.
 - **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~1.3 ميجا فقط لمستخدمي `v2.45.x`!
 
 ### English
-- **Proportional Visual Previews for Every Canvas Size (`A4, Story, 1:1, 9×5 Card, Custom`)**:
-  - Every size preset on the Home Screen, Size & Collage Modal, and in-editor Canvas Size Panel now displays an accurate proportional mini artboard preview showing its true orientation and aspect ratio.
-  - Custom size sheet now includes a **live animated preview card** that morphs smoothly as you type custom dimensions or swap orientation (`↔`), displaying Portrait/Landscape/Square + `cm` & `px`.
-- Includes explicit export page selection (Current / All / Custom page numbers) and ~1.3 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!
+- **Fixed Image Frame Corner Gaps (100% Flush Photo Borders!)**:
+  - Rendered image borders via exact foreground overlays (`foregroundDecoration` for rect/rounded/circle and contour-matched `_ImageMaskBorderPainter` for arch/star/hexagon) so photos sit 100% flush against the inner border edges at every corner radius and stroke width with zero gaps!
+- **Floating AI Copilot Permission Banner When Minimized/Closed**:
+  - Whenever AI Copilot requests destructive-action confirmation while the AI chat sheet is closed or minimized, a sleek frosted glass permission card automatically floats directly over the editor with **Approve**, **Skip**, and **Chat** actions so you never miss a prompt.
+- **Semi-Transparent Frosted AI Copilot Button**:
+  - Made the floating AI Copilot button subtly translucent (`68%` frosted glass) while idle so your design peeks cleanly behind it, automatically brightening when AI is running or waiting for approval.
+- Includes ~1.3 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!

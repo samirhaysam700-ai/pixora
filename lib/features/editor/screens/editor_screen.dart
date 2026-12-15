@@ -13,10 +13,12 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/image_helper.dart';
+import '../../ai_agent/agent/agent_controller.dart';
 import '../../ai_agent/settings/ai_settings_screen.dart';
 import '../../ai_agent/tools/tool_registry.dart';
 import '../../ai_agent/ui/ai_copilot_fab.dart';
 import '../../ai_agent/ui/ai_copilot_sheet.dart';
+import '../../ai_agent/ui/ai_floating_confirmation_banner.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../../projects/models/project_model.dart';
@@ -66,6 +68,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     with WidgetsBindingObserver {
   final GlobalKey _exportKey = GlobalKey();
   bool _sheetOpen = false;
+  bool _isAiSheetOpen = false;
   int _contextualSubTab = 0;
   bool _exiting = false;
   StreamSubscription<LiveSharedProjectUpdate>? _collabSub;
@@ -347,7 +350,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   /// Opens the floating glassmorphism AI Copilot sheet wired to the live editor.
-  void _openAiCopilot() {
+  Future<void> _openAiCopilot() async {
+    if (_isAiSheetOpen) return;
     final hooks = EditorToolHooks(
       onZoomToFit: () => ref.read(editorProvider.notifier).setZoom(1.0),
       onPickImage: () async {
@@ -424,11 +428,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       },
     );
 
-    AiCopilotSheet.show(
-      context,
-      canvasBoundaryKey: _exportKey,
-      hooks: hooks,
-    );
+    setState(() => _isAiSheetOpen = true);
+    try {
+      await AiCopilotSheet.show(
+        context,
+        canvasBoundaryKey: _exportKey,
+        hooks: hooks,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isAiSheetOpen = false);
+      }
+    }
   }
 
   /// Opens Pro AI OCR screen (optionally preloaded with an image layer) and inserts
@@ -1445,6 +1456,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         _isGlobalOverlayTool(chrome.activeTool);
     final isBottomSheetVisible =
         !isInlineEditingText && (showGlobalTool || _sheetOpen);
+    final pendingAiConfirmation = ref.watch(
+      agentControllerProvider.select((s) => s.pendingConfirmation),
+    );
+    final showFloatingAiApproval =
+        pendingAiConfirmation != null && !_isAiSheetOpen;
+    final showApprovalAtBottom =
+        showFloatingAiApproval && !isInlineEditingText && !isBottomSheetVisible;
     final selectedType = chrome.selectedLayerType;
     final selectedForInline =
         isInlineEditingText ? ref.read(editorProvider).selectedLayer : null;
@@ -1868,12 +1886,31 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           ],
         ),
 
-        // ---- FLOATING GLOWING AI COPILOT BUTTON ----
-        if (!isInlineEditingText && !isBottomSheetVisible)
+        // ---- FLOATING SEMI-TRANSPARENT AI COPILOT BUTTON ----
+        if (!isInlineEditingText &&
+            !isBottomSheetVisible &&
+            !showApprovalAtBottom)
           PositionedDirectional(
             end: 14,
             bottom: 84 + MediaQuery.paddingOf(context).bottom,
             child: AiCopilotFab(onTap: _openAiCopilot),
+          ),
+
+        // ---- FLOATING AI PERMISSION BANNER (WHEN AI SHEET IS CLOSED/MINIMIZED) ----
+        if (showFloatingAiApproval)
+          Positioned(
+            left: 12,
+            right: 12,
+            top: showApprovalAtBottom
+                ? null
+                : MediaQuery.paddingOf(context).top + 62,
+            bottom: showApprovalAtBottom
+                ? 84 + MediaQuery.paddingOf(context).bottom
+                : null,
+            child: AiFloatingConfirmationBanner(
+              pending: pendingAiConfirmation,
+              onOpenChat: _openAiCopilot,
+            ),
           ),
 
         // ---- FLOATING COMPACT INLINE TEXT KEYBOARD BAR (NEVER SHRINKS ARTBOARD!) ----

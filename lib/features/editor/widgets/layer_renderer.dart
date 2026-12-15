@@ -338,12 +338,22 @@ class LayerContentWidget extends StatelessWidget {
       );
     }
 
+    final double outerRadius = layer.cornerRadius * canvasScale;
+    final bool hasBorder = layer.strokeWidth > 0 && layer.strokeColor != null;
+    final double borderW = hasBorder ? layer.strokeWidth * canvasScale : 0.0;
+    final bool isCircle = layer.imageMask == ImageMaskShape.circle;
+    final bool isCustomMask = layer.imageMask == ImageMaskShape.arch ||
+        layer.imageMask == ImageMaskShape.star ||
+        layer.imageMask == ImageMaskShape.hexagon;
+
     // Apply Frame Mask Shape (rect with cornerRadius, circle, arch, star, hexagon)
+    // and paint border as a FOREGROUND overlay so the image sits 100% flush under
+    // the border with ZERO corner rounding gap or sub-pixel hairline!
     Widget framed;
     switch (layer.imageMask) {
       case ImageMaskShape.rect:
         framed = ClipRRect(
-          borderRadius: BorderRadius.circular(layer.cornerRadius * canvasScale),
+          borderRadius: BorderRadius.circular(outerRadius),
           child: inner,
         );
       case ImageMaskShape.circle:
@@ -353,36 +363,46 @@ class LayerContentWidget extends StatelessWidget {
       case ImageMaskShape.hexagon:
         framed = ClipPath(
           clipper: _ImageMaskClipper(layer.imageMask),
-          child: inner,
+          child: hasBorder
+              ? CustomPaint(
+                  foregroundPainter: _ImageMaskBorderPainter(
+                    shape: layer.imageMask,
+                    color: Color(layer.strokeColor!),
+                    strokeWidth: borderW * 2.0,
+                  ),
+                  child: inner,
+                )
+              : inner,
         );
     }
 
-    // Optional frame border & drop shadow for images
-    final hasBorder = layer.strokeWidth > 0 && layer.strokeColor != null;
+    // Drop shadow (on background decoration) + crisp flush foreground border for rect/circle
     if (hasBorder || layer.hasShadow) {
-      final isCircle = layer.imageMask == ImageMaskShape.circle;
+      final radiusObj = isCircle ? null : BorderRadius.circular(outerRadius);
       framed = Container(
-        decoration: BoxDecoration(
-          shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
-          borderRadius: isCircle
-              ? null
-              : BorderRadius.circular(layer.cornerRadius * canvasScale),
-          border: hasBorder
-              ? Border.all(
-                  color: Color(layer.strokeColor!),
-                  width: layer.strokeWidth * canvasScale,
-                )
-              : null,
-          boxShadow: layer.hasShadow
-              ? [
+        decoration: layer.hasShadow && !isCustomMask
+            ? BoxDecoration(
+                shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+                borderRadius: radiusObj,
+                boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.38),
                     blurRadius: 16 * canvasScale,
                     offset: Offset(0, 6 * canvasScale),
                   ),
-                ]
-              : null,
-        ),
+                ],
+              )
+            : null,
+        foregroundDecoration: hasBorder && !isCustomMask
+            ? BoxDecoration(
+                shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+                borderRadius: radiusObj,
+                border: Border.all(
+                  color: Color(layer.strokeColor!),
+                  width: borderW,
+                ),
+              )
+            : null,
         child: framed,
       );
     }
@@ -1254,6 +1274,36 @@ class _ImageMaskClipper extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(covariant _ImageMaskClipper oldClipper) => oldClipper.shape != shape;
+}
+
+class _ImageMaskBorderPainter extends CustomPainter {
+  final ImageMaskShape shape;
+  final Color color;
+  final double strokeWidth;
+
+  const _ImageMaskBorderPainter({
+    required this.shape,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = _ImageMaskClipper(shape).getClip(size);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ImageMaskBorderPainter oldDelegate) =>
+      oldDelegate.shape != shape ||
+      oldDelegate.color != color ||
+      oldDelegate.strokeWidth != strokeWidth;
 }
 
 class _CurvedTextPainter extends CustomPainter {
