@@ -5435,6 +5435,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
         if (cachedFileExistsSync(bg.imagePath)) {
           return Image.file(
             File(bg.imagePath!),
+            cacheWidth: 1400,
             fit: BoxFit.cover,
             gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
@@ -5470,6 +5471,7 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
   Widget _buildBasePhoto(EditorState state) {
     Widget photo = Image.file(
       File(state.baseImagePath!),
+      cacheWidth: 1400,
       fit: BoxFit.cover,
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,

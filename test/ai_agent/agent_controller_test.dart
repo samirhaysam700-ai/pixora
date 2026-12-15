@@ -801,7 +801,7 @@ void main() {
           persistHistory: false,
           stepVisualDelay: Duration.zero,
           providerBuilder: () async => (
-            provider: WardaFreeAiProvider(),
+            provider: WardaFreeAiProvider(enableCloudFreeLlm: false),
             config: const AiProviderConfig(
               providerKind: AiProviderKind.custom,
               modelName: WardaFreeAiProvider.builtInModelId,

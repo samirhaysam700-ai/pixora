@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -37,14 +36,13 @@ class AiCopilotSheet extends ConsumerStatefulWidget {
     required GlobalKey canvasBoundaryKey,
     required EditorToolHooks hooks,
   }) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.22),
-      builder: (_) => AiCopilotSheet(
-        canvasBoundaryKey: canvasBoundaryKey,
-        hooks: hooks,
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => AiCopilotSheet(
+          canvasBoundaryKey: canvasBoundaryKey,
+          hooks: hooks,
+        ),
       ),
     );
   }
@@ -304,53 +302,6 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     });
   }
 
-  Future<void> _launchReferenceWizard(bool isAr) async {
-    await _pickImagesWithRole(AiAttachmentRole.reference, isAr: isAr);
-    if (!mounted) return;
-    final hasRef = _pendingAttachments
-        .any((a) => a.role == AiAttachmentRole.reference);
-    if (!hasRef) return;
-
-    final addPhotos = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          isAr ? 'اختر صورك للتصميم 🖼️' : 'Add Your Photos 🖼️',
-          style: const TextStyle(fontWeight: FontWeight.w900),
-        ),
-        content: Text(
-          isAr
-              ? 'تم إرفاق التصميم المرجعي بنجاح! هل تريد اختيار صورك الآن ليضعها المساعد داخل إطارات التصميم؟ (أو استخدم الصور الموجودة على اللوحة حالياً)'
-              : 'Reference design attached! Would you like to pick your own photos to place inside its frames? (Or keep existing canvas photos)',
-          style: const TextStyle(fontSize: 13, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(isAr ? 'استخدم صور اللوحة' : 'Use Canvas Photos'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primaryViolet,
-            ),
-            child: Text(isAr ? 'اختيار صوري الآن' : 'Pick My Photos'),
-          ),
-        ],
-      ),
-    );
-    if (addPhotos == true && mounted) {
-      await _pickImagesWithRole(AiAttachmentRole.asset, isAr: isAr);
-    }
-    if (!mounted) return;
-    if (_inputCtrl.text.trim().isEmpty) {
-      _inputCtrl.text = isAr
-          ? 'حاكِ التصميم المرجعي المرفق 1:1 بنفس الشكل بالظبط: ابدأ بتحليل أبعاده وألوانه وخلفيته، وطبّق نفس الخلفية بالظبط (من بنترست أو بالذكاء الاصطناعي لو منقوشة/مزخرفة)، ونفس العبارات المكتوبة بالظبط وبأقرب خط مطابق، ونفس أماكن وميل وإطارات الصور مع صوري، وأي زخارف أو ملصقات أو شريط لاصق أو ورود غير موجودة ابحث عنها في بيكس ارت أو بنترست أو صمّمها وأضفها بدقة.'
-          : 'Clone the attached reference design 1:1 faithfully: first analyze its exact aspect ratio, colors & background, recreate the exact background (via Pinterest or AI generation if textured/illustrated), keep every written phrase verbatim in the closest matching font, match exact photo slots/tilts/frames with my photos, and fetch or design every missing sticker, tape, floral, or ornament via Picsart/Pinterest/custom sticker/AI.';
-      setState(() {});
-    }
-  }
-
   Future<void> _send(String text, {required bool isAr}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty && _pendingAttachments.isEmpty) return;
@@ -440,79 +391,44 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
       }
     });
 
-    final kbBottom = MediaQuery.viewInsetsOf(context).bottom;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: kbBottom),
-      child: DraggableScrollableSheet(
-        initialChildSize: 0.56,
-        minChildSize: 0.30,
-        maxChildSize: 0.94,
-        snap: true,
-        snapSizes: const [0.35, 0.56, 0.94],
-        builder: (ctx, sheetScrollCtrl) {
-          return ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? AppColors.darkSurface.withValues(alpha: 0.90)
-                      : Colors.white.withValues(alpha: 0.92),
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(28)),
-                  border: Border(
-                    top: BorderSide(
-                      color: AppColors.primaryViolet.withValues(alpha: 0.38),
-                      width: 1.4,
+    return Scaffold(
+      backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // Full-Screen Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      gradient: AppColors.primaryGradient,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: Colors.white,
+                      size: 19,
                     ),
                   ),
-                ),
-                child: Column(
-                  children: [
-                    // Drag handle + Header
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 42,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: AppColors.borderSubtle(isDark),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  gradient: AppColors.primaryGradient,
-                                  borderRadius: BorderRadius.circular(11),
-                                ),
-                                child: const Icon(
-                                  Icons.auto_awesome_rounded,
-                                  color: Colors.white,
-                                  size: 19,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      isAr
-                                          ? 'المساعد الذكي AI Copilot'
-                                          : 'AI Copilot',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w900,
-                                        color: AppColors.textPrimary(isDark),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isAr
+                              ? 'المساعد الذكي AI Copilot'
+                              : 'AI Copilot',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            color: AppColors.textPrimary(isDark),
                                       ),
                                     ),
                                     InkWell(
@@ -619,18 +535,17 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
+                                tooltip: isAr ? 'العودة للتصميم' : 'Back to canvas',
                                 onPressed: () => Navigator.of(context).pop(),
                                 icon: Icon(
                                   Icons.close_rounded,
-                                  size: 20,
+                                  size: 21,
                                   color: AppColors.textMuted(isDark),
                                 ),
                               ),
                             ],
                           ),
-                        ],
-                      ),
-                    ),
+                        ),
                     Divider(height: 1, color: AppColors.borderSubtle(isDark)),
 
                     // Live Plan Checklist (compact scrollable while running, collapsible 1-line summary after finish)
@@ -699,10 +614,6 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                               },
                             ),
                     ),
-
-                    // Quick 1-Tap Pro Design Controls Bar (always accessible when not running!)
-                    if (!agent.isRunning)
-                      _buildQuickProControlsBar(isAr, isDark),
 
                     // Pending Attachments Strip (with 1-tap Reference vs Asset toggle!)
                     if (_pendingAttachments.isNotEmpty || _isPreparingAttachments)
@@ -849,11 +760,7 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                   ],
                 ),
               ),
-            ),
-          );
-        },
-      ),
-    );
+            );
   }
 
   Widget _buildWelcomeSuggestions(
@@ -1406,6 +1313,8 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                             File(att.localPath),
                             width: 68,
                             height: 68,
+                            cacheWidth: 220,
+                            gaplessPlayback: true,
                             fit: BoxFit.cover,
                           )
                         else
@@ -1483,6 +1392,8 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                             File(att.localPath),
                             width: 68,
                             height: 68,
+                            cacheWidth: 220,
+                            gaplessPlayback: true,
                             fit: BoxFit.cover,
                           )
                         else
@@ -1572,103 +1483,6 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     );
   }
 
-  Widget _buildQuickProControlsBar(bool isAr, bool isDark) {
-    final actions = <({String label, IconData icon, Color color, VoidCallback onTap})>[
-      (
-        label: isAr ? 'محاكاة تصميم 🎨' : 'Copy Design 🎨',
-        icon: Icons.auto_awesome_mosaic_rounded,
-        color: AppColors.primaryPink,
-        onTap: () => _launchReferenceWizard(isAr),
-      ),
-      (
-        label: isAr ? 'تابلوه بولارويد' : 'Polaroid Board',
-        icon: Icons.photo_library_outlined,
-        color: AppColors.primaryViolet,
-        onTap: () => _send(
-          isAr
-              ? 'رتّب كل الصور في تابلوه بولارويد أنيق (polaroid_scatter مع إطارات بولارويد وظل ناعم) بدون أي تداخل، واضبط خلفية ناعمة وعنوان راقي في الأعلى بدون ملامسة الصور.'
-              : 'Arrange all photos into a clean Polaroid memory board (polaroid_scatter with Polaroid frames & soft shadows, zero overlap) with a refined title in the top margin.',
-          isAr: isAr,
-        ),
-      ),
-      (
-        label: isAr ? 'ترتيب شبكة احترافي' : 'Clean Pro Grid',
-        icon: Icons.grid_view_rounded,
-        color: AppColors.secondaryTeal,
-        onTap: () => _send(
-          isAr
-              ? 'استخدم arrange_photos_layout لترتيب كل الصور في شبكة متناسقة بإطارات بيضاء أنيقة وظل خفيف مع ترك مساحة نظيفة فوق وتحت للنصوص بدون أي تداخل.'
-              : 'Use arrange_photos_layout to arrange all photos in a crisp framed grid with white borders, subtle shadows, and clean top/bottom margins with zero overlap.',
-          isAr: isAr,
-        ),
-      ),
-      (
-        label: isAr ? 'عبارة بيكس ارت ✨' : 'Picsart Phrase ✨',
-        icon: Icons.brush_rounded,
-        color: Colors.amber.shade700,
-        onTap: () => _send(
-          isAr
-              ? 'ابحث في بيكس ارت (search_picsart) عن مخطوطة أو عبارة عربية راقية تناسب التصميم وضعها في مكان فارغ أنيق دون تغطية أي وجه أو صورة.'
-              : 'Search Picsart for a stylish transparent calligraphy sticker matching this design and place it cleanly in an open margin.',
-          isAr: isAr,
-        ),
-      ),
-      (
-        label: isAr ? 'صحّح التصميم 🪄' : 'Fix Layout 🪄',
-        icon: Icons.auto_fix_high_rounded,
-        color: Colors.blueAccent,
-        onTap: () => _send(
-          isAr
-              ? 'افحص التصميم الحالي بصرياً بدقة، أزل أي عناصر مزعجة أو ضخمة فوق الصور، ورتّب الصور والنصوص بشكل متناسق واحترافي باستخدام build_pro_design أو arrange_photos_layout.'
-              : 'Visually inspect the current canvas, remove any oversized/clashing overlays, and fix all photo & text spacing cleanly using arrange_photos_layout or build_pro_design.',
-          isAr: isAr,
-        ),
-      ),
-    ];
-
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        itemCount: actions.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 7),
-        itemBuilder: (_, i) {
-          final a = actions[i];
-          return InkWell(
-            borderRadius: BorderRadius.circular(99),
-            onTap: a.onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-              decoration: BoxDecoration(
-                color: a.color.withValues(alpha: isDark ? 0.18 : 0.10),
-                borderRadius: BorderRadius.circular(99),
-                border: Border.all(
-                  color: a.color.withValues(alpha: 0.36),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(a.icon, size: 14, color: a.color),
-                  const SizedBox(width: 5),
-                  Text(
-                    a.label,
-                    style: TextStyle(
-                      fontSize: 11.2,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.white : a.color,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   Widget _buildPendingAttachmentsStrip(bool isAr, bool isDark) {
     return Container(
       width: double.infinity,
@@ -1732,6 +1546,8 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                             File(att.localPath),
                             width: 72,
                             height: 72,
+                            cacheWidth: 220,
+                            gaplessPlayback: true,
                             fit: BoxFit.cover,
                           ),
                           Positioned(

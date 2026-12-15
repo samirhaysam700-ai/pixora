@@ -662,6 +662,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                               File(p.thumbnailPath!),
                                               key: ValueKey(
                                                   '${p.id}_${p.updatedAt.millisecondsSinceEpoch}'),
+                                              cacheWidth: 360,
+                                              gaplessPlayback: true,
+                                              filterQuality: FilterQuality.medium,
                                               fit: BoxFit.contain,
                                             ),
                                           ),
@@ -1051,6 +1054,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               child: p.thumbnailPath != null && File(p.thumbnailPath!).existsSync()
                   ? Image.file(
                       File(p.thumbnailPath!),
+                      cacheWidth: 140,
+                      gaplessPlayback: true,
                       fit: BoxFit.cover,
                     )
                   : Icon(

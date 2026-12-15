@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -59,22 +57,18 @@ class AiFloatingConfirmationBanner extends ConsumerWidget {
                 ),
               ],
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                  decoration: BoxDecoration(
-                    color: (isDark ? const Color(0xFF171326) : Colors.white)
-                        .withValues(alpha: isDark ? 0.90 : 0.94),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AppColors.primaryPink.withValues(alpha: 0.55),
-                      width: 1.3,
-                    ),
-                  ),
-                  child: Column(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                color: (isDark ? const Color(0xFF171326) : Colors.white)
+                    .withValues(alpha: isDark ? 0.95 : 0.98),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: AppColors.primaryPink.withValues(alpha: 0.55),
+                  width: 1.3,
+                ),
+              ),
+              child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -242,7 +236,7 @@ class AiFloatingConfirmationBanner extends ConsumerWidget {
                       ),
                     ],
                   ),
-                ),
+                ],
               ),
             ),
           ),

@@ -1,10 +1,9 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
-/// Frosted-glass panel following Pixora's glassmorphism design tokens:
-/// BackdropFilter blur 20, white at 8% opacity (dark), 1px border at 12% opacity.
+/// Lightweight translucent glass-styled panel optimized for 60 FPS on low-end
+/// Android GPUs (avoids expensive per-card BackdropFilter framebuffer copies).
 class GlassPanel extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -40,35 +39,27 @@ class GlassPanel extends StatelessWidget {
       width: width,
       height: height,
       margin: margin,
+      padding: padding,
       decoration: BoxDecoration(
+        color: tint ??
+            (isDark
+                ? AppColors.darkSurface.withValues(alpha: 0.92)
+                : Colors.white.withValues(alpha: 0.95)),
         borderRadius: radius,
+        border: Border.all(
+          color: borderColor ?? AppColors.glassBorder(isDark),
+          width: 1.0,
+        ),
         boxShadow: boxShadow ??
             [
               BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
+                color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.06),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
               ),
             ],
       ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: tint ?? AppColors.glassFill(isDark),
-              borderRadius: radius,
-              border: Border.all(
-                color: borderColor ?? AppColors.glassBorder(isDark),
-                width: 1.0,
-              ),
-            ),
-            child: child,
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 }

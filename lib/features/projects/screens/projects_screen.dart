@@ -259,7 +259,12 @@ class ProjectsScreen extends ConsumerWidget {
                                   children: [
                                     if (thumb != null &&
                                         File(thumb).existsSync())
-                                      Image.file(File(thumb), fit: BoxFit.cover)
+                                      Image.file(
+                                        File(thumb),
+                                        cacheWidth: 380,
+                                        gaplessPlayback: true,
+                                        fit: BoxFit.cover,
+                                      )
                                     else
                                       Container(
                                         decoration: BoxDecoration(
@@ -410,6 +415,8 @@ class ProjectsScreen extends ConsumerWidget {
                                             File(p.thumbnailPath!),
                                             key: ValueKey(
                                                 '${p.id}_${p.updatedAt.millisecondsSinceEpoch}'),
+                                            cacheWidth: 380,
+                                            gaplessPlayback: true,
                                             fit: BoxFit.cover,
                                           )
                                         else

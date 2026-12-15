@@ -27,6 +27,14 @@ class WardaFreeAiProvider implements AiProvider {
 
   static ({String proxyUrl, String modelName, DateTime fetchedAt})? _cachedProxy;
   static const Duration _proxyCacheTtl = Duration(minutes: 15);
+  static const String _pollinationsChatUrl =
+      'https://text.pollinations.ai/openai/v1/chat/completions';
+
+  final bool enableCloudFreeLlm;
+  String? _pendingCloudReply;
+  DateTime? _cloudCooldownUntil;
+
+  WardaFreeAiProvider({this.enableCloudFreeLlm = true});
 
   static bool isBuiltInConfig(AiProviderConfig config) =>
       config.baseUrl.trim() == builtInEndpoint ||
@@ -117,7 +125,7 @@ class WardaFreeAiProvider implements AiProvider {
       }
     }
 
-    // 2. Built-in Smart Multi-Turn Arabic & English Design Engine
+    // 2. Built-in Smart Multi-Turn Arabic & English Design Engine + REAL Free Cloud GPT LLM!
     final editorState = _extractEditorState(systemPrompt);
     final attachments = _extractAttachments(systemPrompt);
     final lastUserMsg = _findLastUserMessage(messages);
@@ -142,14 +150,65 @@ class WardaFreeAiProvider implements AiProvider {
         );
         return;
       }
+      final cachedReply = _pendingCloudReply;
+      _pendingCloudReply = null;
+      final anyFailed = results.any((r) => !r.success);
       yield AiStreamChunk(
-        textDelta: _summarizeToolResults(results, isAr: isAr),
+        textDelta: (!anyFailed && cachedReply != null && cachedReply.isNotEmpty)
+            ? cachedReply
+            : _summarizeToolResults(results, isAr: isAr),
         isDone: true,
       );
       return;
     }
 
-    // Turn 1: Plan & execute tools directly from the user's request!
+    // 2A. REAL FREE CLOUD GPT LLM (Pollinations OpenAI-compatible, ZERO API key!)
+    // Truly understands ANY natural Arabic/Egyptian/English design request and emits
+    // ALL required tool_calls in ONE single shot (avoiding cooldown waste)!
+    _pendingCloudReply = null;
+    int? cloudRetryAfterSec;
+    final inCooldown = _cloudCooldownUntil != null &&
+        DateTime.now().isBefore(_cloudCooldownUntil!);
+    if (enableCloudFreeLlm && !inCooldown && userText.isNotEmpty) {
+      final cloudRes = await _callFreeCloudLlm(
+        userText: userText,
+        messages: messages,
+        editorState: editorState,
+        attachments: attachments,
+        isAr: isAr,
+        cancelToken: cancelToken,
+      );
+      if (cloudRes != null) {
+        if (cloudRes.retryAfterSec != null) {
+          cloudRetryAfterSec = cloudRes.retryAfterSec;
+          _cloudCooldownUntil =
+              DateTime.now().add(Duration(seconds: cloudRes.retryAfterSec!));
+        } else if (cloudRes.calls.isNotEmpty || cloudRes.reply.isNotEmpty) {
+          if (cloudRes.calls.isNotEmpty) {
+            _pendingCloudReply = cloudRes.reply;
+            final planBlock = cloudRes.planBullets.length >= 2
+                ? '<plan>\n${cloudRes.planBullets.map((b) => '- $b').join('\n')}\n</plan>\n'
+                : '';
+            yield AiStreamChunk(
+              textDelta: planBlock,
+              toolCalls: cloudRes.calls,
+              isDone: true,
+            );
+            return;
+          }
+          yield AiStreamChunk(
+            textDelta: cloudRes.reply,
+            isDone: true,
+          );
+          return;
+        }
+      }
+    } else if (inCooldown) {
+      cloudRetryAfterSec =
+          _cloudCooldownUntil!.difference(DateTime.now()).inSeconds.clamp(1, 60);
+    }
+
+    // 2B. Instant Local Fallback Engine (runs when offline or during free cloud 45s cooldown!)
     final planResult = _planInitialCalls(
       userText: userText,
       editorState: editorState,
@@ -169,25 +228,268 @@ class WardaFreeAiProvider implements AiProvider {
       return;
     }
 
-    // Helpful conversational fallback when no specific edit command matched
+    // Helpful response (mentions cooldown cleanly if free cloud tier was briefly rate-limited)
+    if (cloudRetryAfterSec != null) {
+      yield AiStreamChunk(
+        textDelta: isAr
+            ? 'النموذج السحابي المجاني مشغول حالياً (يمكن المحاولة مرة أخرى بعد $cloudRetryAfterSec ثانية)، أو يمكنك ربط **Google Gemini المجاني** من إعدادات AI لسرعة فورية غير محدودة بدون انتظار!'
+            : 'The free cloud model is in a brief cooldown (${cloudRetryAfterSec}s). Retry in a few seconds, or connect free **Google Gemini** in AI Settings for unlimited instant speed!',
+        isDone: true,
+      );
+      return;
+    }
+
     yield AiStreamChunk(
       textDelta: isAr
-          ? 'أهلاً بك في **مساعد وردة المجاني ⚡**! أقدر أنفّذ لك تعديلات فورية بدون أي مفتاح API، جرّب مثلاً:\n'
-              '• «خلي الخلفية كحلي غامق وضيف عنوان "عروض الصيف" باللون الذهبي فوق»\n'
-              '• «رتّب الصور في تابلوه بولارويد» أو «رتّب الصور في شبكة»\n'
-              '• «ظبط التصميم» (فصل التداخل وتوسيط العناصر)\n'
-              '• «أضف عبارة عربية عن الصداقة من بيكس ارت» أو «أضف برواز أبيض للصورة»\n'
-              '• «طبّق فلتر سينمائي» أو «أزل خلفية الصورة» أو «ولّد خلفية رخام أبيض وذهبي»\n\n'
-              'وللذكاء المحادثي المتقدم يمكنك أيضاً اختيار **Gemini** أو **OpenRouter** المجاني من قائمة النماذج بالأعلى.'
-          : 'Welcome to **Warda AI Free ⚡**! I can edit your design right away with zero API key. Try:\n'
-              '• "Change background to dark navy and add gold title \'Summer Sale\' at top"\n'
-              '• "Arrange photos in a Polaroid board" or "Clean grid layout"\n'
-              '• "Fix layout" (auto-separates overlaps & centers elements)\n'
-              '• "Add a calligraphy sticker from Picsart" or "Add white border"\n'
-              '• "Apply cinematic filter", "Remove background", or "Generate marble background"\n\n'
-              'For full conversational LLM reasoning, you can also pick free **Gemini** or **OpenRouter** from the model menu above.',
+          ? 'أهلاً بك في **مساعد وردة المجاني ⚡**! اكتب أي تعديل تريده على تصميمك وسأنفّذه مباشرة على اللوحة (تغيير خلفية، إضافة نصوص وخطوط عربية، ترتيب الصور بولارويد/شبكة، تظبيط التداخل، فلاتر، عبارات وملصقات بيكس ارت وبنترست، أو محاكاة تصميم مرجعي).'
+          : 'Welcome to **Warda AI Free ⚡**! Tell me any edit you want on your design and I will execute it directly on canvas.',
       isDone: true,
     );
+  }
+
+  // ==================== REAL FREE CLOUD LLM (ZERO API KEY) ====================
+
+  Future<({
+    List<AiToolCall> calls,
+    List<String> planBullets,
+    String reply,
+    int? retryAfterSec,
+  })?> _callFreeCloudLlm({
+    required String userText,
+    required List<AiChatMessage> messages,
+    required Map<String, dynamic> editorState,
+    required List<Map<String, dynamic>> attachments,
+    required bool isAr,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 35),
+          validateStatus: (_) => true,
+        ),
+      );
+
+      final compactLayers = <Map<String, dynamic>>[];
+      final rawLayers = editorState['layers'];
+      if (rawLayers is List) {
+        for (final item in rawLayers.take(20)) {
+          if (item is! Map) continue;
+          compactLayers.add({
+            'id': item['id'],
+            'type': item['type'],
+            'name': item['name'],
+            if (item['isSelected'] == true) 'selected': true,
+            if (item['text'] != null) 'text': item['text'],
+            'x': item['x'],
+            'y': item['y'],
+            'wPct': item['widthPct'],
+            if (item['color'] != null) 'color': item['color'],
+            if (item['fontFamily'] != null) 'font': item['fontFamily'],
+          });
+        }
+      }
+
+      final compactState = jsonEncode({
+        'canvas': editorState['canvas'],
+        'background': editorState['background'],
+        'selectedLayerId': editorState['selectedLayerId'],
+        'layoutDiagnostics': editorState['layoutDiagnostics'],
+        'layers': compactLayers,
+        if (attachments.isNotEmpty) 'attachments': attachments,
+      });
+
+      final sysPrompt = '''
+You are **Warda AI Copilot**, an expert graphic designer inside warda editor.
+Respond ONLY with ONE valid JSON object (no markdown fences, no extra prose):
+{
+  "plan": ["short step 1", "short step 2"],
+  "reply": "Short friendly confirmation in the user's language (${isAr ? 'Arabic' : 'English'})",
+  "tool_calls": [
+    {"name": "tool_name", "arguments": {...}}
+  ]
+}
+
+RULES:
+1. Execute EVERY edit requested in ONE batch inside "tool_calls" (do NOT ask unnecessary questions when clear!).
+2. For targeted edits on an existing canvas, touch ONLY what the user asked — NEVER clear or delete unrelated layers!
+3. For "ظبط التصميم" / fix layout: keep all user layers, fix every overlap in layoutDiagnostics, center top/bottom texts (x=0.50), shrink wide banners overlapping corner stickers (width=0.60).
+4. For reference cloning (attachment role="reference"): call analyze_reference_image first, or build_pro_design with matching style/colors/frames.
+5. Logical canvas width is 360px. Coordinates x,y are normalized 0.0..1.0. Arabic fonts: Aref Ruqaa, Reem Kufi, Amiri, Cairo, Tajawal, El Messiri, Lalezar, Marhey, Gulzar.
+
+TOOLS:
+- set_background: {type:"solid"|"gradient"|"starryNight"|"transparent"|"blur", color:"#HEX", gradientColors:["#HEX","#HEX"], gradientAngle:135}
+- set_canvas_size: {width:int, height:int}
+- add_text: {text:str, x:0..1, y:0..1, fontFamily:str, fontSize:14..48, fontWeight:400..900, color:"#HEX", hasShadow:bool, strokeColor:"#HEX", strokeWidth:0..6, alignment:"center"|"left"|"right"}
+- edit_text: {layerId:str, text:str}
+- set_color: {layerId:str, color:"#HEX"}
+- set_font: {layerId:str, fontFamily:str, fontWeight:int}
+- set_size: {layerId:str, fontSize:10..120}
+- set_shadow: {layerId:str, enabled:bool}
+- set_stroke: {layerId:str, color:"#HEX", width:0..10}
+- move: {layerId:str, x:0..1, y:0..1}
+- resize: {layerId:str, width:0.05..1.2}
+- rotate: {layerId:str, degrees:-360..360}
+- set_opacity: {layerId:str, opacity:0.1..1.0}
+- delete: {layerId:str}
+- duplicate: {layerId:str}
+- set_layer_frame: {layerId:str, frameStyle:"polaroid"|"white_border"|"gold_border"|"rounded"|"circle"|"arch"|"star"|"none", borderColor:"#HEX", cornerRadius:0..50, hasShadow:bool}
+- remove_background: {layerId:str}
+- apply_filter: {name:"Teal & Orange"|"Vintage"|"Noir"|"Golden Hour"|"Cool"|"Matte"|"Cyberpunk"|"Vivid", intensity:0..1}
+- set_adjustment: {name:"brightness"|"contrast"|"saturation"|"warmth"|"sharpness"|"vignette", value:-1..1}
+- apply_effect: {type:"blur"|"glitch"|"halftone"|"lightLeak", amount:0..1}
+- arrange_photos_layout: {style:"auto"|"grid"|"polaroid_scatter"|"hero_plus_strip"|"editorial_magazine"|"arch_gallery"|"circle_memories", frameStyle:"polaroid"|"white_border"|"gold_border"|"rounded"|"circle"|"arch"|"none", topReserve:0.18, bottomReserve:0.14}
+- build_pro_design: {clearExisting:bool, canvasWidth:int, canvasHeight:int, background:{...}, photoLayout:{...}, texts:[{text,x,y,role,fontFamily,color,hasShadow}], accents:[{kind,x,y,sizePct,color}]}
+- clear_canvas: {keepPhotos:bool}
+- search_picsart: {query:str, limit:6}
+- search_pinterest: {query:str, limit:6}
+- add_web_image: {pinId:str, x:0..1, y:0..1, width:0.1..1.0, asBackground:bool, removeBackground:bool}
+- place_attached_image: {attachmentId:str, x:0..1, y:0..1, width:0.1..1.0, removeBackground:bool}
+- create_custom_sticker: {name:str, x:0..1, y:0..1, width:0.1..0.5, elements:[{type:"burst"|"badge"|"crown"|"ribbon"|"heart"|"star"|"circle"|"text", x:50, y:50, w:84, h:84, fillColor:"#HEX", text:str, fontSize:22}]}
+- generate_ai_image: {prompt:str, asBackground:bool, removeBackground:bool, x:0.5, y:0.5, width:0.5}
+- analyze_reference_image: {}
+- export: {format:"png"|"jpg"|"pdf", quality:95, scale:2, transparent:false}
+
+CURRENT EDITOR STATE:
+$compactState
+''';
+
+      final recentHistory = <Map<String, String>>[
+        {'role': 'system', 'content': sysPrompt},
+      ];
+      for (final m in messages.length > 6
+          ? messages.sublist(messages.length - 6)
+          : messages) {
+        if (m.role == AiMessageRole.user && m.content.trim().isNotEmpty) {
+          recentHistory.add({'role': 'user', 'content': m.content.trim()});
+        } else if (m.role == AiMessageRole.assistant &&
+            m.content.trim().isNotEmpty) {
+          recentHistory.add({'role': 'assistant', 'content': m.content.trim()});
+        }
+      }
+
+      final resp = await dio.post<dynamic>(
+        _pollinationsChatUrl,
+        data: jsonEncode({
+          'model': 'openai',
+          'stream': false,
+          'messages': recentHistory,
+        }),
+        cancelToken: cancelToken,
+        options: Options(
+          headers: const {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': 'WardaEditor/2.48',
+          },
+          responseType: ResponseType.plain,
+        ),
+      );
+
+      final status = resp.statusCode ?? 0;
+      final bodyStr = (resp.data ?? '').toString();
+      if (status == 402 || status == 429) {
+        final secMatch = RegExp(r'Retry after (\d+)s', caseSensitive: false)
+            .firstMatch(bodyStr);
+        final waitSec =
+            int.tryParse(secMatch?.group(1) ?? '')?.clamp(5, 90) ?? 45;
+        return (
+          calls: const <AiToolCall>[],
+          planBullets: const <String>[],
+          reply: '',
+          retryAfterSec: waitSec,
+        );
+      }
+      if (status < 200 || status >= 300 || bodyStr.trim().isEmpty) {
+        return null;
+      }
+
+      final outer = jsonDecode(bodyStr);
+      if (outer is! Map) return null;
+      final choices = outer['choices'];
+      if (choices is! List || choices.isEmpty || choices.first is! Map) {
+        return null;
+      }
+      final msg = (choices.first as Map)['message'];
+      final rawContent =
+          (msg is Map ? msg['content']?.toString() : null)?.trim() ?? '';
+      if (rawContent.isEmpty) return null;
+
+      final parsed = _extractJsonObject(rawContent);
+      if (parsed == null) {
+        return (
+          calls: const <AiToolCall>[],
+          planBullets: const <String>[],
+          reply: rawContent,
+          retryAfterSec: null,
+        );
+      }
+
+      final reply = (parsed['reply'] ?? '').toString().trim();
+      final planRaw = parsed['plan'];
+      final planBullets = planRaw is List
+          ? planRaw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+          : <String>[];
+
+      final rawCalls = parsed['tool_calls'];
+      final calls = <AiToolCall>[];
+      int seq = DateTime.now().millisecondsSinceEpoch % 100000;
+      if (rawCalls is List) {
+        for (final item in rawCalls) {
+          if (item is! Map) continue;
+          final name = (item['name'] ?? '').toString().trim();
+          if (name.isEmpty) continue;
+          final rawArgs = item['arguments'];
+          Map<String, dynamic> argsMap = const {};
+          if (rawArgs is Map) {
+            argsMap = Map<String, dynamic>.from(rawArgs);
+          } else if (rawArgs is String && rawArgs.trim().isNotEmpty) {
+            try {
+              final d = jsonDecode(rawArgs);
+              if (d is Map) argsMap = Map<String, dynamic>.from(d);
+            } catch (_) {}
+          }
+          calls.add(
+            AiToolCall(
+              id: 'wcloud_${seq++}',
+              name: name,
+              arguments: argsMap,
+            ),
+          );
+        }
+      }
+
+      return (
+        calls: calls,
+        planBullets: planBullets,
+        reply: reply,
+        retryAfterSec: null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic>? _extractJsonObject(String raw) {
+    var s = raw.trim();
+    if (s.startsWith('```')) {
+      s = s.replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '');
+      s = s.replaceFirst(RegExp(r'\s*```$'), '').trim();
+    }
+    try {
+      final d = jsonDecode(s);
+      if (d is Map<String, dynamic>) return d;
+    } catch (_) {}
+    final firstBrace = s.indexOf('{');
+    final lastBrace = s.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        final d = jsonDecode(s.substring(firstBrace, lastBrace + 1));
+        if (d is Map<String, dynamic>) return d;
+      } catch (_) {}
+    }
+    return null;
   }
 
   // ==================== FOLLOW-UP TURN HANDLER ====================

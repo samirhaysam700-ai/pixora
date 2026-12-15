@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -20,6 +21,10 @@ import 'features/projects/data/project_repository.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Keep decoded image RAM lean so low-end 2-4 GB Android phones stay fast & crash-free!
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 56 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 110;
+
   if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
@@ -41,7 +46,6 @@ Future<void> main() async {
   await Hive.openBox<String>('warda_custom_assets');
   await Hive.openBox<String>(CustomFontsNotifier.boxName);
   await CustomFontsNotifier.preloadAllOnStartup();
-  await GoogleFontsLibraryService.preloadDownloadedFontsOnStartup();
 
   // Strictly isolate projects per account (guest vs signed-in uid)
   final initialUid =
@@ -49,9 +53,18 @@ Future<void> main() async {
   final initialScope = AtomicProjectStorage.scopeForUid(initialUid);
   await AtomicProjectStorage.initialize(initialScope: initialScope);
   await ProjectRepository.migrateLegacyIfNeeded(initialScope);
-  await _cleanupUnusedPinterestFiles();
 
   runApp(const ProviderScope(child: PixoraApp()));
+
+  // Defer heavy disk/font preloading & cache cleanup after first frame paints for instant startup!
+  unawaited(Future.microtask(() async {
+    try {
+      await GoogleFontsLibraryService.preloadDownloadedFontsOnStartup();
+    } catch (_) {}
+    try {
+      await _cleanupUnusedPinterestFiles();
+    } catch (_) {}
+  }));
 }
 
 /// Only Favorites are kept offline: delete old Pinterest copies that no saved

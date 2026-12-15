@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -771,6 +770,8 @@ class _MiniPagePreview extends StatelessWidget {
                           File(page.baseImagePath!).existsSync())
                         Image.file(
                           File(page.baseImagePath!),
+                          cacheWidth: 320,
+                          gaplessPlayback: true,
                           fit: BoxFit.cover,
                         ),
                       for (final layer in page.layers)
@@ -827,7 +828,12 @@ class _MiniPagePreview extends StatelessWidget {
         );
       case BackgroundType.image:
         if (bg.imagePath != null && File(bg.imagePath!).existsSync()) {
-          return Image.file(File(bg.imagePath!), fit: BoxFit.cover);
+          return Image.file(
+            File(bg.imagePath!),
+            cacheWidth: 320,
+            gaplessPlayback: true,
+            fit: BoxFit.cover,
+          );
         }
         return Container(color: Color(bg.solidColor));
       case BackgroundType.transparent:
@@ -836,26 +842,15 @@ class _MiniPagePreview extends StatelessWidget {
         final colors = bg.gradientColors.length >= 2
             ? bg.gradientColors.map(Color.new).toList()
             : [Color(bg.solidColor), AppColors.primaryViolet];
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: colors,
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: colors,
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
-            BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                sigmaX: math.min(bg.blurSigma, 12.0),
-                sigmaY: math.min(bg.blurSigma, 12.0),
-              ),
-              child: Container(color: Colors.black.withValues(alpha: 0.08)),
-            ),
-          ],
+          ),
+          child: Container(color: Colors.black.withValues(alpha: 0.08)),
         );
       case BackgroundType.starryNight:
         return CustomPaint(
