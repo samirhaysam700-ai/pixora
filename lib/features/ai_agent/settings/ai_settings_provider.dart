@@ -81,7 +81,7 @@ class AiSettingsNotifier extends StateNotifier<AiSettingsState> {
       case AiProviderKind.openaiCompatible:
         return 'gpt-4o-mini';
       case AiProviderKind.gemini:
-        return 'gemini-2.5-flash';
+        return 'gemini-3.5-flash-lite';
       case AiProviderKind.anthropic:
         return 'claude-sonnet-4-20250514';
       case AiProviderKind.custom:
@@ -186,10 +186,10 @@ class AiSettingsNotifier extends StateNotifier<AiSettingsState> {
   }
 
   /// 1-click official OpenRouter OAuth 2.0 PKCE browser sign-in.
-  /// Unlocks free models including `openai/gpt-oss-120b:free` with zero copy/paste!
+  /// Unlocks live free tool+vision models including `google/gemma-4-31b-it:free` with zero copy/paste!
   Future<OpenRouterOAuthResult> signInWithOpenRouter({
     required bool isAr,
-    String preferredModel = 'openai/gpt-oss-120b:free',
+    String preferredModel = 'google/gemma-4-31b-it:free',
   }) async {
     if (state.isOAuthInProgress) {
       return OpenRouterOAuthResult(

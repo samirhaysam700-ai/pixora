@@ -467,8 +467,8 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
                         const SizedBox(height: 2),
                         Text(
                           isAr
-                              ? 'نفس طريقة Buddy بدون نسخ مفاتيح — يشغّل نماذج OpenAI GPT-OSS المجانية وLlama وGemma مجاناً!'
-                              : 'Buddy-style browser login — zero key copy/paste. Unlocks Free OpenAI GPT-OSS, Llama 3.3, Gemma 3 & Qwen3!',
+                              ? 'نفس طريقة Buddy بدون نسخ مفاتيح — يشغّل Gemma 4 Vision وNVIDIA Nemotron وGLM 5.3 مجاناً مع رؤية الصور وأدوات المحرر!'
+                              : 'Buddy-style browser login — zero key copy/paste. Unlocks Free Gemma 4 Vision, NVIDIA Nemotron & GLM 5.3 with Vision + Tools!',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.4,
@@ -486,9 +486,9 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  _miniBadge('OpenAI GPT-OSS 120B (Free)', AppColors.primaryViolet),
-                  _miniBadge('Llama 3.3 70B (Free)', AppColors.secondaryTeal),
-                  _miniBadge('Gemma 3 Vision (Free)', AppColors.primaryPink),
+                  _miniBadge('Gemma 4 31B Vision (Free)', AppColors.primaryViolet),
+                  _miniBadge('Nemotron 3.5 Vision (Free)', AppColors.secondaryTeal),
+                  _miniBadge('GLM 5.3 (Free)', AppColors.primaryPink),
                   _miniBadge(
                     isAr ? 'تبديل تلقائي عند الضغط' : 'Auto-Fallback',
                     Colors.blueAccent,
@@ -614,9 +614,9 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
               ? 'Google Gemini المجاني (AI Studio)'
               : 'Google Gemini Free Tier (AI Studio)',
           subtitle: isAr
-              ? 'يشغّل Gemini 2.5 Flash السريع جداً مع فهم التصميم والصور مجاناً بحساب Google.'
-              : 'Runs ultra-fast Gemini 2.5 Flash with full image vision & tool calling free via Google AI Studio.',
-          badges: const ['gemini-2.5-flash', '1M Context', 'Vision 👁'],
+              ? 'يشغّل Gemini 3.5 Flash Lite السريع جداً مع فهم التصميم والصور والأدوات مجاناً بحساب Google.'
+              : 'Runs ultra-fast Gemini 3.5 Flash Lite with full image vision & tool calling free via Google AI Studio.',
+          badges: const ['gemini-3.5-flash-lite', '1M Context', 'Vision 👁'],
           isConnected: isGeminiActive,
           buttonLabel: isAr ? 'تفعيل Gemini المجاني' : 'Connect Gemini Free',
           onTap: () => _openQuickConnectDialog(
@@ -629,7 +629,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
             tokenHint: 'AIza...',
             kind: AiProviderKind.gemini,
             baseUrl: AiSettingsNotifier.defaultBaseUrlFor(AiProviderKind.gemini),
-            defaultModel: 'gemini-2.5-flash',
+            defaultModel: 'gemini-3.5-flash-lite',
           ),
         ),
         const SizedBox(height: 12),
@@ -935,7 +935,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
                     _presetChip(
                       'OpenRouter Free ✨',
                       AiModelCatalogService.openRouterBaseUrl,
-                      'openai/gpt-oss-120b:free',
+                      'google/gemma-4-31b-it:free',
                     ),
                     _presetChip(
                       'GitHub Free OpenAI',

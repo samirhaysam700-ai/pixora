@@ -43,7 +43,13 @@ class GeminiProvider implements AiProvider {
       };
 
   /// Recursively sanitizes JSON schema into Gemini-compatible schema objects.
-  Map<String, dynamic> _sanitizeSchema(Map<String, dynamic> schema) {
+  Map<String, dynamic>? _sanitizeSchema(Map<String, dynamic> schema) {
+    final rawProps = schema['properties'];
+    if (rawProps is Map && rawProps.isEmpty) {
+      // Gemini v1beta rejects OBJECT declarations with empty properties map;
+      // omit `parameters` entirely for zero-argument functions.
+      return null;
+    }
     final out = <String, dynamic>{};
     for (final entry in schema.entries) {
       final k = entry.key;
@@ -51,16 +57,23 @@ class GeminiProvider implements AiProvider {
       if (k == 'additionalProperties' || k == 'default') continue;
       if (k == 'type' && v is String) {
         out['type'] = v.toUpperCase();
-      } else if (k == 'properties' && v is Map<String, dynamic>) {
+      } else if (k == 'properties' && v is Map) {
         final props = <String, dynamic>{};
         for (final pe in v.entries) {
-          if (pe.value is Map<String, dynamic>) {
-            props[pe.key] = _sanitizeSchema(pe.value as Map<String, dynamic>);
+          if (pe.value is Map) {
+            final sanitized =
+                _sanitizeSchema(Map<String, dynamic>.from(pe.value as Map));
+            if (sanitized != null) {
+              props['${pe.key}'] = sanitized;
+            }
           }
         }
         out['properties'] = props;
-      } else if (k == 'items' && v is Map<String, dynamic>) {
-        out['items'] = _sanitizeSchema(v);
+      } else if (k == 'items' && v is Map) {
+        final sanitized = _sanitizeSchema(Map<String, dynamic>.from(v));
+        if (sanitized != null) {
+          out['items'] = sanitized;
+        }
       } else {
         out[k] = v;
       }
@@ -107,11 +120,16 @@ class GeminiProvider implements AiProvider {
           parts.add({'text': m.content});
         }
         for (final tc in m.toolCalls) {
+          // Gemini 3.x / 3.5 requires thoughtSignature echoed back on functionCall parts.
+          final sig = tc.thoughtSignature.isNotEmpty
+              ? tc.thoughtSignature
+              : 'skip_thought_signature_validator';
           parts.add({
             'functionCall': {
               'name': tc.name,
               'args': tc.arguments,
             },
+            'thoughtSignature': sig,
           });
         }
         if (parts.isNotEmpty) {
@@ -161,15 +179,14 @@ class GeminiProvider implements AiProvider {
     if (tools.isNotEmpty) {
       payload['tools'] = [
         {
-          'functionDeclarations': tools
-              .map(
-                (t) => {
-                  'name': t.name,
-                  'description': t.description,
-                  'parameters': _sanitizeSchema(t.parameters),
-                },
-              )
-              .toList(),
+          'functionDeclarations': tools.map((t) {
+            final sanitizedParams = _sanitizeSchema(t.parameters);
+            return <String, dynamic>{
+              'name': t.name,
+              'description': t.description,
+              if (sanitizedParams != null) 'parameters': sanitizedParams,
+            };
+          }).toList(),
         },
       ];
     }
@@ -246,8 +263,9 @@ class GeminiProvider implements AiProvider {
 
         for (final part in parts) {
           if (part is! Map<String, dynamic>) continue;
+          final isThought = part['thought'] == true;
           final txt = part['text'];
-          if (txt is String && txt.isNotEmpty) {
+          if (!isThought && txt is String && txt.isNotEmpty) {
             yield AiStreamChunk(textDelta: txt);
           }
           final fc = part['functionCall'];
@@ -258,11 +276,16 @@ class GeminiProvider implements AiProvider {
             final args = rawArgs is Map<String, dynamic>
                 ? rawArgs
                 : <String, dynamic>{};
+            final sig = (part['thoughtSignature'] ??
+                    part['thought_signature'] ??
+                    '')
+                .toString();
             toolCalls.add(
               AiToolCall(
                 id: 'gemini_call_${callSeq++}_${DateTime.now().microsecondsSinceEpoch}',
                 name: name,
                 arguments: args,
+                thoughtSignature: sig,
               ),
             );
           }

@@ -32,55 +32,55 @@ class AiModelCatalogService {
   static const String deepSeekBaseUrl = 'https://api.deepseek.com/v1';
   static const String openAiBaseUrl = 'https://api.openai.com/v1';
 
-  /// Ordered fallback list of free tool-capable OpenRouter models (including OpenAI OSS!).
+  /// Ordered fallback list of live verified free tool-capable OpenRouter models.
   static const List<AiModelEntry> openRouterFreeDefaults = [
     AiModelEntry(
-      id: 'openai/gpt-oss-120b:free',
-      name: 'OpenAI GPT-OSS 120B (Free)',
-      isFree: true,
-      supportsTools: true,
-      supportsVision: false,
-      contextLength: 131072,
-    ),
-    AiModelEntry(
-      id: 'openai/gpt-oss-20b:free',
-      name: 'OpenAI GPT-OSS 20B (Free)',
-      isFree: true,
-      supportsTools: true,
-      supportsVision: false,
-      contextLength: 131072,
-    ),
-    AiModelEntry(
-      id: 'meta-llama/llama-3.3-70b-instruct:free',
-      name: 'Llama 3.3 70B Instruct (Free)',
-      isFree: true,
-      supportsTools: true,
-      supportsVision: false,
-      contextLength: 131072,
-    ),
-    AiModelEntry(
-      id: 'qwen/qwen3-coder:free',
-      name: 'Qwen3 Coder (Free)',
-      isFree: true,
-      supportsTools: true,
-      supportsVision: false,
-      contextLength: 262144,
-    ),
-    AiModelEntry(
-      id: 'google/gemma-3-27b-it:free',
-      name: 'Google Gemma 3 27B Vision (Free)',
+      id: 'google/gemma-4-31b-it:free',
+      name: 'Google Gemma 4 31B Vision (Free)',
       isFree: true,
       supportsTools: true,
       supportsVision: true,
-      contextLength: 96000,
+      contextLength: 131072,
     ),
     AiModelEntry(
-      id: 'deepseek/deepseek-r1:free',
-      name: 'DeepSeek R1 (Free)',
+      id: 'google/gemma-4-26b-a4b-it:free',
+      name: 'Google Gemma 4 26B Vision (Free)',
+      isFree: true,
+      supportsTools: true,
+      supportsVision: true,
+      contextLength: 131072,
+    ),
+    AiModelEntry(
+      id: 'nvidia/nemotron-3.5-super-vl:free',
+      name: 'NVIDIA Nemotron 3.5 Super Vision (Free)',
+      isFree: true,
+      supportsTools: true,
+      supportsVision: true,
+      contextLength: 131072,
+    ),
+    AiModelEntry(
+      id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+      name: 'NVIDIA Nemotron 3 Ultra 550B (Free)',
       isFree: true,
       supportsTools: true,
       supportsVision: false,
-      contextLength: 163840,
+      contextLength: 131072,
+    ),
+    AiModelEntry(
+      id: 'z-ai/glm-5.3:free',
+      name: 'GLM 5.3 (Free)',
+      isFree: true,
+      supportsTools: true,
+      supportsVision: false,
+      contextLength: 131072,
+    ),
+    AiModelEntry(
+      id: 'meta/muse-ember-1.1:free',
+      name: 'Meta Muse Ember 1.1 Vision (Free)',
+      isFree: true,
+      supportsTools: true,
+      supportsVision: true,
+      contextLength: 131072,
     ),
   ];
 
@@ -122,24 +122,24 @@ class AiModelCatalogService {
 
   static const List<AiModelEntry> geminiDefaults = [
     AiModelEntry(
-      id: 'gemini-2.5-flash',
-      name: 'Gemini 2.5 Flash (Free Tier • Vision)',
+      id: 'gemini-3.5-flash-lite',
+      name: 'Gemini 3.5 Flash Lite (AI Studio Free • Vision)',
       isFree: true,
       supportsTools: true,
       supportsVision: true,
       contextLength: 1000000,
     ),
     AiModelEntry(
-      id: 'gemini-2.0-flash',
-      name: 'Gemini 2.0 Flash (Free Tier • Vision)',
+      id: 'gemini-3.5-flash',
+      name: 'Gemini 3.5 Flash (Vision • Tools)',
       isFree: true,
       supportsTools: true,
       supportsVision: true,
       contextLength: 1000000,
     ),
     AiModelEntry(
-      id: 'gemini-2.5-pro',
-      name: 'Gemini 2.5 Pro (Vision)',
+      id: 'gemini-3.5-pro',
+      name: 'Gemini 3.5 Pro (Vision • High Quality)',
       isFree: false,
       supportsTools: true,
       supportsVision: true,
@@ -219,7 +219,7 @@ class AiModelCatalogService {
     return openAiDirectDefaults;
   }
 
-  /// Returns ordered fallback free model IDs when an OpenRouter `:free` model
+  /// Returns ordered fallback free model IDs when a free model
   /// hits rate-limit (429) or temporary overload (503).
   static List<String> freeFallbackChainFor(AiProviderConfig config) {
     final url = config.baseUrl.toLowerCase();
@@ -235,10 +235,17 @@ class AiModelCatalogService {
           .where((id) => id != config.modelName)
           .toList();
     }
+    if (config.providerKind == AiProviderKind.gemini) {
+      return geminiDefaults
+          .where((m) => m.isFree)
+          .map((m) => m.id)
+          .where((id) => id != config.modelName)
+          .toList();
+    }
     return const [];
   }
 
-  /// Fetches live available models from OpenRouter or any OpenAI-compatible `/models` endpoint.
+  /// Fetches live available models from Google Gemini, OpenRouter, or any OpenAI-compatible `/models` endpoint.
   static Future<List<AiModelEntry>> fetchLiveModels({
     required AiProviderConfig config,
     String apiKey = '',
@@ -247,8 +254,16 @@ class AiModelCatalogService {
     final fallback = curatedFor(config);
     final urlLower = config.baseUrl.toLowerCase();
 
-    if (config.providerKind == AiProviderKind.gemini ||
-        config.providerKind == AiProviderKind.anthropic ||
+    if (config.providerKind == AiProviderKind.gemini) {
+      return _fetchLiveGeminiModels(
+        baseUrl: config.baseUrl,
+        apiKey: apiKey,
+        freeOnly: freeOnly,
+        fallback: fallback,
+      );
+    }
+
+    if (config.providerKind == AiProviderKind.anthropic ||
         urlLower.contains('models.github.ai')) {
       return freeOnly ? fallback.where((m) => m.isFree).toList() : fallback;
     }
@@ -327,6 +342,98 @@ class AiModelCatalogService {
             (b.id.startsWith('openai/') ? 3 : 0);
         if (scoreA != scoreB) return scoreB.compareTo(scoreA);
         return a.id.compareTo(b.id);
+      });
+      return out;
+    } catch (_) {
+      return freeOnly ? fallback.where((m) => m.isFree).toList() : fallback;
+    }
+  }
+
+  static Future<List<AiModelEntry>> _fetchLiveGeminiModels({
+    required String baseUrl,
+    required String apiKey,
+    required bool freeOnly,
+    required List<AiModelEntry> fallback,
+  }) async {
+    if (apiKey.trim().isEmpty) {
+      return freeOnly ? fallback.where((m) => m.isFree).toList() : fallback;
+    }
+    try {
+      final root = baseUrl.trim().isEmpty
+          ? 'https://generativelanguage.googleapis.com/v1beta'
+          : baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 15),
+          validateStatus: (_) => true,
+        ),
+      );
+      final resp = await dio.get<dynamic>(
+        '$root/models',
+        options: Options(
+          headers: {
+            'Accept': 'application/json',
+            'x-goog-api-key': apiKey.trim(),
+          },
+        ),
+      );
+      if (resp.statusCode != 200 || resp.data is! Map) {
+        return freeOnly ? fallback.where((m) => m.isFree).toList() : fallback;
+      }
+      final rawModels = (resp.data as Map)['models'];
+      if (rawModels is! List) return fallback;
+
+      final out = <AiModelEntry>[];
+      for (final item in rawModels) {
+        if (item is! Map) continue;
+        final methods = item['supportedGenerationMethods'];
+        if (methods is List && !methods.contains('generateContent')) continue;
+        final rawName = (item['name'] as String?)?.trim() ?? '';
+        if (rawName.isEmpty) continue;
+        final id = rawName.replaceFirst(RegExp(r'^models/'), '');
+        final lower = id.toLowerCase();
+        // Skip embedding/aqa/imagen/veo/tts-only models for chat agent
+        if (lower.contains('embedding') ||
+            lower.contains('aqa') ||
+            lower.contains('imagen') ||
+            lower.contains('veo') ||
+            lower.contains('tts')) {
+          continue;
+        }
+        final displayName = (item['displayName'] as String?)?.trim() ?? id;
+        final isFree = lower.contains('flash') ||
+            lower.contains('lite') ||
+            lower.contains('gemma');
+        if (freeOnly && !isFree) continue;
+        final ctx = (item['inputTokenLimit'] as num?)?.toInt();
+        out.add(
+          AiModelEntry(
+            id: id,
+            name: displayName,
+            isFree: isFree,
+            supportsTools: true,
+            supportsVision: !lower.contains('embedding'),
+            contextLength: ctx,
+          ),
+        );
+      }
+      if (out.isEmpty) {
+        return freeOnly ? fallback.where((m) => m.isFree).toList() : fallback;
+      }
+      out.sort((a, b) {
+        int rank(String id) {
+          final l = id.toLowerCase();
+          int s = 0;
+          if (l.contains('3.5')) s += 8;
+          if (l.contains('3.')) s += 5;
+          if (l.contains('flash-lite')) s += 4;
+          if (l.contains('flash')) s += 3;
+          if (l.contains('gemini')) s += 2;
+          return s;
+        }
+        final diff = rank(b.id).compareTo(rank(a.id));
+        return diff != 0 ? diff : a.id.compareTo(b.id);
       });
       return out;
     } catch (_) {

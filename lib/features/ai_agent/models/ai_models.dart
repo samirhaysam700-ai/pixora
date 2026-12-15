@@ -68,6 +68,7 @@ class AiToolCall with _$AiToolCall {
     required String id,
     required String name,
     @Default(<String, dynamic>{}) Map<String, dynamic> arguments,
+    @Default('') String thoughtSignature,
   }) = _AiToolCall;
 
   factory AiToolCall.fromJson(Map<String, dynamic> json) =>

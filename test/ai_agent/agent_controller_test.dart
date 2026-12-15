@@ -407,7 +407,7 @@ void main() {
           config: const AiProviderConfig(
             providerKind: AiProviderKind.openaiCompatible,
             baseUrl: 'https://openrouter.ai/api/v1',
-            modelName: 'openai/gpt-oss-120b:free',
+            modelName: 'google/gemma-4-31b-it:free',
             allowImagePreview: false,
           ),
         ),
@@ -421,8 +421,8 @@ void main() {
       await agent.sendMessage('Say hello');
 
       expect(fallbackModelsTried, isNotEmpty);
-      expect(fallbackModelsTried.first, 'openai/gpt-oss-20b:free');
-      expect(agent.state.activeModelName, 'openai/gpt-oss-20b:free');
+      expect(fallbackModelsTried.first, 'google/gemma-4-26b-a4b-it:free');
+      expect(agent.state.activeModelName, 'google/gemma-4-26b-a4b-it:free');
       expect(agent.state.lastErrorKind, AiErrorKind.none);
       expect(
         agent.state.messages.last.content,

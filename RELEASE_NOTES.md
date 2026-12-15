@@ -1,16 +1,17 @@
 ### بالعربية
-- **دخول مباشر بنقرة واحدة ونماذج OpenAI المجانية (`AI Copilot ✨`)**:
-  - **تسجيل دخول مباشر عبر المتصفح بضغطة واحدة (OpenRouter OAuth 2.0 PKCE)** بنفس سلاسة Buddy بدون نسخ مفاتيح، يفعّل فوراً النماذج المجانية مثل **`openai/gpt-oss-120b:free`** و**`Llama 3.3 70B`** و**`Google Gemma 3 Vision`** و**`Qwen3`**.
-  - **دعم نماذج OpenAI الحقيقية مجاناً عبر GitHub Models**: تشغيل **`openai/gpt-4o-mini`** و**`openai/gpt-4.1-mini`** و**`openai/gpt-4o`** بالرؤية والأدوات مجاناً بحساب GitHub، بالإضافة لقسم مخصّص لـ **Google Gemini المجاني** (`gemini-2.5-flash`) و**Groq المجاني فائق السرعة**.
-  - **متصفح نماذج حيّ + تبديل فوري من المحادثة**: زر «تصفح» ومبدّل سريع في أعلى شاشة المحادثة مع فلتر **«مجاني فقط»**، و**تبديل تلقائي ذكي (Auto-Fallback)** للنموذج المجاني التالي عند حدوث ضغط أو حد طلبات (429).
-- **المساعد الذكي المدمج داخل المحرر (`49 أداة حقيقية`)**:
-  - نافذة محادثة زجاجية قابلة للسحب، أوامر صوتية بالعربية والإنجليزية، خطة تنفيذ حيّة، وتجميع كل تعديلات الذكاء الاصطناعي في خطوة Undo واحدة مع حفظ المفاتيح مشفّرةً على جهازك فقط.
+- **تحديث وتصحيح كامل لنماذج Google AI Studio (`Gemini 3.5`) والنماذج المجانية الحية**:
+  - **إصلاح خطأ `thought_signature` في Google AI Studio (`gemini-3.5-flash-lite`)**: حفظ وإرجاع توقيع التفكير (`thoughtSignature`) تلقائياً في استدعاءات الأدوات المتعددة، وإخفاء نصوص التفكير الداخلية، وتصحيح مخطط الأدوات بدون معاملات — لتعمل تعديلات الذكاء الاصطناعي متعددة الخطوات بسلاسة 100%!
+  - **تحديث النماذج الافتراضية المجانية للنماذج الشغّالة فعلياً**:
+    - **Google AI Studio**: الافتراضي الآن **`gemini-3.5-flash-lite`** مع **جلب حيّ لكل نماذج Gemini المتاحة على حسابك** عند الضغط على «تصفح»!
+    - **OpenRouter المجاني (دخول بضغطة واحدة)**: تحديث القائمة إلى أحدث النماذج المجانية الفعّالة بالرؤية والأدوات (**`google/gemma-4-31b-it:free`**، **`google/gemma-4-26b-a4b-it:free`**، **`nvidia/nemotron-3.5-super-vl:free`**، **`z-ai/glm-5.3:free`**) مع التبديل التلقائي عند الضغط.
+    - **GitHub Models (OpenAI مجاني)**: تشغيل `openai/gpt-4o-mini` و`openai/gpt-4.1-mini` و`openai/gpt-4o` مجاناً.
 - **متاح للأندرويد (`.apk`) والكمبيوتر ويندوز (`.exe` ونسخة محمولة ZIP)**!
 
 ### English
-- **1-Click Browser Sign-In & Free OpenAI Models (`AI Copilot ✨`)**:
-  - **Buddy-style 1-Click OpenRouter OAuth 2.0 PKCE Sign-In** (loopback browser login, zero manual key copy/paste) unlocking free models including **`openai/gpt-oss-120b:free`**, `openai/gpt-oss-20b:free`, `Llama 3.3 70B`, `Gemma 3 27B Vision`, and `Qwen3`.
-  - **Real Free OpenAI Models via GitHub Models**: run **`openai/gpt-4o-mini`**, **`openai/gpt-4.1-mini`**, and **`openai/gpt-4o`** (Vision + Tools) for free with a GitHub account, plus dedicated quick-connect cards for **Google Gemini Free Tier** (`gemini-2.5-flash`) and **Groq Free Tier**.
-  - **Live Model Picker & In-Chat Switcher**: searchable live `/models` browser with a **"Free only"** filter toggle, 1-tap model switching inside the chat header, and **automatic free-model fallback** on HTTP 429/503 rate limits.
-- **Full Autonomous AI Copilot (49 Editor Tools)**: draggable glassmorphism chat, AR/EN voice input, live ticking plan checklist, single atomic Undo group, encrypted on-device key storage, and 100% passing unit tests.
+- **Full Google AI Studio (`Gemini 3.5`) & Live Free Models Hotfix**:
+  - **Fixed Gemini 3.5 multi-step tool calling (`thoughtSignature`)**: preserves and replays `thoughtSignature` on `functionCall` parts, filters internal `thought: true` chunks, and omits empty `parameters` objects on zero-arg declarations so multi-step edits run cleanly end-to-end.
+  - **Updated default & live free models**:
+    - **Google AI Studio**: defaults to **`gemini-3.5-flash-lite`** and dynamically fetches all live `generateContent` models from `/v1beta/models` in the model browser!
+    - **OpenRouter 1-Click Free**: updated curated & auto-fallback chain to live Dec 2026 vision+tools models (`google/gemma-4-31b-it:free`, `google/gemma-4-26b-a4b-it:free`, `nvidia/nemotron-3.5-super-vl:free`, `z-ai/glm-5.3:free`).
+    - **GitHub Models (Free OpenAI)**: `openai/gpt-4o-mini`, `openai/gpt-4.1-mini`, `openai/gpt-4o`.
 - **Built for both Android (`.apk`) and Windows Desktop (`.exe` installer & portable `.zip`)**.
