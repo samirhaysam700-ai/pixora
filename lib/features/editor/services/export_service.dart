@@ -322,4 +322,19 @@ class ExportService {
       text: subject ?? 'Created with warda editor',
     );
   }
+
+  static Future<void> shareFiles(List<File> files, {String? subject}) async {
+    if (files.isEmpty) return;
+    if (files.length == 1) {
+      await shareFile(files.first, subject: subject);
+      return;
+    }
+    final xfiles = files
+        .map((f) => XFile(f.path, name: f.path.split(RegExp(r'[/\\]')).last))
+        .toList();
+    await Share.shareXFiles(
+      xfiles,
+      text: subject ?? 'Created with warda editor',
+    );
+  }
 }
