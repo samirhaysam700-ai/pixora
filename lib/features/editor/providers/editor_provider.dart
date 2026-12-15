@@ -51,6 +51,7 @@ class EditorNotifier extends StateNotifier<EditorState> {
   EditorNotifier(this._ref)
       : super(EditorState(projectId: const Uuid().v4()));
 
+  EditorState get currentState => state;
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
   bool get hasClipboardLayers => _clipboardLayers.isNotEmpty;

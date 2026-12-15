@@ -1,5 +1,3 @@
-import 'package:dio/dio.dart';
-
 import 'openai_compatible_provider.dart';
 
 /// Custom provider supporting any Base URL, arbitrary extra HTTP headers,
@@ -11,8 +9,8 @@ class CustomAiProvider extends OpenAiCompatibleProvider {
     required super.baseUrl,
     required super.extraHeaders,
     super.timeoutSeconds = 60,
-    Dio? dio,
-  }) : super(dio: dio);
+    super.dio,
+  });
 
   @override
   String get id => 'custom';

@@ -7,7 +7,6 @@ import 'package:uuid/uuid.dart';
 import '../../collage/models/collage_layout.dart';
 import '../../editor/models/adjustment_state.dart';
 import '../../editor/models/background_state.dart';
-import '../../editor/models/crop_state.dart';
 import '../../editor/models/draw_stroke.dart';
 import '../../editor/models/editor_layer.dart';
 import '../../editor/models/editor_state.dart';
@@ -55,7 +54,7 @@ class ToolExecutionContext {
     this.isAr = false,
   });
 
-  EditorState get state => editor.state;
+  EditorState get state => editor.currentState;
 }
 
 typedef ToolExecutor = Future<AiToolResult> Function(
@@ -407,7 +406,6 @@ class ToolRegistry {
           final layer = ctx.editor.addTextLayer(
             text: text,
             fontFamily: font,
-            color: color,
           );
           final alignStr = args['alignment'] as String?;
           final alignInt = alignStr == 'left'
@@ -419,6 +417,7 @@ class ToolRegistry {
           ctx.editor.updateLayer(
             layer.id,
             (l) => l.copyWith(
+              color: color,
               x: (args['x'] as num?)?.toDouble() ?? l.x,
               y: (args['y'] as num?)?.toDouble() ?? l.y,
               fontSize: (args['fontSize'] as num?)?.toDouble() ?? l.fontSize,

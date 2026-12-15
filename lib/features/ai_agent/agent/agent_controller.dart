@@ -134,7 +134,7 @@ class AgentController extends StateNotifier<AgentState> {
         _persistHistory = persistHistory,
         _stepVisualDelay = stepVisualDelay,
         _retryDelays = retryDelays,
-        super(AgentState(projectId: editor.state.projectId));
+        super(AgentState(projectId: editor.currentState.projectId));
 
   ToolRegistry get registry => _registry;
 
@@ -194,7 +194,7 @@ class AgentController extends StateNotifier<AgentState> {
   /// Clears chat history for the active project and starts fresh.
   Future<void> newChat() async {
     if (state.isRunning) stop();
-    final pid = _editor.state.projectId;
+    final pid = _editor.currentState.projectId;
     state = AgentState(projectId: pid);
     final box = await _openChatBox();
     if (box != null && pid.isNotEmpty) {
@@ -288,7 +288,7 @@ class AgentController extends StateNotifier<AgentState> {
     final trimmed = userText.trim();
     if (trimmed.isEmpty || state.isRunning) return;
 
-    final pid = _editor.state.projectId;
+    final pid = _editor.currentState.projectId;
     if (pid != state.projectId) {
       await syncProject(pid);
     }
@@ -356,7 +356,7 @@ class AgentController extends StateNotifier<AgentState> {
 
         // Refresh serialized editor state each turn so the model sees every edit!
         final stateJson = EditorStateSerializer.serialize(
-          _editor.state,
+          _editor.currentState,
           extraFonts: _extraFontsBuilder?.call() ?? const [],
           includeCatalogs: step == 1,
         );
