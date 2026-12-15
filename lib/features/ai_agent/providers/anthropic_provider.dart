@@ -48,11 +48,15 @@ class AnthropicProvider implements AiProvider {
   ) {
     final out = <Map<String, dynamic>>[];
 
+    final attachToLastTool =
+        messages.isNotEmpty && messages.last.role == AiMessageRole.tool;
     int lastUserIdx = -1;
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role == AiMessageRole.user) {
-        lastUserIdx = i;
-        break;
+    if (!attachToLastTool) {
+      for (int i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role == AiMessageRole.user) {
+          lastUserIdx = i;
+          break;
+        }
       }
     }
 
@@ -113,6 +117,21 @@ class AnthropicProvider implements AiProvider {
               if (tr.data.isNotEmpty) 'data': tr.data,
             }),
           });
+        }
+        if (attachToLastTool && i == messages.length - 1 && allImages.isNotEmpty) {
+          for (final img in allImages) {
+            if (img.caption.isNotEmpty) {
+              blocks.add({'type': 'text', 'text': img.caption});
+            }
+            blocks.add({
+              'type': 'image',
+              'source': {
+                'type': 'base64',
+                'media_type': 'image/jpeg',
+                'data': img.base64Jpeg,
+              },
+            });
+          }
         }
         out.add({'role': 'user', 'content': blocks});
       }

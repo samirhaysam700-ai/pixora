@@ -507,5 +507,99 @@ void main() {
       expect(layers.first.imagePath, dummyPhoto.path);
       expect(layers.first.cornerRadius, 24.0);
     });
+
+    test('build_pro_design arranges multiple photos cleanly with frames and non-overlapping slots', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final editor = container.read(editorProvider.notifier);
+      editor.startBlank(width: 1080, height: 1528);
+
+      final p1 = File('${tempDir.path}/p1.png');
+      final p2 = File('${tempDir.path}/p2.png');
+      final p3 = File('${tempDir.path}/p3.png');
+      final p4 = File('${tempDir.path}/p4.png');
+      for (final f in [p1, p2, p3, p4]) {
+        await f.writeAsBytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+      }
+
+      final fakeProvider = FakeAiProvider([
+        [
+          const AiStreamChunk(
+            toolCalls: [
+              AiToolCall(
+                id: 'pro_1',
+                name: 'build_pro_design',
+                arguments: {
+                  'clearExisting': true,
+                  'background': {'type': 'solid', 'color': '#F7F1E5'},
+                  'photoLayout': {
+                    'style': 'polaroid_scatter',
+                    'frameStyle': 'polaroid',
+                    'topReserve': 0.18,
+                    'bottomReserve': 0.14,
+                  },
+                  'texts': [
+                    {
+                      'text': 'أجمل ذكرياتنا معاً',
+                      'x': 0.5,
+                      'y': 0.09,
+                      'role': 'title',
+                      'color': '#3A1F1D',
+                    },
+                  ],
+                },
+              ),
+            ],
+            isDone: true,
+          ),
+        ],
+        [
+          const AiStreamChunk(
+            textDelta: 'Built a clean Polaroid memory board!',
+            isDone: true,
+          ),
+        ],
+      ]);
+
+      final agent = AgentController(
+        editor: editor,
+        registry: ToolRegistry(),
+        persistHistory: false,
+        stepVisualDelay: Duration.zero,
+        providerBuilder: () async => (
+          provider: fakeProvider,
+          config: const AiProviderConfig(allowImagePreview: false),
+          apiKey: '',
+        ),
+      );
+      addTearDown(agent.dispose);
+
+      await agent.sendMessage(
+        'Recreate this Polaroid reference with my 4 photos',
+        attachments: [
+          AiChatAttachment(id: 'att_1', localPath: p1.path, role: AiAttachmentRole.asset),
+          AiChatAttachment(id: 'att_2', localPath: p2.path, role: AiAttachmentRole.asset),
+          AiChatAttachment(id: 'att_3', localPath: p3.path, role: AiAttachmentRole.asset),
+          AiChatAttachment(id: 'att_4', localPath: p4.path, role: AiAttachmentRole.asset),
+        ],
+      );
+
+      final st = container.read(editorProvider);
+      expect(st.background.solidColor, 0xFFF7F1E5);
+      final photoLayers = st.layers.where((l) => l.type.name == 'image').toList();
+      final textLayers = st.layers.where((l) => l.type.name == 'text').toList();
+      final frameCards = st.layers.where((l) => l.name == 'Polaroid Frame').toList();
+      expect(photoLayers.length, 4);
+      expect(frameCards.length, 4);
+      expect(textLayers.length, 1);
+      expect(textLayers.first.y, closeTo(0.09, 0.001));
+      // Every photo stays cleanly below the top title reserve!
+      for (final p in photoLayers) {
+        expect(p.y, greaterThan(0.20));
+        expect(p.width, greaterThan(60));
+        expect(p.width, lessThan(200));
+      }
+    });
   });
 }

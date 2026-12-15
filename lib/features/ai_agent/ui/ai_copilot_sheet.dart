@@ -301,6 +301,53 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     });
   }
 
+  Future<void> _launchReferenceWizard(bool isAr) async {
+    await _pickImagesWithRole(AiAttachmentRole.reference, isAr: isAr);
+    if (!mounted) return;
+    final hasRef = _pendingAttachments
+        .any((a) => a.role == AiAttachmentRole.reference);
+    if (!hasRef) return;
+
+    final addPhotos = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          isAr ? 'اختر صورك للتصميم 🖼️' : 'Add Your Photos 🖼️',
+          style: const TextStyle(fontWeight: FontWeight.w900),
+        ),
+        content: Text(
+          isAr
+              ? 'تم إرفاق التصميم المرجعي بنجاح! هل تريد اختيار صورك الآن ليضعها المساعد داخل إطارات التصميم؟ (أو استخدم الصور الموجودة على اللوحة حالياً)'
+              : 'Reference design attached! Would you like to pick your own photos to place inside its frames? (Or keep existing canvas photos)',
+          style: const TextStyle(fontSize: 13, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'استخدم صور اللوحة' : 'Use Canvas Photos'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.primaryViolet,
+            ),
+            child: Text(isAr ? 'اختيار صوري الآن' : 'Pick My Photos'),
+          ),
+        ],
+      ),
+    );
+    if (addPhotos == true && mounted) {
+      await _pickImagesWithRole(AiAttachmentRole.asset, isAr: isAr);
+    }
+    if (!mounted) return;
+    if (_inputCtrl.text.trim().isEmpty) {
+      _inputCtrl.text = isAr
+          ? 'حاكِ التصميم المرجعي المرفق بدقة احترافية باستخدام build_pro_design: نفس روح الألوان والإطارات وترتيب الصور، وضع صوري داخل الإطارات بدون أي تداخل، واترك مساحة نظيفة للعنوان والخطوط.'
+          : 'Faithfully recreate the attached reference design using build_pro_design: match its color palette, photo frames, and layout grid, place my photos inside with zero overlap, and keep clean typography margins.';
+      setState(() {});
+    }
+  }
+
   Future<void> _send(String text, {required bool isAr}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty && _pendingAttachments.isEmpty) return;
@@ -628,6 +675,10 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                               },
                             ),
                     ),
+
+                    // Quick 1-Tap Pro Design Controls Bar (always accessible when not running!)
+                    if (!agent.isRunning)
+                      _buildQuickProControlsBar(isAr, isDark),
 
                     // Pending Attachments Strip (with 1-tap Reference vs Asset toggle!)
                     if (_pendingAttachments.isNotEmpty || _isPreparingAttachments)
@@ -1493,6 +1544,103 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildQuickProControlsBar(bool isAr, bool isDark) {
+    final actions = <({String label, IconData icon, Color color, VoidCallback onTap})>[
+      (
+        label: isAr ? 'محاكاة تصميم 🎨' : 'Copy Design 🎨',
+        icon: Icons.auto_awesome_mosaic_rounded,
+        color: AppColors.primaryPink,
+        onTap: () => _launchReferenceWizard(isAr),
+      ),
+      (
+        label: isAr ? 'تابلوه بولارويد' : 'Polaroid Board',
+        icon: Icons.photo_library_outlined,
+        color: AppColors.primaryViolet,
+        onTap: () => _send(
+          isAr
+              ? 'رتّب كل الصور في تابلوه بولارويد أنيق (polaroid_scatter مع إطارات بولارويد وظل ناعم) بدون أي تداخل، واضبط خلفية ناعمة وعنوان راقي في الأعلى بدون ملامسة الصور.'
+              : 'Arrange all photos into a clean Polaroid memory board (polaroid_scatter with Polaroid frames & soft shadows, zero overlap) with a refined title in the top margin.',
+          isAr: isAr,
+        ),
+      ),
+      (
+        label: isAr ? 'ترتيب شبكة احترافي' : 'Clean Pro Grid',
+        icon: Icons.grid_view_rounded,
+        color: AppColors.secondaryTeal,
+        onTap: () => _send(
+          isAr
+              ? 'استخدم arrange_photos_layout لترتيب كل الصور في شبكة متناسقة بإطارات بيضاء أنيقة وظل خفيف مع ترك مساحة نظيفة فوق وتحت للنصوص بدون أي تداخل.'
+              : 'Use arrange_photos_layout to arrange all photos in a crisp framed grid with white borders, subtle shadows, and clean top/bottom margins with zero overlap.',
+          isAr: isAr,
+        ),
+      ),
+      (
+        label: isAr ? 'عبارة بيكس ارت ✨' : 'Picsart Phrase ✨',
+        icon: Icons.brush_rounded,
+        color: Colors.amber.shade700,
+        onTap: () => _send(
+          isAr
+              ? 'ابحث في بيكس ارت (search_picsart) عن مخطوطة أو عبارة عربية راقية تناسب التصميم وضعها في مكان فارغ أنيق دون تغطية أي وجه أو صورة.'
+              : 'Search Picsart for a stylish transparent calligraphy sticker matching this design and place it cleanly in an open margin.',
+          isAr: isAr,
+        ),
+      ),
+      (
+        label: isAr ? 'صحّح التصميم 🪄' : 'Fix Layout 🪄',
+        icon: Icons.auto_fix_high_rounded,
+        color: Colors.blueAccent,
+        onTap: () => _send(
+          isAr
+              ? 'افحص التصميم الحالي بصرياً بدقة، أزل أي عناصر مزعجة أو ضخمة فوق الصور، ورتّب الصور والنصوص بشكل متناسق واحترافي باستخدام build_pro_design أو arrange_photos_layout.'
+              : 'Visually inspect the current canvas, remove any oversized/clashing overlays, and fix all photo & text spacing cleanly using arrange_photos_layout or build_pro_design.',
+          isAr: isAr,
+        ),
+      ),
+    ];
+
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        itemCount: actions.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 7),
+        itemBuilder: (_, i) {
+          final a = actions[i];
+          return InkWell(
+            borderRadius: BorderRadius.circular(99),
+            onTap: a.onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: BoxDecoration(
+                color: a.color.withValues(alpha: isDark ? 0.18 : 0.10),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(
+                  color: a.color.withValues(alpha: 0.36),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(a.icon, size: 14, color: a.color),
+                  const SizedBox(width: 5),
+                  Text(
+                    a.label,
+                    style: TextStyle(
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? Colors.white : a.color,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

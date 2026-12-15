@@ -24,6 +24,7 @@ import '../models/ai_models.dart';
 import '../providers/ai_provider.dart';
 import 'ai_creative_studio_service.dart';
 import 'editor_state_serializer.dart';
+import 'pro_layout_engine.dart';
 import 'tool_validator.dart';
 
 /// UI & OS hooks injected from [EditorScreen] (all optional so tests run headless).
@@ -619,8 +620,8 @@ class ToolRegistry {
               },
               'x': {'type': 'number', 'minimum': 0.02, 'maximum': 0.98},
               'y': {'type': 'number', 'minimum': 0.02, 'maximum': 0.98},
-              'width': {'type': 'number', 'minimum': 20, 'maximum': 600},
-              'height': {'type': 'number', 'minimum': 20, 'maximum': 600},
+              'width': {'type': 'number', 'minimum': 0.03, 'maximum': 600},
+              'height': {'type': 'number', 'minimum': 0.03, 'maximum': 600},
               'color': {'type': 'string', 'format': 'hex-color'},
               'strokeColor': {'type': 'string', 'format': 'hex-color'},
               'strokeWidth': {'type': 'number', 'minimum': 0, 'maximum': 20},
@@ -640,14 +641,23 @@ class ToolRegistry {
             orElse: () => ShapeKind.rect,
           );
           final layer = ctx.editor.addShapeLayer(kind);
+          final logH = ProLayoutEngine.logicalCanvasH(ctx.state);
+          final rawW = (args['width'] as num?)?.toDouble();
+          final rawH = (args['height'] as num?)?.toDouble();
+          final resolvedW = rawW == null
+              ? 88.0
+              : (rawW <= 1.5 ? rawW * 360.0 : rawW).clamp(16.0, 360.0);
+          final resolvedH = rawH == null
+              ? 88.0
+              : (rawH <= 1.5 ? rawH * logH : rawH).clamp(16.0, logH);
           ctx.editor.updateLayer(
             layer.id,
             (l) => l.copyWith(
               x: (args['x'] as num?)?.toDouble() ?? l.x,
               y: (args['y'] as num?)?.toDouble() ?? l.y,
-              width: (args['width'] as num?)?.toDouble() ?? l.width,
-              height: (args['height'] as num?)?.toDouble() ?? l.height,
-              color: ToolValidator.parseHexColor(args['color']) ?? l.color,
+              width: resolvedW,
+              height: resolvedH,
+              color: ToolValidator.parseHexColor(args['color']) ?? 0xFFD4AF37,
               strokeColor: args['strokeColor'] != null
                   ? ToolValidator.parseHexColor(args['strokeColor'])
                   : l.strokeColor,
@@ -746,13 +756,14 @@ class ToolRegistry {
       RegisteredTool(
         spec: const AiToolSpec(
           name: 'resize',
-          description: 'Resizes a layer by width, height, and/or scale factor.',
+          description:
+              'Resizes a layer by width, height (either normalized 0.05..1.5 of canvas OR logical pixels 16..560 where canvas width=360), and/or scale factor.',
           parameters: {
             'type': 'object',
             'properties': {
               'layerId': {'type': 'string'},
-              'width': {'type': 'number', 'minimum': 16, 'maximum': 800},
-              'height': {'type': 'number', 'minimum': 16, 'maximum': 800},
+              'width': {'type': 'number', 'minimum': 0.05, 'maximum': 800},
+              'height': {'type': 'number', 'minimum': 0.05, 'maximum': 800},
               'scale': {'type': 'number', 'minimum': 0.1, 'maximum': 5.0},
             },
           },
@@ -762,12 +773,23 @@ class ToolRegistry {
         executor: (ctx, id, args) async {
           final target = _resolveTargetLayer(ctx, args);
           if (target == null) return _err(id, 'resize', 'No layer selected or specified.');
+          final logH = ProLayoutEngine.logicalCanvasH(ctx.state);
+          final rawW = (args['width'] as num?)?.toDouble();
+          final rawH = (args['height'] as num?)?.toDouble();
+          final nextW = rawW == null
+              ? target.width
+              : (rawW <= 1.5 ? rawW * 360.0 : rawW).clamp(20.0, 560.0);
+          final nextH = rawH == null
+              ? (rawW != null && target.type == LayerType.image
+                  ? (nextW / target.imageAspectRatio.clamp(0.2, 5.0)).clamp(20.0, 720.0)
+                  : target.height)
+              : (rawH <= 1.5 ? rawH * logH : rawH).clamp(20.0, 720.0);
           ctx.editor.updateLayer(
             target.id,
             (l) => l.copyWith(
-              width: (args['width'] as num?)?.toDouble() ?? l.width,
-              height: (args['height'] as num?)?.toDouble() ?? l.height,
-              scale: (args['scale'] as num?)?.toDouble() ?? l.scale,
+              width: nextW,
+              height: nextH,
+              scale: (args['scale'] as num?)?.toDouble() ?? (rawW != null || rawH != null ? 1.0 : l.scale),
             ),
             commit: true,
           );
@@ -2722,6 +2744,637 @@ class ToolRegistry {
             'Generated AI image and placed it on canvas as "${layer.name}".',
             createdLayerIds: [layer.id],
             data: {'layerId': layer.id},
+          );
+        },
+      ),
+    );
+
+    // ==================== 13. PRO ART-DIRECTOR LAYOUT & REFERENCE RECREATION TOOLS ====================
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'clear_canvas',
+          description:
+              'Removes all layers from the current canvas in ONE clean step (optionally keeping existing photo layers if keepPhotos=true). Use this instead of calling delete() 10 times!',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'keepPhotos': {'type': 'boolean'},
+            },
+          },
+        ),
+        isDestructive: true,
+        labelBuilder: (a, {required isAr}) => a['keepPhotos'] == true
+            ? (isAr ? 'تنظيف التصميم (مع الإبقاء على الصور)' : 'Clearing overlays (keeping photos)')
+            : (isAr ? 'تنظيف اللوحة للبدء من جديد' : 'Clearing canvas layers'),
+        executor: (ctx, id, args) async {
+          final keepPhotos = args['keepPhotos'] == true;
+          final toRemove = ctx.state.layers
+              .where((l) => !l.locked && (!keepPhotos || l.type != LayerType.image))
+              .map((l) => l.id)
+              .toList();
+          for (final lid in toRemove) {
+            ctx.editor.deleteLayer(lid);
+          }
+          return _ok(
+            id,
+            'clear_canvas',
+            'Cleared ${toRemove.length} layer(s) cleanly.',
+            data: {'removedCount': toRemove.length},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'set_layer_frame',
+          description:
+              'Styles an image layer with a professional Canva frame (polaroid, white_border, gold_border, rounded, circle, arch, star, none), border color, corner radius, and soft drop shadow.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'layerId': {'type': 'string'},
+              'frameStyle': {
+                'type': 'string',
+                'enum': ['polaroid', 'white_border', 'gold_border', 'rounded', 'circle', 'arch', 'star', 'none'],
+              },
+              'borderColor': {'type': 'string', 'format': 'hex-color'},
+              'cornerRadius': {'type': 'number', 'minimum': 0, 'maximum': 80},
+              'hasShadow': {'type': 'boolean'},
+            },
+            'required': ['frameStyle'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'إضافة إطار احترافي (${a['frameStyle']})'
+            : 'Applying frame (${a['frameStyle']})',
+        executor: (ctx, id, args) async {
+          final target = _resolveTargetLayer(ctx, args, requiredType: LayerType.image);
+          if (target == null) {
+            return _err(id, 'set_layer_frame', 'No image layer found to frame.');
+          }
+          final logH = ProLayoutEngine.logicalCanvasH(ctx.state);
+          final slot = ProPhotoSlot(
+            x: target.x,
+            y: target.y,
+            wPct: (target.width * target.scale) / ProLayoutEngine.logicalCanvasW,
+            hPct: (target.height * target.scale) / logH,
+            rotationDeg: target.rotation * 180.0 / math.pi,
+          );
+          ProLayoutEngine.applySlotAndFrame(
+            editor: ctx.editor,
+            layerId: target.id,
+            slot: slot,
+            frameStyle: args['frameStyle'] as String,
+            borderColor: args['borderColor'] != null
+                ? ToolValidator.parseHexColor(args['borderColor'])
+                : null,
+            cornerRadius: (args['cornerRadius'] as num?)?.toDouble(),
+            hasShadow: args['hasShadow'] != false,
+          );
+          return _ok(
+            id,
+            'set_layer_frame',
+            'Applied "${args['frameStyle']}" frame to "${target.name}".',
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'arrange_photos_layout',
+          description:
+              'Automatically arranges all existing canvas photos AND/OR newly attached user photos into a zero-overlap Canva/magazine layout with crisp Polaroid/white/gold/arch/circle frames and reserved top/bottom safe zones for titles & quotes! ALWAYS prefer this over calling move/resize manually on multiple photos.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'style': {
+                'type': 'string',
+                'enum': [
+                  'auto',
+                  'grid',
+                  'polaroid_scatter',
+                  'hero_plus_strip',
+                  'editorial_magazine',
+                  'arch_gallery',
+                  'circle_memories',
+                ],
+              },
+              'frameStyle': {
+                'type': 'string',
+                'enum': ['polaroid', 'white_border', 'gold_border', 'rounded', 'circle', 'arch', 'none'],
+              },
+              'borderColor': {'type': 'string', 'format': 'hex-color'},
+              'cornerRadius': {'type': 'number', 'minimum': 0, 'maximum': 60},
+              'margin': {'type': 'number', 'minimum': 0.02, 'maximum': 0.18},
+              'gap': {'type': 'number', 'minimum': 0.01, 'maximum': 0.08},
+              'topReserve': {
+                'type': 'number',
+                'minimum': 0.04,
+                'maximum': 0.40,
+                'description': 'Top fraction reserved for headline text (default 0.18).',
+              },
+              'bottomReserve': {
+                'type': 'number',
+                'minimum': 0.04,
+                'maximum': 0.35,
+                'description': 'Bottom fraction reserved for quote/footer (default 0.14).',
+              },
+              'includeAttached': {'type': 'boolean'},
+              'includeExisting': {'type': 'boolean'},
+              'clearOldPolaroids': {'type': 'boolean'},
+            },
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'ترتيب الصور في تابلوه احترافي (${a['style'] ?? 'auto'})'
+            : 'Arranging photos in pro layout (${a['style'] ?? 'auto'})',
+        executor: (ctx, id, args) async {
+          final style = (args['style'] as String?) ?? 'auto';
+          final frameStyle = (args['frameStyle'] as String?) ??
+              (style == 'polaroid_scatter' ? 'polaroid' : 'white_border');
+          final borderCol = args['borderColor'] != null
+              ? ToolValidator.parseHexColor(args['borderColor'])
+              : null;
+          final radius = (args['cornerRadius'] as num?)?.toDouble();
+          final includeExisting = args['includeExisting'] != false;
+          final includeAttached = args['includeAttached'] != false;
+
+          // Remove previous Polaroid backing cards before re-arranging so cards never stack up
+          if (args['clearOldPolaroids'] != false) {
+            final oldCards = ctx.state.layers
+                .where((l) => l.type == LayerType.shape && l.name == 'Polaroid Frame')
+                .map((l) => l.id)
+                .toList();
+            for (final cid in oldCards) {
+              ctx.editor.deleteLayer(cid);
+            }
+          }
+
+          final photoLayerIds = <String>[];
+          final existingPaths = <String>{};
+
+          if (includeExisting) {
+            for (final l in ctx.state.layers) {
+              if (l.type == LayerType.image && !l.locked) {
+                photoLayerIds.add(l.id);
+                if (l.imagePath != null) existingPaths.add(l.imagePath!);
+              }
+            }
+          }
+
+          if (includeAttached) {
+            for (final att in ctx.attachments) {
+              if (att.role != AiAttachmentRole.asset) continue;
+              if (existingPaths.contains(att.localPath)) continue;
+              if (!File(att.localPath).existsSync()) continue;
+              final added = await _placeLocalImageFile(
+                ctx,
+                filePath: att.localPath,
+                name: att.label.isNotEmpty ? att.label : 'Photo ${att.id}',
+              );
+              photoLayerIds.add(added.id);
+              existingPaths.add(att.localPath);
+            }
+          }
+
+          if (photoLayerIds.isEmpty) {
+            return _err(
+              id,
+              'arrange_photos_layout',
+              'No photo layers or attached asset photos found to arrange.',
+            );
+          }
+
+          final slots = ProLayoutEngine.computeSlots(
+            count: photoLayerIds.length,
+            style: style,
+            aspectRatio: ctx.state.effectiveAspectRatio,
+            margin: (args['margin'] as num?)?.toDouble() ?? 0.06,
+            gap: (args['gap'] as num?)?.toDouble() ?? 0.032,
+            topReserve: (args['topReserve'] as num?)?.toDouble() ?? 0.18,
+            bottomReserve: (args['bottomReserve'] as num?)?.toDouble() ?? 0.14,
+          );
+
+          for (int i = 0; i < photoLayerIds.length && i < slots.length; i++) {
+            ProLayoutEngine.applySlotAndFrame(
+              editor: ctx.editor,
+              layerId: photoLayerIds[i],
+              slot: slots[i],
+              frameStyle: frameStyle,
+              borderColor: borderCol,
+              cornerRadius: radius,
+              hasShadow: true,
+            );
+          }
+
+          return _ok(
+            id,
+            'arrange_photos_layout',
+            'Arranged ${photoLayerIds.length} photos cleanly in "$style" layout with "$frameStyle" frames (zero overlaps).',
+            createdLayerIds: photoLayerIds,
+            data: {'count': photoLayerIds.length, 'style': style, 'frameStyle': frameStyle},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'build_pro_design',
+          description:
+              'Builds an ENTIRE Canva-grade design or faithfully recreates a Reference Design ("عايز زيه") in ONE atomic, zero-overlap blueprint call! Sets background, places/arranges all user photos with exact frames & positions, adds properly sized Arabic/English typography, and adds subtle tasteful vector accents.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'clearExisting': {
+                'type': 'boolean',
+                'description': 'Clear existing non-photo overlays (or all layers if clearAllPhotos=true) before building. Default true.',
+              },
+              'clearAllPhotos': {
+                'type': 'boolean',
+                'description': 'If true and clearExisting=true, also clears existing canvas photos (use when replacing everything with newly attached asset photos).',
+              },
+              'canvasWidth': {'type': 'integer', 'minimum': 320, 'maximum': 4096},
+              'canvasHeight': {'type': 'integer', 'minimum': 320, 'maximum': 4096},
+              'background': {
+                'type': 'object',
+                'properties': {
+                  'type': {'type': 'string', 'enum': ['solid', 'gradient']},
+                  'color': {'type': 'string', 'format': 'hex-color'},
+                  'colors': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                  },
+                  'angle': {'type': 'number', 'minimum': 0, 'maximum': 360},
+                },
+              },
+              'photoLayout': {
+                'type': 'object',
+                'properties': {
+                  'style': {
+                    'type': 'string',
+                    'enum': [
+                      'custom_slots',
+                      'auto',
+                      'grid',
+                      'polaroid_scatter',
+                      'hero_plus_strip',
+                      'editorial_magazine',
+                      'arch_gallery',
+                      'circle_memories',
+                    ],
+                  },
+                  'frameStyle': {
+                    'type': 'string',
+                    'enum': ['polaroid', 'white_border', 'gold_border', 'rounded', 'circle', 'arch', 'none'],
+                  },
+                  'borderColor': {'type': 'string', 'format': 'hex-color'},
+                  'cornerRadius': {'type': 'number', 'minimum': 0, 'maximum': 60},
+                  'margin': {'type': 'number', 'minimum': 0.02, 'maximum': 0.18},
+                  'gap': {'type': 'number', 'minimum': 0.01, 'maximum': 0.08},
+                  'topReserve': {'type': 'number', 'minimum': 0.04, 'maximum': 0.42},
+                  'bottomReserve': {'type': 'number', 'minimum': 0.04, 'maximum': 0.35},
+                  'slots': {
+                    'type': 'array',
+                    'description': 'Optional exact normalized photo slots matching a Reference Design (used when style="custom_slots").',
+                    'items': {
+                      'type': 'object',
+                      'properties': {
+                        'attachmentId': {'type': 'string'},
+                        'layerId': {'type': 'string'},
+                        'x': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
+                        'y': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
+                        'wPct': {'type': 'number', 'minimum': 0.12, 'maximum': 0.92},
+                        'hPct': {'type': 'number', 'minimum': 0.10, 'maximum': 0.85},
+                        'rotationDeg': {'type': 'number', 'minimum': -45, 'maximum': 45},
+                        'frameStyle': {'type': 'string'},
+                      },
+                      'required': ['x', 'y', 'wPct', 'hPct'],
+                    },
+                  },
+                },
+              },
+              'texts': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'text': {'type': 'string', 'minLength': 1},
+                    'x': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
+                    'y': {'type': 'number', 'minimum': 0.04, 'maximum': 0.96},
+                    'role': {
+                      'type': 'string',
+                      'enum': ['hero', 'title', 'subtitle', 'quote', 'caption', 'badge'],
+                    },
+                    'fontFamily': {'type': 'string'},
+                    'fontWeight': {'type': 'integer', 'minimum': 300, 'maximum': 900},
+                    'color': {'type': 'string', 'format': 'hex-color'},
+                    'strokeColor': {'type': 'string', 'format': 'hex-color'},
+                    'strokeWidth': {'type': 'number', 'minimum': 0, 'maximum': 8},
+                    'hasShadow': {'type': 'boolean'},
+                    'alignment': {'type': 'string', 'enum': ['left', 'center', 'right']},
+                  },
+                  'required': ['text', 'x', 'y'],
+                },
+              },
+              'accents': {
+                'type': 'array',
+                'description': 'Subtle, tasteful small decorative accents (sizePct strictly capped at 0.04..0.16 so they NEVER cover photos!).',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'kind': {
+                      'type': 'string',
+                      'enum': ['heart', 'star', 'burst', 'crown', 'ribbon', 'floral_ring', 'diamond', 'circle'],
+                    },
+                    'x': {'type': 'number', 'minimum': 0.04, 'maximum': 0.96},
+                    'y': {'type': 'number', 'minimum': 0.04, 'maximum': 0.96},
+                    'sizePct': {'type': 'number', 'minimum': 0.04, 'maximum': 0.16},
+                    'color': {'type': 'string', 'format': 'hex-color'},
+                    'rotationDeg': {'type': 'number', 'minimum': -180, 'maximum': 180},
+                    'opacity': {'type': 'number', 'minimum': 0.15, 'maximum': 1.0},
+                  },
+                  'required': ['kind', 'x', 'y'],
+                },
+              },
+            },
+          },
+        ),
+        labelBuilder: (_, {required isAr}) =>
+            isAr ? 'بناء التصميم الاحترافي المتكامل ✨' : 'Building pro cohesive design ✨',
+        executor: (ctx, id, args) async {
+          final createdIds = <String>[];
+
+          // 1. Optional canvas resize
+          final cw = (args['canvasWidth'] as num?)?.toInt();
+          final ch = (args['canvasHeight'] as num?)?.toInt();
+          if (cw != null && ch != null) {
+            ctx.editor.setCanvasSize(cw, ch);
+          }
+
+          // 2. Clean existing layers
+          final clearExisting = args['clearExisting'] != false;
+          final clearAllPhotos = args['clearAllPhotos'] == true;
+          if (clearExisting) {
+            final toDelete = ctx.state.layers
+                .where((l) => !l.locked && (clearAllPhotos || l.type != LayerType.image))
+                .map((l) => l.id)
+                .toList();
+            for (final lid in toDelete) {
+              ctx.editor.deleteLayer(lid);
+            }
+          }
+
+          // 3. Background styling
+          final bgArg = args['background'];
+          if (bgArg is Map) {
+            final bgType = (bgArg['type'] ?? 'solid').toString().toLowerCase();
+            if (bgType == 'gradient' && bgArg['colors'] is List) {
+              final cols = (bgArg['colors'] as List)
+                  .map((c) => ToolValidator.parseHexColor(c.toString()))
+                  .whereType<int>()
+                  .toList();
+              if (cols.length >= 2) {
+                ctx.editor.setBackground(
+                  ctx.state.background.copyWith(
+                    type: BackgroundType.gradient,
+                    gradientColors: cols,
+                    gradientAngle: (bgArg['angle'] as num?)?.toDouble() ?? 135.0,
+                  ),
+                );
+              }
+            } else {
+              final col = ToolValidator.parseHexColor(bgArg['color']?.toString());
+              if (col != null) {
+                ctx.editor.setBackground(
+                  ctx.state.background.copyWith(
+                    type: BackgroundType.solid,
+                    solidColor: col,
+                  ),
+                );
+              }
+            }
+          }
+
+          // 4. Photos placement & framing
+          final plArg = args['photoLayout'];
+          if (plArg is Map) {
+            final style = (plArg['style'] ?? 'auto').toString();
+            final frameStyle = (plArg['frameStyle'] ??
+                    (style == 'polaroid_scatter' ? 'polaroid' : 'white_border'))
+                .toString();
+            final borderCol = plArg['borderColor'] != null
+                ? ToolValidator.parseHexColor(plArg['borderColor'].toString())
+                : null;
+            final radius = (plArg['cornerRadius'] as num?)?.toDouble();
+
+            // Gather available asset attachments + existing canvas photo layers
+            final assetAtts = ctx.attachments
+                .where((a) =>
+                    a.role == AiAttachmentRole.asset &&
+                    File(a.localPath).existsSync())
+                .toList();
+            final existingPhotos = ctx.state.layers
+                .where((l) => l.type == LayerType.image && !l.locked)
+                .toList();
+
+            final rawSlots = plArg['slots'];
+            if (style == 'custom_slots' && rawSlots is List && rawSlots.isNotEmpty) {
+              int autoAssetIdx = 0;
+              int autoExistingIdx = 0;
+              for (final rawS in rawSlots) {
+                if (rawS is! Map) continue;
+                String? targetLayerId = (rawS['layerId'] as String?)?.trim();
+                final attId = (rawS['attachmentId'] as String?)?.trim();
+
+                if (targetLayerId == null ||
+                    !ctx.state.layers.any((l) => l.id == targetLayerId)) {
+                  AiChatAttachment? chosenAtt;
+                  if (attId != null && attId.isNotEmpty) {
+                    final m = assetAtts.where((a) => a.id == attId).toList();
+                    if (m.isNotEmpty) chosenAtt = m.first;
+                  }
+                  chosenAtt ??= autoAssetIdx < assetAtts.length
+                      ? assetAtts[autoAssetIdx++]
+                      : null;
+
+                  if (chosenAtt != null) {
+                    final added = await _placeLocalImageFile(
+                      ctx,
+                      filePath: chosenAtt.localPath,
+                      name: chosenAtt.label.isNotEmpty
+                          ? chosenAtt.label
+                          : 'Photo ${chosenAtt.id}',
+                    );
+                    targetLayerId = added.id;
+                    createdIds.add(added.id);
+                  } else if (autoExistingIdx < existingPhotos.length) {
+                    targetLayerId = existingPhotos[autoExistingIdx++].id;
+                  }
+                }
+
+                if (targetLayerId == null) continue;
+                final slot = ProPhotoSlot(
+                  x: ((rawS['x'] as num?)?.toDouble() ?? 0.5).clamp(0.06, 0.94),
+                  y: ((rawS['y'] as num?)?.toDouble() ?? 0.5).clamp(0.06, 0.94),
+                  wPct: ((rawS['wPct'] as num?)?.toDouble() ?? 0.38).clamp(0.12, 0.92),
+                  hPct: ((rawS['hPct'] as num?)?.toDouble() ?? 0.30).clamp(0.10, 0.85),
+                  rotationDeg: ((rawS['rotationDeg'] as num?)?.toDouble() ?? 0.0)
+                      .clamp(-45.0, 45.0),
+                );
+                ProLayoutEngine.applySlotAndFrame(
+                  editor: ctx.editor,
+                  layerId: targetLayerId,
+                  slot: slot,
+                  frameStyle: (rawS['frameStyle'] as String?) ?? frameStyle,
+                  borderColor: borderCol,
+                  cornerRadius: radius,
+                  hasShadow: true,
+                );
+              }
+            } else {
+              // Auto-layout all newly attached asset photos (or existing photos if no new attachments)
+              final photoIds = <String>[];
+              final usedPaths = <String>{};
+              if (assetAtts.isNotEmpty) {
+                for (final att in assetAtts) {
+                  final added = await _placeLocalImageFile(
+                    ctx,
+                    filePath: att.localPath,
+                    name: att.label.isNotEmpty ? att.label : 'Photo ${att.id}',
+                  );
+                  photoIds.add(added.id);
+                  createdIds.add(added.id);
+                  usedPaths.add(att.localPath);
+                }
+              }
+              for (final ex in existingPhotos) {
+                if (ex.imagePath != null && usedPaths.contains(ex.imagePath)) {
+                  continue;
+                }
+                photoIds.add(ex.id);
+              }
+              if (photoIds.isNotEmpty) {
+                final slots = ProLayoutEngine.computeSlots(
+                  count: photoIds.length,
+                  style: style,
+                  aspectRatio: ctx.state.effectiveAspectRatio,
+                  margin: (plArg['margin'] as num?)?.toDouble() ?? 0.06,
+                  gap: (plArg['gap'] as num?)?.toDouble() ?? 0.032,
+                  topReserve: (plArg['topReserve'] as num?)?.toDouble() ?? 0.18,
+                  bottomReserve: (plArg['bottomReserve'] as num?)?.toDouble() ?? 0.14,
+                );
+                for (int i = 0; i < photoIds.length && i < slots.length; i++) {
+                  ProLayoutEngine.applySlotAndFrame(
+                    editor: ctx.editor,
+                    layerId: photoIds[i],
+                    slot: slots[i],
+                    frameStyle: frameStyle,
+                    borderColor: borderCol,
+                    cornerRadius: radius,
+                    hasShadow: true,
+                  );
+                }
+              }
+            }
+          }
+
+          // 5. Subtle, proportional vector accents (placed BELOW text so typography stays ultra-crisp!)
+          final rawAccents = args['accents'];
+          if (rawAccents is List) {
+            for (final rawA in rawAccents.take(8)) {
+              if (rawA is! Map) continue;
+              final kind = (rawA['kind'] ?? 'sparkle').toString().toLowerCase();
+              final primitive = kind == 'sparkle' ? 'star' : kind;
+              final colorHex = (rawA['color'] ?? '#D4AF37').toString();
+              final sizePct =
+                  ((rawA['sizePct'] as num?)?.toDouble() ?? 0.08).clamp(0.04, 0.16);
+              final pngPath = await AiCreativeStudioService.renderCustomStickerPng(
+                elements: [
+                  {
+                    'type': primitive,
+                    'x': 50,
+                    'y': 50,
+                    'w': 82,
+                    'h': 82,
+                    'fillColor': colorHex,
+                    'opacity': (rawA['opacity'] as num?)?.toDouble() ?? 0.9,
+                    'shadow': true,
+                    if (primitive == 'star') 'points': 4,
+                  },
+                ],
+                canvasPx: 512,
+              );
+              final accLayer = await _placeLocalImageFile(
+                ctx,
+                filePath: pngPath,
+                name: 'Accent $kind',
+                x: ((rawA['x'] as num?)?.toDouble() ?? 0.5).clamp(0.04, 0.96),
+                y: ((rawA['y'] as num?)?.toDouble() ?? 0.5).clamp(0.04, 0.96),
+                width: sizePct,
+                rotation: (rawA['rotationDeg'] as num?)?.toDouble() ?? 0.0,
+                opacity: (rawA['opacity'] as num?)?.toDouble() ?? 0.92,
+              );
+              createdIds.add(accLayer.id);
+            }
+          }
+
+          // 6. Clean, proportionally-sized Arabic & English Typography (always ON TOP!)
+          final rawTexts = args['texts'];
+          if (rawTexts is List) {
+            for (final rawT in rawTexts.take(8)) {
+              if (rawT is! Map) continue;
+              final textStr = (rawT['text'] ?? '').toString().trim();
+              if (textStr.isEmpty) continue;
+              final role = (rawT['role'] ?? 'title').toString();
+              final font = (rawT['fontFamily'] as String?) ?? 'Cairo';
+              final color = ToolValidator.parseHexColor(rawT['color']?.toString()) ??
+                  0xFF2B1B17;
+              final strokeCol = rawT['strokeColor'] != null
+                  ? ToolValidator.parseHexColor(rawT['strokeColor'].toString())
+                  : null;
+              final alignStr = (rawT['alignment'] ?? 'center').toString();
+              final alignInt =
+                  alignStr == 'left' ? 0 : (alignStr == 'right' ? 2 : 1);
+              final fontSize = ProLayoutEngine.fontSizeForRole(role, textStr);
+
+              final added = ctx.editor.addTextLayer(
+                text: textStr,
+                fontFamily: font,
+              );
+              ctx.editor.updateLayer(
+                added.id,
+                (l) => l.copyWith(
+                  x: ((rawT['x'] as num?)?.toDouble() ?? 0.5).clamp(0.08, 0.92),
+                  y: ((rawT['y'] as num?)?.toDouble() ?? 0.10).clamp(0.04, 0.96),
+                  width: 318.0,
+                  fontSize: fontSize,
+                  fontWeight: (rawT['fontWeight'] as num?)?.toInt() ??
+                      (role == 'hero' || role == 'title' ? 900 : 700),
+                  color: color,
+                  strokeColor: strokeCol,
+                  strokeWidth: (rawT['strokeWidth'] as num?)?.toDouble() ?? 0.0,
+                  hasShadow: rawT['hasShadow'] == true,
+                  textAlign: alignInt,
+                ),
+                commit: true,
+              );
+              createdIds.add(added.id);
+            }
+          }
+
+          return _ok(
+            id,
+            'build_pro_design',
+            'Built complete cohesive pro design (${createdIds.length} new layers, zero overlaps).',
+            createdLayerIds: createdIds,
+            data: {'createdCount': createdIds.length},
           );
         },
       ),

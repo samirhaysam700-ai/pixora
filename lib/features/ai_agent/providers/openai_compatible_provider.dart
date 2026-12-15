@@ -62,11 +62,15 @@ class OpenAiCompatibleProvider implements AiProvider {
       out.add({'role': 'system', 'content': systemPrompt});
     }
 
+    final attachAfterTools =
+        messages.isNotEmpty && messages.last.role == AiMessageRole.tool;
     int lastUserIdx = -1;
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role == AiMessageRole.user) {
-        lastUserIdx = i;
-        break;
+    if (!attachAfterTools) {
+      for (int i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role == AiMessageRole.user) {
+          lastUserIdx = i;
+          break;
+        }
       }
     }
 
@@ -139,6 +143,19 @@ class OpenAiCompatibleProvider implements AiProvider {
           });
         }
       }
+    }
+    if (attachAfterTools && allImages.isNotEmpty) {
+      final visualParts = <Map<String, dynamic>>[];
+      for (final img in allImages) {
+        if (img.caption.isNotEmpty) {
+          visualParts.add({'type': 'text', 'text': img.caption});
+        }
+        visualParts.add({
+          'type': 'image_url',
+          'image_url': {'url': 'data:image/jpeg;base64,${img.base64Jpeg}'},
+        });
+      }
+      out.add({'role': 'user', 'content': visualParts});
     }
     return out;
   }

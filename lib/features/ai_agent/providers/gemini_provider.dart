@@ -87,11 +87,15 @@ class GeminiProvider implements AiProvider {
   ) {
     final out = <Map<String, dynamic>>[];
 
+    final attachToLastTool =
+        messages.isNotEmpty && messages.last.role == AiMessageRole.tool;
     int lastUserIdx = -1;
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role == AiMessageRole.user) {
-        lastUserIdx = i;
-        break;
+    if (!attachToLastTool) {
+      for (int i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role == AiMessageRole.user) {
+          lastUserIdx = i;
+          break;
+        }
       }
     }
 
@@ -154,6 +158,19 @@ class GeminiProvider implements AiProvider {
               },
             },
           });
+        }
+        if (attachToLastTool && i == messages.length - 1 && allImages.isNotEmpty) {
+          for (final img in allImages) {
+            if (img.caption.isNotEmpty) {
+              parts.add({'text': img.caption});
+            }
+            parts.add({
+              'inlineData': {
+                'mimeType': 'image/jpeg',
+                'data': img.base64Jpeg,
+              },
+            });
+          }
         }
         out.add({'role': 'user', 'parts': parts});
       }

@@ -107,9 +107,20 @@ class EditorStateSerializer {
       if (bg.imagePath != null) 'hasImage': true,
     };
 
+    const double logicalW = 360.0;
+    final double logicalH =
+        logicalW / state.effectiveAspectRatio.clamp(0.25, 4.0);
+
     final layersJson = <Map<String, dynamic>>[];
     for (int i = 0; i < state.layers.length; i++) {
-      layersJson.add(_serializeLayer(state.layers[i], index: i));
+      layersJson.add(
+        _serializeLayer(
+          state.layers[i],
+          index: i,
+          logicalW: logicalW,
+          logicalH: logicalH,
+        ),
+      );
     }
 
     final fonts = <String>{...curatedFonts, ...extraFonts}.toList();
@@ -120,6 +131,9 @@ class EditorStateSerializer {
       'canvas': {
         'width': state.canvasWidth,
         'height': state.canvasHeight,
+        'logicalWidth': logicalW,
+        'logicalHeight': _r(logicalH),
+        'aspectRatio': _r(state.effectiveAspectRatio),
         'zoom': _r(state.canvasZoom),
         'hasBasePhoto': state.baseImagePath != null,
         'pageCount': state.pageCount,
@@ -169,7 +183,11 @@ class EditorStateSerializer {
   static Map<String, dynamic> _serializeLayer(
     EditorLayer l, {
     required int index,
+    required double logicalW,
+    required double logicalH,
   }) {
+    final wPct = ((l.width * l.scale) / logicalW).clamp(0.0, 3.0);
+    final hPct = ((l.height * l.scale) / logicalH).clamp(0.0, 3.0);
     final m = <String, dynamic>{
       'index': index,
       'id': l.id,
@@ -177,6 +195,14 @@ class EditorStateSerializer {
       'name': l.name,
       'x': _r(l.x),
       'y': _r(l.y),
+      'widthPct': _r(wPct),
+      'heightPct': _r(hPct),
+      'bounds': {
+        'left': _r(l.x - wPct / 2),
+        'top': _r(l.y - hPct / 2),
+        'right': _r(l.x + wPct / 2),
+        'bottom': _r(l.y + hPct / 2),
+      },
       'width': _r(l.width),
       'height': _r(l.height),
       'scale': _r(l.scale),

@@ -329,6 +329,7 @@ class AgentController extends StateNotifier<AgentState> {
 
     // Build vision images: current canvas preview (if permitted) + all newly attached images
     final visionImages = <AiVisionImage>[];
+    final referenceVisionImages = <AiVisionImage>[];
     String? previewB64;
     if (config.allowImagePreview && canvasBoundaryKey != null) {
       previewB64 = await EditorStateSerializer.captureCanvasPreviewBase64(
@@ -342,10 +343,13 @@ class AgentController extends StateNotifier<AgentState> {
         maxDim: 1024,
       );
       if (b64 != null && b64.isNotEmpty) {
-        final caption = att.role == AiAttachmentRole.reference
-            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): Study its exact layout, colors, typography & ornaments — recreate this style on the canvas!]'
-            : '[User Asset Photo (${att.id}, ${att.width}x${att.height}): Place this photo into the design using place_attached_image(attachmentId: "${att.id}", ...)]';
-        visionImages.add(AiVisionImage(base64Jpeg: b64, caption: caption));
+        final isRef = att.role == AiAttachmentRole.reference;
+        final caption = isRef
+            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): Study its exact layout, colors, frames, typography & spacing — recreate this faithfully using build_pro_design!]'
+            : '[User Asset Photo (${att.id}, ${att.width}x${att.height}): Place this photo cleanly inside a framed slot via build_pro_design / arrange_photos_layout / place_attached_image(attachmentId: "${att.id}", ...)]';
+        final imgObj = AiVisionImage(base64Jpeg: b64, caption: caption);
+        visionImages.add(imgObj);
+        if (isRef) referenceVisionImages.add(imgObj);
       }
     }
 
@@ -394,6 +398,9 @@ class AgentController extends StateNotifier<AgentState> {
     );
 
     bool anyMutation = false;
+    int visualSelfChecks = 0;
+    List<AiVisionImage> pendingTurnVision = visionImages;
+    String? pendingTurnCanvasB64 = previewB64;
     _editor.beginUndoGroup();
 
     try {
@@ -407,11 +414,12 @@ class AgentController extends StateNotifier<AgentState> {
           extraFonts: _extraFontsBuilder?.call() ?? const [],
           includeCatalogs: step == 1,
         );
+        final hasVisualThisTurn = pendingTurnCanvasB64 != null ||
+            pendingTurnVision.isNotEmpty;
         final systemPrompt = AiSystemPrompt.build(
           editorStateJson: stateJson,
           isAr: isAr,
-          hasImageAttached:
-              step == 1 && (previewB64 != null || visionImages.isNotEmpty),
+          hasImageAttached: hasVisualThisTurn,
           sessionAttachments: allSessionAttachments,
         );
 
@@ -421,9 +429,12 @@ class AgentController extends StateNotifier<AgentState> {
           messages: state.messages,
           tools: _registry.specs,
           systemPrompt: systemPrompt,
-          imageBase64Jpeg: step == 1 ? previewB64 : null,
-          visionImages: step == 1 ? visionImages : const [],
+          imageBase64Jpeg: pendingTurnCanvasB64,
+          visionImages: pendingTurnVision,
         );
+        // Consume one-shot visual attachments after sending this turn
+        pendingTurnCanvasB64 = null;
+        pendingTurnVision = const [];
         provider = turnResult.provider;
         config = turnResult.config;
         final turn = turnResult.turn;
@@ -597,6 +608,49 @@ class AgentController extends StateNotifier<AgentState> {
           toolResults: results,
         );
         state = state.copyWith(messages: [...state.messages, toolMsg]);
+
+        // LIVE VISUAL SELF-CRITIQUE: if this turn made visual/layout edits, capture a fresh
+        // AFTER screenshot of the live canvas so the AI actually SEES its own design and
+        // fixes any overlap, face coverage, or reference mismatch before finishing!
+        const visualTools = {
+          'build_pro_design',
+          'arrange_photos_layout',
+          'place_attached_image',
+          'add_web_image',
+          'create_custom_sticker',
+          'generate_ai_image',
+          'add_text',
+          'add_shape',
+          'move',
+          'resize',
+          'set_layer_frame',
+          'set_background',
+        };
+        final didVisualEdit = results.any(
+          (r) => r.success && visualTools.contains(r.toolName),
+        );
+        if (didVisualEdit &&
+            config.allowImagePreview &&
+            canvasBoundaryKey != null &&
+            visualSelfChecks < 2 &&
+            step < maxSteps) {
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+          final afterB64 = await EditorStateSerializer.captureCanvasPreviewBase64(
+            canvasBoundaryKey,
+            maxDim: 1024,
+          );
+          if (afterB64 != null && afterB64.isNotEmpty) {
+            visualSelfChecks++;
+            pendingTurnVision = [
+              AiVisionImage(
+                base64Jpeg: afterB64,
+                caption:
+                    '[UPDATED CANVAS AFTER YOUR EDITS — Visual Self-Check #$visualSelfChecks: Inspect your actual rendered design critically! Verify ZERO overlapping photos, ZERO text over faces, clean margins, balanced framing, and faithful match to any Reference Design. If anything looks messy or off, fix it immediately before replying!]',
+              ),
+              ...referenceVisionImages,
+            ];
+          }
+        }
 
         // Safety stop if we just hit maxSteps
         if (step == maxSteps) {
