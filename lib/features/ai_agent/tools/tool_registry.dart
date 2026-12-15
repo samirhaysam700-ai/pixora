@@ -57,6 +57,7 @@ class ToolExecutionContext {
   final List<AiChatAttachment> attachments;
   final AiProviderConfig? providerConfig;
   final String? providerApiKey;
+  final String? geminiApiKey;
 
   const ToolExecutionContext({
     required this.editor,
@@ -65,6 +66,7 @@ class ToolExecutionContext {
     this.attachments = const [],
     this.providerConfig,
     this.providerApiKey,
+    this.geminiApiKey,
   });
 
   EditorState get state => editor.currentState;
@@ -2741,6 +2743,7 @@ class ToolRegistry {
             width: (args['imageWidth'] as num?)?.toInt() ?? 1024,
             height: (args['imageHeight'] as num?)?.toInt() ?? 1024,
             apiKey: ctx.providerApiKey,
+            geminiApiKey: ctx.geminiApiKey,
             providerKind: ctx.providerConfig?.providerKind,
             baseUrl: ctx.providerConfig?.baseUrl,
           );
@@ -2763,7 +2766,7 @@ class ToolRegistry {
               id,
               'generate_ai_image',
               'Generated AI image and applied it as the canvas background.',
-              data: {'path': gen.path!},
+              data: {'path': gen.path!, 'imagePath': gen.path!},
             );
           }
 
@@ -2784,7 +2787,165 @@ class ToolRegistry {
             'generate_ai_image',
             'Generated AI image and placed it on canvas as "${layer.name}".',
             createdLayerIds: [layer.id],
-            data: {'layerId': layer.id},
+            data: {'layerId': layer.id, 'imagePath': layer.imagePath ?? gen.path!},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'edit_photo_with_ai',
+          description:
+              'Directly edits any existing photo on canvas or attached in chat using generative AI image-to-image (just like Gemini / Nano Banana!): change a person/product background, change clothes/outfit, add studio lighting, transform into Pixar/anime/oil painting, remove unwanted people/objects, retouch, or naturally combine 2 photos!',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'prompt': {
+                'type': 'string',
+                'description': 'Clear, detailed photo editing instruction (e.g. "Replace the background with a golden sunset beach while keeping the person\'s exact face, pose, and natural lighting").',
+              },
+              'layerId': {
+                'type': 'string',
+                'description': 'Optional existing canvas image layerId to edit (defaults to selected image layer or latest attached photo).',
+              },
+              'attachmentId': {
+                'type': 'string',
+                'description': 'Optional attached photo ID from chat to edit.',
+              },
+              'secondAttachmentId': {
+                'type': 'string',
+                'description': 'Optional second attached photo ID to blend or reference (e.g., new outfit or background scene).',
+              },
+              'replaceInPlace': {
+                'type': 'boolean',
+                'description': 'If editing a canvas layer, replaces its photo in-place keeping exact position/size/frame (default true).',
+              },
+              'removeBackground': {'type': 'boolean'},
+            },
+            'required': ['prompt'],
+          },
+        ),
+        labelBuilder: (_, {required isAr}) => isAr
+            ? 'تعديل الصورة بالذكاء الاصطناعي (Gemini Image) ✨'
+            : 'Editing photo with generative AI ✨',
+        executor: (ctx, id, args) async {
+          final prompt = (args['prompt'] as String).trim();
+          final attId = (args['attachmentId'] as String?)?.trim();
+          final att2Id = (args['secondAttachmentId'] as String?)?.trim();
+          final requestedLayerId = (args['layerId'] as String?)?.trim();
+
+          final inputPaths = <String>[];
+          EditorLayer? targetLayer;
+
+          // 1) Resolve primary input image (attachment first if specified, else canvas layer, else latest attachment, else baseImagePath)
+          if (attId != null && attId.isNotEmpty) {
+            final matches = ctx.attachments.where((a) => a.id == attId).toList();
+            if (matches.isNotEmpty && File(matches.first.localPath).existsSync()) {
+              inputPaths.add(matches.first.localPath);
+            }
+          }
+          if (inputPaths.isEmpty) {
+            if (requestedLayerId != null && requestedLayerId.isNotEmpty) {
+              targetLayer = _resolveTargetLayer(ctx, args, requiredType: LayerType.image);
+            } else if (ctx.attachments.isNotEmpty &&
+                File(ctx.attachments.first.localPath).existsSync()) {
+              inputPaths.add(ctx.attachments.first.localPath);
+            } else {
+              targetLayer = _resolveTargetLayer(ctx, args, requiredType: LayerType.image);
+            }
+            if (targetLayer != null &&
+                targetLayer.imagePath != null &&
+                File(targetLayer.imagePath!).existsSync()) {
+              inputPaths.add(targetLayer.imagePath!);
+            } else if (inputPaths.isEmpty &&
+                ctx.state.baseImagePath != null &&
+                File(ctx.state.baseImagePath!).existsSync()) {
+              inputPaths.add(ctx.state.baseImagePath!);
+            }
+          }
+
+          // Optional 2nd photo (e.g., outfit / scene blend)
+          if (att2Id != null && att2Id.isNotEmpty) {
+            final matches = ctx.attachments.where((a) => a.id == att2Id).toList();
+            if (matches.isNotEmpty && File(matches.first.localPath).existsSync()) {
+              inputPaths.add(matches.first.localPath);
+            }
+          }
+
+          if (inputPaths.isEmpty) {
+            return _err(
+              id,
+              'edit_photo_with_ai',
+              'No photo found on canvas or attached in chat to edit. Please attach or select a photo first.',
+            );
+          }
+
+          final edited = await AiCreativeStudioService.editPhotoWithAi(
+            prompt: prompt,
+            inputImagePaths: inputPaths,
+            geminiApiKey: ctx.geminiApiKey,
+            apiKey: ctx.providerApiKey,
+            providerKind: ctx.providerConfig?.providerKind,
+          );
+          if (edited.path == null || !File(edited.path!).existsSync()) {
+            return _err(
+              id,
+              'edit_photo_with_ai',
+              edited.error ?? 'AI photo edit failed.',
+            );
+          }
+
+          String finalPath = edited.path!;
+          if (args['removeBackground'] == true) {
+            try {
+              final cut = await BackgroundRemovalService.removeBackground(
+                finalPath,
+                onStatus: (_) {},
+              );
+              if (cut != null && cut.isNotEmpty && File(cut).existsSync()) {
+                finalPath = cut;
+              }
+            } catch (_) {}
+          }
+
+          final replaceInPlace = args['replaceInPlace'] != false;
+          if (targetLayer != null && replaceInPlace) {
+            final dims = await AiCreativeStudioService.probeDimensions(finalPath);
+            final aspect = (dims.width > 0 && dims.height > 0)
+                ? (dims.width / dims.height).clamp(0.2, 5.0)
+                : targetLayer.imageAspectRatio;
+            ctx.editor.updateLayer(
+              targetLayer.id,
+              (l) => l.copyWith(
+                imagePath: finalPath,
+                imageAspectRatio: aspect,
+              ),
+              commit: true,
+            );
+            return _ok(
+              id,
+              'edit_photo_with_ai',
+              'Edited "${targetLayer.name}" with AI and updated it in-place on canvas!',
+              data: {'layerId': targetLayer.id, 'imagePath': finalPath},
+            );
+          }
+
+          final placed = await _placeLocalImageFile(
+            ctx,
+            filePath: finalPath,
+            name: 'AI Edited Photo',
+            x: 0.5,
+            y: 0.5,
+            width: 0.78,
+          );
+          return _ok(
+            id,
+            'edit_photo_with_ai',
+            'Edited photo with AI and placed it on canvas as "${placed.name}"!',
+            createdLayerIds: [placed.id],
+            data: {'layerId': placed.id, 'imagePath': finalPath},
           );
         },
       ),

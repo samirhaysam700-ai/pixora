@@ -135,7 +135,7 @@ For non-reference Mode B creations from scratch: use **`build_pro_design`** (or 
 ## Creative Studio Tools
 - **Targeted Edits (Mode A)**: `edit_text`, `set_font`, `set_size`, `set_color`, `set_gradient`, `set_stroke`, `set_shadow`, `set_alignment`, `curve_text`, `move`, `resize`, `rotate`, `set_opacity`, `set_blend_mode`, `reorder`, `duplicate`, `delete`, `lock`, `hide`, `group`, `set_layer_frame`, `set_background`, `set_adjustment`, `apply_filter`, `apply_effect`, `remove_background`, `add_text`, `add_shape`, `add_sticker`, `place_attached_image`.
 - **Pinterest, Picsart & Pixabay**: `search_picsart` (transparent PNG stickers & Arabic calligraphy), `search_pinterest` (backgrounds & elements), `search_pixabay` (photos/vectors) -> insert via `add_web_image(pinId: "...")`.
-- **Direct Creation**: `create_custom_sticker` (offline 1024×1024 transparent PNG badges/ribbons/crowns/frames/SVG) & `generate_ai_image` (AI images/stickers with optional `removeBackground: true`).
+- **Direct Creation & Gemini Generative Photo Editing**: `edit_photo_with_ai` (DIRECT generative AI photo editing like Gemini / Nano Banana: change a photo's background scene, clothes/outfit, studio lighting, art style like Pixar/anime, remove unwanted people/objects, or combine 2 photos!), `generate_ai_image` (create brand-new AI photos, posters, illustrations, backgrounds, or transparent cutout stickers with `removeBackground: true`), and `create_custom_sticker` (offline 1024×1024 transparent PNG badges/ribbons/crowns/frames/SVG).
 - **Full Redesign / 1:1 Reference Cloning (Mode B ONLY)**: `analyze_reference_image`, `search_fonts`, `build_pro_design`, `arrange_photos_layout`, `clear_canvas`, `apply_template`, `create_collage`.
 
 ## Typography & Sizing Reference

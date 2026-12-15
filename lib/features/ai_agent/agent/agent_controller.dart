@@ -121,6 +121,7 @@ class AgentController extends StateNotifier<AgentState> {
   final ProviderBuilder _providerBuilder;
   final FallbackProviderBuilder? _fallbackProviderBuilder;
   final List<String> Function()? _extraFontsBuilder;
+  final Future<String> Function()? _geminiApiKeyReader;
   final bool _persistHistory;
   final Duration _stepVisualDelay;
   final List<Duration> _retryDelays;
@@ -134,6 +135,7 @@ class AgentController extends StateNotifier<AgentState> {
     required ProviderBuilder providerBuilder,
     FallbackProviderBuilder? fallbackProviderBuilder,
     List<String> Function()? extraFontsBuilder,
+    Future<String> Function()? geminiApiKeyReader,
     bool persistHistory = true,
     Duration stepVisualDelay = const Duration(milliseconds: 110),
     List<Duration> retryDelays = const [
@@ -145,6 +147,7 @@ class AgentController extends StateNotifier<AgentState> {
         _providerBuilder = providerBuilder,
         _fallbackProviderBuilder = fallbackProviderBuilder,
         _extraFontsBuilder = extraFontsBuilder,
+        _geminiApiKeyReader = geminiApiKeyReader,
         _persistHistory = persistHistory,
         _stepVisualDelay = stepVisualDelay,
         _retryDelays = retryDelays,
@@ -407,6 +410,14 @@ class AgentController extends StateNotifier<AgentState> {
     await _saveHistory();
 
     final maxSteps = config.maxSteps.clamp(1, hardMaxSteps);
+    String savedGeminiKey = '';
+    if (config.providerKind == AiProviderKind.gemini && apiKey.isNotEmpty) {
+      savedGeminiKey = apiKey;
+    } else if (_geminiApiKeyReader != null) {
+      try {
+        savedGeminiKey = (await _geminiApiKeyReader()).trim();
+      } catch (_) {}
+    }
     final toolCtx = ToolExecutionContext(
       editor: _editor,
       hooks: hooks,
@@ -414,6 +425,7 @@ class AgentController extends StateNotifier<AgentState> {
       attachments: allSessionAttachments,
       providerConfig: config,
       providerApiKey: apiKey,
+      geminiApiKey: savedGeminiKey,
     );
 
     bool anyMutation = false;
@@ -676,6 +688,7 @@ class AgentController extends StateNotifier<AgentState> {
           'add_web_image',
           'create_custom_sticker',
           'generate_ai_image',
+          'edit_photo_with_ai',
           'add_text',
           'add_shape',
           'move',
@@ -971,6 +984,9 @@ final agentControllerProvider =
     registry: registry,
     extraFontsBuilder: () =>
         ref.read(customFontsProvider).map((f) => f.familyName).toList(),
+    geminiApiKeyReader: () => ref
+        .read(aiSettingsRepositoryProvider)
+        .readApiKey(AiProviderKind.gemini),
     providerBuilder: () async {
       final settingsNotifier = ref.read(aiSettingsProvider.notifier);
       final config = ref.read(aiSettingsProvider).config;

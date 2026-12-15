@@ -348,6 +348,7 @@ TOOLS:
 - place_attached_image: {attachmentId:str, x:0..1, y:0..1, width:0.1..1.0, removeBackground:bool}
 - create_custom_sticker: {name:str, x:0..1, y:0..1, width:0.1..0.5, elements:[{type:"burst"|"badge"|"crown"|"ribbon"|"heart"|"star"|"circle"|"text", x:50, y:50, w:84, h:84, fillColor:"#HEX", text:str, fontSize:22}]}
 - generate_ai_image: {prompt:str, asBackground:bool, removeBackground:bool, x:0.5, y:0.5, width:0.5}
+- edit_photo_with_ai: {prompt:str, layerId:str, attachmentId:str, replaceInPlace:bool, removeBackground:bool} (Gemini-style generative photo edit: change scene/background of a photo, clothes, lighting, Pixar/anime style, remove people/objects!)
 - analyze_reference_image: {}
 - export: {format:"png"|"jpg"|"pdf", quality:95, scale:2, transparent:false}
 
@@ -1266,7 +1267,40 @@ $compactState
         ),
       );
       bullets.add(isAr ? 'تصميم ملصق فيكتور شفاف وإضافته' : 'Create custom vector sticker');
-    } else if (_hasAny(lower, ['ولّد صورة', 'ولد صورة', 'ارسم', 'اصنع صورة', 'generate image', 'generate a ']) &&
+    } else if (_hasAny(lower, [
+      'غير خلفية الصورة',
+      'غيّر خلفية الصورة',
+      'بدل خلفية الصورة',
+      'غيّر اللبس',
+      'غير اللبس',
+      'بدلة',
+      'حول الصورة',
+      'حوّل الصورة',
+      'كرتون',
+      'انمي',
+      'أنمي',
+      'بيكسار',
+      'شيل الشخص',
+      'احذف الشخص',
+      'إضاءة استوديو',
+      'edit photo',
+      'change outfit',
+      'replace background of photo',
+    ])) {
+      final imgLayer = _findTargetLayer(layers, selectedId, preferredType: 'image');
+      calls.add(
+        AiToolCall(
+          id: 'wf_${seq++}',
+          name: 'edit_photo_with_ai',
+          arguments: {
+            'prompt': userText,
+            if (imgLayer != null) 'layerId': imgLayer['id'],
+            'replaceInPlace': true,
+          },
+        ),
+      );
+      bullets.add(isAr ? 'تعديل الصورة بالذكاء الاصطناعي (Gemini Image)' : 'Edit photo with generative AI');
+    } else if (_hasAny(lower, ['ولّد صورة', 'ولد صورة', 'ارسم', 'اصنع صورة', 'صمم صورة', 'صمملي صورة', 'generate image', 'generate a ']) &&
         !_hasAny(lower, ['خلفية', 'background'])) {
       final prompt = _extractSearchQuery(userText, fallback: 'aesthetic artistic illustration');
       final isSticker = _hasAny(lower, ['ملصق', 'مفرغ', 'بدون خلفية', 'sticker']);

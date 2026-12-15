@@ -347,11 +347,146 @@ class AiCreativeStudioService {
   /// Generates a fresh AI image from [prompt] and saves it locally.
   /// Uses OpenAI `/images/generations` when configured with an OpenAI key,
   /// otherwise uses free Pollinations.ai (`image.pollinations.ai`) with zero extra key!
+  static const List<String> _geminiImageModels = [
+    'gemini-3.1-flash-lite-image',
+    'gemini-3.1-flash-image',
+    'gemini-2.5-flash-image',
+  ];
+
+  static Future<({String? path, String? error})?> _callGeminiNativeImage({
+    required String prompt,
+    required String apiKey,
+    required Directory dir,
+    List<String> inputImagePaths = const [],
+  }) async {
+    final cleanKey = apiKey.trim();
+    if (cleanKey.isEmpty) return null;
+
+    final parts = <Map<String, dynamic>>[];
+    for (final imgPath in inputImagePaths) {
+      if (imgPath.isEmpty || !File(imgPath).existsSync()) continue;
+      final b64 = await encodeImageForVision(imgPath, maxDim: 1280);
+      if (b64 != null && b64.isNotEmpty) {
+        parts.add({
+          'inlineData': {
+            'mimeType': 'image/jpeg',
+            'data': b64,
+          },
+        });
+      }
+    }
+    parts.add({'text': prompt.trim()});
+
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 25),
+        receiveTimeout: const Duration(seconds: 75),
+        validateStatus: (_) => true,
+      ),
+    );
+
+    String? lastErr;
+    for (final model in _geminiImageModels) {
+      try {
+        final endpoint =
+            'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encodeQueryComponent(cleanKey)}';
+        final resp = await dio.post<dynamic>(
+          endpoint,
+          data: jsonEncode({
+            'contents': [
+              {
+                'role': 'user',
+                'parts': parts,
+              },
+            ],
+            'generationConfig': {
+              'responseModalities': ['IMAGE', 'TEXT'],
+            },
+          }),
+          options: Options(
+            headers: const {'Content-Type': 'application/json'},
+          ),
+        );
+        if (resp.statusCode == 200 && resp.data is Map) {
+          final candidates = (resp.data as Map)['candidates'];
+          if (candidates is List && candidates.isNotEmpty) {
+            final content = (candidates.first as Map)['content'];
+            final outParts = content is Map ? content['parts'] : null;
+            if (outParts is List) {
+              for (final part in outParts) {
+                if (part is Map && part['inlineData'] is Map) {
+                  final inline = part['inlineData'] as Map;
+                  final b64 = inline['data']?.toString() ?? '';
+                  final mime = inline['mimeType']?.toString() ?? 'image/png';
+                  if (b64.isNotEmpty) {
+                    final bytes = base64Decode(b64);
+                    final ext = mime.contains('jpeg') || mime.contains('jpg')
+                        ? '.jpg'
+                        : '.png';
+                    final file =
+                        File('${dir.path}/ai_${const Uuid().v4()}$ext');
+                    await file.writeAsBytes(bytes, flush: true);
+                    return (path: file.path, error: null);
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          lastErr = 'Gemini $model HTTP ${resp.statusCode}';
+        }
+      } catch (e) {
+        lastErr = '$e';
+      }
+    }
+    return lastErr != null ? (path: null, error: lastErr) : null;
+  }
+
+  /// Directly edits an existing photo (image-to-image, just like Gemini App /
+  /// Nano Banana!) — supports changing background, clothes, lighting, art style,
+  /// object/person removal, retouching, or blending two photos naturally!
+  static Future<({String? path, String? error})> editPhotoWithAi({
+    required String prompt,
+    required List<String> inputImagePaths,
+    String? geminiApiKey,
+    String? apiKey,
+    AiProviderKind? providerKind,
+  }) async {
+    final dir = await _ensureDir('ai_generated');
+    final effectiveGeminiKey = (geminiApiKey ?? '').trim().isNotEmpty
+        ? geminiApiKey!.trim()
+        : (providerKind == AiProviderKind.gemini ? (apiKey ?? '').trim() : '');
+
+    if (effectiveGeminiKey.isNotEmpty) {
+      final res = await _callGeminiNativeImage(
+        prompt: prompt,
+        apiKey: effectiveGeminiKey,
+        dir: dir,
+        inputImagePaths: inputImagePaths,
+      );
+      if (res != null && res.path != null) return res;
+      if (res != null && res.error != null) {
+        return (
+          path: null,
+          error:
+              'تعذّر تعديل الصورة عبر Gemini (${res.error}). تأكد من تفعيل مفتاح Google AI Studio وحصتك اليومية.',
+        );
+      }
+    }
+
+    return (
+      path: null,
+      error:
+          'تعديل الصور مباشرة بالذكاء الاصطناعي (مثل Gemini) يتطلب ربط مفتاح Google Gemini المجاني في إعدادات AI (يستغرق 10 ثوانٍ ومجاني تماماً).',
+    );
+  }
+
   static Future<({String? path, String? error})> generateAiImage({
     required String prompt,
     int width = 1024,
     int height = 1024,
     String? apiKey,
+    String? geminiApiKey,
     AiProviderKind? providerKind,
     String? baseUrl,
   }) async {
@@ -412,67 +547,17 @@ class AiCreativeStudioService {
       }
     }
 
-    // 1.5) Try Google Gemini native image generation if user is on Google AI Studio
-    if (providerKind == AiProviderKind.gemini &&
-        (apiKey ?? '').trim().isNotEmpty) {
-      try {
-        final dio = Dio(
-          BaseOptions(
-            connectTimeout: const Duration(seconds: 25),
-            receiveTimeout: const Duration(seconds: 60),
-            validateStatus: (_) => true,
-          ),
-        );
-        final geminiEndpoint =
-            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${Uri.encodeQueryComponent(apiKey!.trim())}';
-        final resp = await dio.post<dynamic>(
-          geminiEndpoint,
-          data: jsonEncode({
-            'contents': [
-              {
-                'role': 'user',
-                'parts': [
-                  {'text': prompt.trim()},
-                ],
-              },
-            ],
-            'generationConfig': {
-              'responseModalities': ['IMAGE'],
-            },
-          }),
-          options: Options(
-            headers: const {'Content-Type': 'application/json'},
-          ),
-        );
-        if (resp.statusCode == 200 && resp.data is Map) {
-          final candidates = (resp.data as Map)['candidates'];
-          if (candidates is List && candidates.isNotEmpty) {
-            final content = (candidates.first as Map)['content'];
-            final parts = content is Map ? content['parts'] : null;
-            if (parts is List) {
-              for (final part in parts) {
-                if (part is Map && part['inlineData'] is Map) {
-                  final inline = part['inlineData'] as Map;
-                  final b64 = inline['data']?.toString() ?? '';
-                  final mime = inline['mimeType']?.toString() ?? 'image/png';
-                  if (b64.isNotEmpty) {
-                    final bytes = base64Decode(b64);
-                    final ext = mime.contains('jpeg') || mime.contains('jpg')
-                        ? '.jpg'
-                        : '.png';
-                    final file =
-                        File('${dir.path}/ai_${const Uuid().v4()}$ext');
-                    await file.writeAsBytes(bytes, flush: true);
-                    return (path: file.path, error: null);
-                  }
-                }
-              }
-            }
-          }
-        }
-      } catch (_) {
-        // Fall through seamlessly to free Pollinations generator
-      }
+    // 1.5) Try Google Gemini native Nano Banana image generation (works whenever a Gemini key is saved!)
+    final effectiveGeminiKey = (geminiApiKey ?? '').trim().isNotEmpty
+        ? geminiApiKey!.trim()
+        : (providerKind == AiProviderKind.gemini ? (apiKey ?? '').trim() : '');
+    if (effectiveGeminiKey.isNotEmpty) {
+      final gemRes = await _callGeminiNativeImage(
+        prompt: prompt,
+        apiKey: effectiveGeminiKey,
+        dir: dir,
+      );
+      if (gemRes != null && gemRes.path != null) return gemRes;
     }
 
     // 2) Free zero-key Pollinations AI image generation (works for Gemini / OpenRouter / Groq / all users!)

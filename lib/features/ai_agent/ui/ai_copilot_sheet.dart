@@ -1222,7 +1222,7 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final tr in msg.toolResults)
+            for (final tr in msg.toolResults) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: 5),
                 padding:
@@ -1235,31 +1235,66 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                         .withValues(alpha: 0.35),
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      tr.success
-                          ? Icons.check_circle_rounded
-                          : Icons.error_outline_rounded,
-                      size: 16,
-                      color: tr.success ? AppColors.success : AppColors.danger,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        tr.success
-                            ? (tr.summary.isNotEmpty ? tr.summary : tr.toolName)
-                            : (tr.error ?? tr.toolName),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary(isDark),
+                    Row(
+                      children: [
+                        Icon(
+                          tr.success
+                              ? Icons.check_circle_rounded
+                              : Icons.error_outline_rounded,
+                          size: 16,
+                          color: tr.success
+                              ? AppColors.success
+                              : AppColors.danger,
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            tr.success
+                                ? (tr.summary.isNotEmpty
+                                    ? tr.summary
+                                    : tr.toolName)
+                                : (tr.error ?? tr.toolName),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary(isDark),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                    if (tr.success &&
+                        (tr.toolName == 'generate_ai_image' ||
+                            tr.toolName == 'edit_photo_with_ai'))
+                      () {
+                        final imgPath = (tr.data['imagePath'] ??
+                                tr.data['path'] ??
+                                '')
+                            .toString();
+                        if (imgPath.isEmpty || !File(imgPath).existsSync()) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.file(
+                              File(imgPath),
+                              width: 240,
+                              cacheWidth: 640,
+                              gaplessPlayback: true,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        );
+                      }(),
                   ],
                 ),
               ),
+            ],
           ],
         ),
       );
