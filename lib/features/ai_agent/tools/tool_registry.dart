@@ -163,14 +163,29 @@ class ToolRegistry {
       aspectRatio: ar,
     );
 
+    const double logicalCanvasW = 360.0;
+    final double logicalCanvasH =
+        logicalCanvasW / ctx.state.effectiveAspectRatio.clamp(0.25, 4.0);
+    double targetW = added.width;
+    double targetH = added.height;
+    if (width != null) {
+      targetW = (width <= 2.0 ? width * logicalCanvasW : width).clamp(24.0, 560.0);
+      targetH = height != null
+          ? (height <= 2.0 ? height * logicalCanvasH : height).clamp(24.0, 720.0)
+          : (targetW / ar).clamp(24.0, 720.0);
+    } else if (height != null) {
+      targetH = (height <= 2.0 ? height * logicalCanvasH : height).clamp(24.0, 720.0);
+      targetW = (targetH * ar).clamp(24.0, 560.0);
+    }
+
     ctx.editor.updateLayer(
       added.id,
       (l) => l.copyWith(
         name: name.isNotEmpty ? name : l.name,
         x: x ?? l.x,
         y: y ?? l.y,
-        width: width ?? l.width,
-        height: height ?? (width != null ? (width / ar).clamp(0.05, 1.4) : l.height),
+        width: targetW,
+        height: targetH,
         rotation: rotation != null ? rotation * math.pi / 180.0 : l.rotation,
         cornerRadius: cornerRadius ?? l.cornerRadius,
         opacity: opacity ?? l.opacity,
@@ -466,7 +481,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'add_text',
           description:
-              'Adds a new text layer at normalized canvas coordinates (x, y in 0..1; 0.5, 0.15 is top center).',
+              'Adds a new text layer at normalized canvas coordinates (x, y in 0..1; 0.5, 0.14 is top center). Logical canvas width is 360, so use fontSize 16–22 for body/quotes, 24–30 for subtitles, and 30–44 for bold titles.',
           parameters: {
             'type': 'object',
             'properties': {
@@ -474,7 +489,7 @@ class ToolRegistry {
               'x': {'type': 'number', 'minimum': 0.02, 'maximum': 0.98},
               'y': {'type': 'number', 'minimum': 0.02, 'maximum': 0.98},
               'fontFamily': {'type': 'string'},
-              'fontSize': {'type': 'number', 'minimum': 8, 'maximum': 240},
+              'fontSize': {'type': 'number', 'minimum': 8, 'maximum': 160},
               'fontWeight': {'type': 'integer', 'minimum': 300, 'maximum': 900},
               'color': {'type': 'string', 'format': 'hex-color'},
               'hasShadow': {'type': 'boolean'},
@@ -503,13 +518,26 @@ class ToolRegistry {
           final strokeCol = args['strokeColor'] != null
               ? ToolValidator.parseHexColor(args['strokeColor'])
               : null;
+
+          // Keep fontSize proportionate to the 360px logical canvas width so headlines never clip off-screen!
+          double resolvedFontSize =
+              (args['fontSize'] as num?)?.toDouble() ?? layer.fontSize;
+          final longestLine = text
+              .split('\n')
+              .fold<int>(1, (acc, line) => math.max(acc, line.trim().length));
+          if (longestLine > 10 && resolvedFontSize > 44) {
+            final safeMax = (310.0 / (longestLine * 0.52)).clamp(20.0, 44.0);
+            resolvedFontSize = math.min(resolvedFontSize, safeMax);
+          }
+
           ctx.editor.updateLayer(
             layer.id,
             (l) => l.copyWith(
               color: color,
+              width: 320.0,
               x: (args['x'] as num?)?.toDouble() ?? l.x,
               y: (args['y'] as num?)?.toDouble() ?? l.y,
-              fontSize: (args['fontSize'] as num?)?.toDouble() ?? l.fontSize,
+              fontSize: resolvedFontSize,
               fontWeight: (args['fontWeight'] as num?)?.toInt() ?? l.fontWeight,
               hasShadow: (args['hasShadow'] as bool?) ?? l.hasShadow,
               strokeColor: strokeCol ?? l.strokeColor,
@@ -1465,12 +1493,59 @@ class ToolRegistry {
             : 'Applying filter: ${a['name']}',
         executor: (ctx, id, args) async {
           final query = (args['name'] as String).trim().toLowerCase();
-          final matched = FilterPresets.all.where((f) {
+          var matched = FilterPresets.all.where((f) {
             return f.id.toLowerCase() == query ||
                 f.name.toLowerCase() == query ||
                 f.name.toLowerCase().contains(query) ||
                 f.id.toLowerCase().contains(query);
           }).toList();
+
+          // Smart synonym/keyword fallback so natural names like "warm_sun" or "romantic" always work!
+          if (matched.isEmpty) {
+            const synonymMap = <String, String>{
+              'warm': 'golden_hour',
+              'sun': 'golden_hour',
+              'sunset': 'golden_hour',
+              'gold': 'golden_hour',
+              'romantic': 'velvet_glow',
+              'dream': 'velvet_glow',
+              'soft': 'skin_soft',
+              'glow': 'studio_glow',
+              'cinema': 'teal_orange',
+              'cinematic': 'teal_orange',
+              'movie': 'blockbuster',
+              'vintage': 'kodak_gold',
+              'retro': 'retro_70s',
+              'film': 'portra_400',
+              'sepia': 'sepia_chrome',
+              'bw': 'bw_classic',
+              'black': 'bw_classic',
+              'mono': 'bw_classic',
+              'noir': 'cinema_noir',
+              'neon': 'cyber_pink',
+              'cyber': 'cyber_pink',
+              'pastel': 'cream_milk',
+              'cream': 'cream_milk',
+              'moody': 'dark_academia',
+              'dark': 'obsidian',
+              'vivid': 'pixora_vivid',
+              'bright': 'crisp_hd',
+              'hdr': 'crisp_hd',
+              'cool': 'stormy_blue',
+              'blue': 'stormy_blue',
+              'nature': 'forest_mist',
+              'food': 'fresh_bite',
+            };
+            for (final entry in synonymMap.entries) {
+              if (query.contains(entry.key)) {
+                matched = FilterPresets.all
+                    .where((f) => f.id == entry.value)
+                    .toList();
+                if (matched.isNotEmpty) break;
+              }
+            }
+          }
+
           if (matched.isEmpty) {
             return _err(
               id,

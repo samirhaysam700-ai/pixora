@@ -60,6 +60,7 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
   final List<AiChatAttachment> _pendingAttachments = [];
   bool _isPreparingAttachments = false;
   int _attCounter = 0;
+  bool _planExpanded = false;
 
   SpeechToText? _speech;
   bool _isListening = false;
@@ -568,9 +569,14 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                     ),
                     Divider(height: 1, color: AppColors.borderSubtle(isDark)),
 
-                    // Live Plan Checklist (while running or after run)
+                    // Live Plan Checklist (compact scrollable while running, collapsible 1-line summary after finish)
                     if (agent.activePlanSteps.isNotEmpty)
-                      _buildPlanCard(agent.activePlanSteps, isAr, isDark),
+                      _buildPlanCard(
+                        agent.activePlanSteps,
+                        isAr,
+                        isDark,
+                        isRunning: agent.isRunning,
+                      ),
 
                     // Inline Destructive Confirmation Banner
                     if (agent.pendingConfirmation != null)
@@ -580,8 +586,9 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                         isDark,
                       ),
 
-                    // Error banner (e.g. No API Key)
-                    if (agent.lastErrorKind != AiErrorKind.none &&
+                    // Actionable Error Banner (only for auth/key issues so we don't duplicate inline error bubbles)
+                    if ((agent.lastErrorKind == AiErrorKind.noApiKey ||
+                            agent.lastErrorKind == AiErrorKind.unauthorized) &&
                         !agent.isRunning)
                       _buildErrorBanner(
                         agent.lastErrorKind,
@@ -754,9 +761,9 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                                     borderRadius: BorderRadius.circular(14),
                                   ),
                                   child: const Icon(
-                                    Icons.send_rounded,
+                                    Icons.arrow_upward_rounded,
                                     color: Colors.white,
-                                    size: 19,
+                                    size: 21,
                                   ),
                                 ),
                               ),
@@ -974,10 +981,19 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     );
   }
 
-  Widget _buildPlanCard(List<AiPlanStep> steps, bool isAr, bool isDark) {
+  Widget _buildPlanCard(
+    List<AiPlanStep> steps,
+    bool isAr,
+    bool isDark, {
+    required bool isRunning,
+  }) {
+    final doneCount =
+        steps.where((s) => s.status == AiPlanStepStatus.done).length;
+    final showList = isRunning || _planExpanded;
+
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: AppColors.chipFill(isDark).withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(14),
@@ -987,50 +1003,80 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.checklist_rounded,
-                  size: 16, color: AppColors.primaryViolet),
-              const SizedBox(width: 6),
-              Text(
-                isAr ? 'خطة التنفيذ المباشرة' : 'Live Execution Plan',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.textPrimary(isDark),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          for (final st in steps.take(8))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Row(
-                children: [
-                  _stepIcon(st.status),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      st.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: st.status == AiPlanStepStatus.done
-                            ? AppColors.textMuted(isDark)
-                            : AppColors.textPrimary(isDark),
-                        decoration: st.status == AiPlanStepStatus.done
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: isRunning
+                ? null
+                : () => setState(() => _planExpanded = !_planExpanded),
+            child: Row(
+              children: [
+                const Icon(Icons.checklist_rounded,
+                    size: 16, color: AppColors.primaryViolet),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    isAr
+                        ? 'خطة التنفيذ ($doneCount/${steps.length})'
+                        : 'Execution Plan ($doneCount/${steps.length})',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.textPrimary(isDark),
                     ),
                   ),
-                ],
+                ),
+                if (!isRunning)
+                  Icon(
+                    _planExpanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: AppColors.textMuted(isDark),
+                  ),
+              ],
+            ),
+          ),
+          if (showList) ...[
+            const SizedBox(height: 5),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 112),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final st in steps.take(10))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            _stepIcon(st.status),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                st.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.3,
+                                  fontWeight: FontWeight.w700,
+                                  color: st.status == AiPlanStepStatus.done
+                                      ? AppColors.textMuted(isDark)
+                                      : AppColors.textPrimary(isDark),
+                                  decoration: st.status == AiPlanStepStatus.done
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
+          ],
         ],
       ),
     );
