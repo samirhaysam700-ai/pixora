@@ -601,5 +601,84 @@ void main() {
         expect(p.width, lessThan(200));
       }
     });
+
+    test(
+      'build_pro_design preserves existing layers by default and requires confirmation when canvas already has layers',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'ExistingDesign', width: 1080, height: 1080);
+        final registry = ToolRegistry();
+
+        // Empty canvas -> non-destructive
+        expect(
+          registry.isDestructiveFor(
+            'build_pro_design',
+            args: {'clearExisting': true},
+            state: container.read(editorProvider),
+          ),
+          isFalse,
+        );
+
+        // Add an existing user layer
+        editor.addTextLayer(text: 'عنوان المستخدم الأصلي');
+        final populatedState = container.read(editorProvider);
+        expect(populatedState.layers.length, 1);
+
+        // On a populated canvas, clearing or rebuilding layout requires confirmation!
+        expect(
+          registry.isDestructiveFor(
+            'build_pro_design',
+            args: {'clearExisting': true},
+            state: populatedState,
+          ),
+          isTrue,
+        );
+        expect(
+          registry.isDestructiveFor(
+            'build_pro_design',
+            args: {
+              'photoLayout': {'style': 'grid'},
+            },
+            state: populatedState,
+          ),
+          isTrue,
+        );
+
+        // And when clearExisting is omitted (default false), existing layers are preserved!
+        final res = await registry.execute(
+          const AiToolCall(
+            id: 'b_keep',
+            name: 'build_pro_design',
+            arguments: {
+              'background': {'type': 'solid', 'color': '#101828'},
+            },
+          ),
+          ToolExecutionContext(editor: editor),
+        );
+        expect(res.success, isTrue);
+        expect(
+          container.read(editorProvider).layers.any((l) => l.text == 'عنوان المستخدم الأصلي'),
+          isTrue,
+        );
+      },
+    );
+
+    test('sanitizeModelText strips leaked sylthought and thought tags cleanly', () {
+      expect(
+        AgentController.sanitizeModelText('sylthought تم تعديل اللون بنجاح!'),
+        'تم تعديل اللون بنجاح!',
+      );
+      expect(
+        AgentController.sanitizeModelText('<thought>internal</thought> Done!'),
+        'Done!',
+      );
+      expect(
+        AgentController.sanitizeModelText('تم الحفظ'),
+        'تم الحفظ',
+      );
+    });
   });
 }

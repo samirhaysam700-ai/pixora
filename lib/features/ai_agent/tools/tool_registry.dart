@@ -80,15 +80,22 @@ typedef ToolLabelBuilder = String Function(
   required bool isAr,
 });
 
+typedef ToolDestructiveCheck = bool Function(
+  EditorState state,
+  Map<String, dynamic> args,
+);
+
 class RegisteredTool {
   final AiToolSpec spec;
   final bool isDestructive;
+  final ToolDestructiveCheck? destructivePredicate;
   final ToolLabelBuilder labelBuilder;
   final ToolExecutor executor;
 
   const RegisteredTool({
     required this.spec,
     this.isDestructive = false,
+    this.destructivePredicate,
     required this.labelBuilder,
     required this.executor,
   });
@@ -204,6 +211,22 @@ class ToolRegistry {
   RegisteredTool? find(String name) => _tools[name];
 
   bool isDestructive(String name) => _tools[name]?.isDestructive ?? false;
+
+  /// Context-aware destructive check: allows tools like `build_pro_design` to run
+  /// seamlessly on an empty canvas while requiring explicit confirmation if the
+  /// canvas already contains existing layers that would be cleared or replaced.
+  bool isDestructiveFor(
+    String name, {
+    Map<String, dynamic> args = const {},
+    EditorState? state,
+  }) {
+    final tool = _tools[name];
+    if (tool == null) return false;
+    if (tool.destructivePredicate != null && state != null) {
+      return tool.destructivePredicate!(state, args);
+    }
+    return tool.isDestructive;
+  }
 
   String displayLabel(
     String name,
@@ -2755,7 +2778,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'clear_canvas',
           description:
-              'Removes all layers from the current canvas in ONE clean step (optionally keeping existing photo layers if keepPhotos=true). Use this instead of calling delete() 10 times!',
+              'DESTRUCTIVE! ONLY call when the user EXPLICITLY asks to erase/wipe the canvas or start over from scratch. NEVER call this during simple or targeted edits!',
           parameters: {
             'type': 'object',
             'properties': {
@@ -2848,7 +2871,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'arrange_photos_layout',
           description:
-              'Automatically arranges all existing canvas photos AND/OR newly attached user photos into a zero-overlap Canva/magazine layout with crisp Polaroid/white/gold/arch/circle frames and reserved top/bottom safe zones for titles & quotes! ALWAYS prefer this over calling move/resize manually on multiple photos.',
+              'ONLY call when the user EXPLICITLY asks to arrange/reorganize multiple photos into a grid, polaroid scatter, magazine, arch, or circle layout. NEVER call when making a targeted edit to a single layer, text, color, or background!',
           parameters: {
             'type': 'object',
             'properties': {
@@ -2988,13 +3011,13 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'build_pro_design',
           description:
-              'Builds an ENTIRE Canva-grade design or faithfully recreates a Reference Design ("عايز زيه") in ONE atomic, zero-overlap blueprint call! Sets background, places/arranges all user photos with exact frames & positions, adds properly sized Arabic/English typography, and adds subtle tasteful vector accents.',
+              'MODE B ONLY: Creates an ENTIRE brand-new design from scratch on an empty canvas, recreates an attached Reference Design ("عايز زيه"), or performs a full redesign ONLY when explicitly requested. NEVER call this for simple/targeted edits on an existing design (changing text, color, background, border, position, filter, or adding 1 element) — use edit_text, set_color, set_background, set_layer_frame, move, resize, add_text, etc. instead!',
           parameters: {
             'type': 'object',
             'properties': {
               'clearExisting': {
                 'type': 'boolean',
-                'description': 'Clear existing non-photo overlays (or all layers if clearAllPhotos=true) before building. Default true.',
+                'description': 'Clear existing non-photo overlays (or all layers if clearAllPhotos=true) before building. Default false (safe non-destructive). Only set true when replacing a full design or recreating a reference.',
               },
               'clearAllPhotos': {
                 'type': 'boolean',
@@ -3106,8 +3129,16 @@ class ToolRegistry {
             },
           },
         ),
-        labelBuilder: (_, {required isAr}) =>
-            isAr ? 'بناء التصميم الاحترافي المتكامل ✨' : 'Building pro cohesive design ✨',
+        destructivePredicate: (state, args) =>
+            state.layers.isNotEmpty &&
+            (args['clearExisting'] == true || args['photoLayout'] != null),
+        labelBuilder: (a, {required isAr}) => a['clearExisting'] == true
+            ? (isAr
+                ? 'إعادة بناء التصميم بالكامل (سيتم استبدال الطبقات الحالية)'
+                : 'Rebuild entire design (will replace existing layers)')
+            : (isAr
+                ? 'بناء التصميم الاحترافي المتكامل ✨'
+                : 'Building pro cohesive design ✨'),
         executor: (ctx, id, args) async {
           final createdIds = <String>[];
 
@@ -3118,8 +3149,8 @@ class ToolRegistry {
             ctx.editor.resizeCanvas(cw, ch);
           }
 
-          // 2. Clean existing layers
-          final clearExisting = args['clearExisting'] != false;
+          // 2. Clean existing layers ONLY when explicitly requested (default false!)
+          final clearExisting = args['clearExisting'] == true;
           final clearAllPhotos = args['clearAllPhotos'] == true;
           if (clearExisting) {
             final toDelete = ctx.state.layers

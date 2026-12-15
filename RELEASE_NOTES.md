@@ -1,21 +1,16 @@
 ### بالعربية
-- **إصلاح نهائي لمشكلة الإطار حول الصور (التصاق كامل بدون فراغات في الزوايا!)**:
-  - عالجت مشكلة تدوير الصورة الزائد داخل الإطار وظهور فراغات عند الزوايا: الآن يُرسم الإطار كطبقة علوية متطابقة 100% فوق أطراف الصورة (`foregroundDecoration`) بحيث تلتصق الصورة بالإطار من جميع الجوانب والزوايا بدقة تامة سواء كانت الزوايا حادة أو مدوّرة أو دائرية أو قوسية أو نجمية أو سداسية!
-- **بطاقة طلب إذن عائمة للمساعد الذكي (`AI Copilot`) عند إغلاق أو تنزيل المحادثة**:
-  - عندما يطلب المساعد الذكي موافقتك على أي إجراء حساس أثناء إغلاقك أو تنزيلك لنافذة المحادثة، تظهر لك بطاقة زجاجية عائمة مباشرة فوق التصميم لتضغط **«موافقة وتنفيذ»** أو **«رفض / تخطي»** أو **«المحادثة»** دون أن يتوقف التصميم أو يختفي الطلب.
-- **زر مساعد `AI` شبه شفاف وأنيق فوق التصميم**:
-  - تم جعل زر المساعد الذكي العائم في المحرر زجاجياً وشبه شفاف في الوضع العادي حتى لا يحجب التصميم خلفه، ويصبح أوضح تلقائياً أثناء العمل أو عند وجود طلب إذن.
-- **تثبيت شات المساعد الذكي على آخر رسالة دائماً**:
-  - عند الخروج والعودة لصفحة شات `AI` يفتح الشات فوراً عند آخر رسالة وآخر طلب في الأسفل بدلاً من الرجوع لبداية المحادثة.
-- **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~1.3 ميجا فقط لمستخدمي `v2.45.x`!
+- **ترقية ذكاء وفهم المساعد الذكي (`AI Copilot`) — تعديل دقيق بدون مسح أو تخريب التصميم!**:
+  - **وضع التعديل الجراحي الدقيق (`Surgical Edit Mode`)**: عندما تطلب تعديلاً بسيطاً أو محدداً على تصميم قائم (تغيير لون نص، تحريك/تكبير عنصر، إضافة إطار لصورة، تغيير الخلفية...) ينفّذ المساعد **طلبك بالضبط فقط** ويحافظ 100% على باقي صورك ونصوصك وتصميمك بدون لمسها أو مسحها!
+  - **حماية التصميم من المسح أو إعادة البناء العشوائي**: تم جعل `build_pro_design` لا يمسح الطبقات الموجودة افتراضياً (`clearExisting: false`) ويطلب **إذنك الصريح** قبل أي إعادة بناء لتصميم فيه عناصر بالفعل.
+  - **مراجعة بصرية ذكية حسب نوع الطلب**: التعديلات البسيطة لم تعد تدفع المساعد لمسح التصميم أو إعادة ترتيبه، وتعمل بشكل أسرع وأدق.
+  - **رؤية أدق للعنصر المحدد وإطارات الصور**: المساعد يرى الآن بوضوح العنصر المحدد حالياً وإطار وظل وحواف كل صورة، مع تنظيف أي رموز داخلية زائدة (`sylthought`) من ردود نماذج Gemini.
+- **يشمل كل مميزات `v2.45.4`**: التصاق الصور بإطاراتها بدون فراغات في الزوايا، بطاقة طلب الإذن العائمة عند تنزيل شات الـ AI، زر `AI` الزجاجي شبه الشفاف، وتثبيت الشات على آخر رسالة دائماً.
+- **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~1.5 ميجا فقط!
 
 ### English
-- **Fixed Image Frame Corner Gaps (100% Flush Photo Borders!)**:
-  - Rendered image borders via exact foreground overlays (`foregroundDecoration` for rect/rounded/circle and contour-matched `_ImageMaskBorderPainter` for arch/star/hexagon) so photos sit 100% flush against the inner border edges at every corner radius and stroke width with zero gaps!
-- **Floating AI Copilot Permission Banner When Minimized/Closed**:
-  - Whenever AI Copilot requests destructive-action confirmation while the AI chat sheet is closed or minimized, a sleek frosted glass permission card automatically floats directly over the editor with **Approve**, **Skip**, and **Chat** actions so you never miss a prompt.
-- **Semi-Transparent Frosted AI Copilot Button**:
-  - Made the floating AI Copilot button subtly translucent (`68%` frosted glass) while idle so your design peeks cleanly behind it, automatically brightening when AI is running or waiting for approval.
-- **AI Chat Always Opens at the Latest Message**:
-  - Reopening the AI Copilot chat now anchors immediately to the bottom (latest request & response) instead of jumping back to the top of the conversation.
-- Includes ~1.3 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!
+- **Smarter, Surgical-First AI Copilot — No More Unwanted Wipes or Redesigns!**:
+  - **Strict Surgical Edit Mode**: When your canvas already has layers and you ask for a targeted change (recoloring text, moving/resizing a layer, adding a border, changing background, etc.), AI Copilot now edits **ONLY** what you asked for while keeping 100% of all other layers untouched.
+  - **Context-Aware Protection on `build_pro_design`**: Changed `clearExisting` default to `false` and gated full rebuilds on populated canvases behind explicit user confirmation.
+  - **Scoped Visual Self-Check**: Targeted edits run a strict non-destructive verification instead of triggering full-canvas redesigns.
+  - **Richer Layer Awareness + Clean Replies**: Exposed `isSelected`, image border/radius/shadow details to the model, and stripped leaked `sylthought`/`<thought>` preview tokens.
+- Includes all `v2.45.4` fixes & ~1.5 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!

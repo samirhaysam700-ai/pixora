@@ -261,6 +261,20 @@ class AgentController extends StateNotifier<AgentState> {
     }
   }
 
+  /// Strips internal model thought artifacts (such as leaked `sylthought` or
+  /// `<thought>...</thought>` tags emitted by lightweight preview models).
+  static String sanitizeModelText(String rawText) {
+    var cleaned = rawText
+        .replaceAll(RegExp(r'<thought>[\s\S]*?(?:</thought>|$)', caseSensitive: false), '')
+        .replaceAll(RegExp(r'<thinking>[\s\S]*?(?:</thinking>|$)', caseSensitive: false), '')
+        .trim();
+    cleaned = cleaned.replaceFirst(
+      RegExp(r'^(?:sylthought|thought|thinking)\s*[:\-–—]?\s*', caseSensitive: false),
+      '',
+    );
+    return cleaned.trim();
+  }
+
   /// Parses `<plan>...</plan>` bullet items emitted by the model into checklist steps.
   static ({List<AiPlanStep> steps, String cleanedText}) extractPlanSteps(
     String rawText,
@@ -268,7 +282,7 @@ class AgentController extends StateNotifier<AgentState> {
     final re = RegExp(r'<plan>([\s\S]*?)</plan>', caseSensitive: false);
     final match = re.firstMatch(rawText);
     if (match == null) {
-      return (steps: const [], cleanedText: rawText.trim());
+      return (steps: const [], cleanedText: sanitizeModelText(rawText));
     }
     final inner = match.group(1) ?? '';
     final lines = inner
@@ -286,7 +300,7 @@ class AgentController extends StateNotifier<AgentState> {
         ),
       );
     }
-    final cleaned = rawText.replaceFirst(re, '').trim();
+    final cleaned = sanitizeModelText(rawText.replaceFirst(re, ''));
     return (steps: steps, cleanedText: cleaned);
   }
 
@@ -513,8 +527,13 @@ class AgentController extends StateNotifier<AgentState> {
           }
           state = state.copyWith(activePlanSteps: nextSteps);
 
-          // Confirm destructive actions if enabled
-          if (config.confirmDestructive && _registry.isDestructive(tc.name)) {
+          // Confirm destructive actions if enabled (context-aware for full rebuilds!)
+          if (config.confirmDestructive &&
+              _registry.isDestructiveFor(
+                tc.name,
+                args: tc.arguments,
+                state: _editor.currentState,
+              )) {
             final awaitingSteps = List<AiPlanStep>.from(state.activePlanSteps);
             awaitingSteps[activeIdx] = awaitingSteps[activeIdx].copyWith(
               status: AiPlanStepStatus.awaitingConfirmation,
@@ -609,12 +628,15 @@ class AgentController extends StateNotifier<AgentState> {
         );
         state = state.copyWith(messages: [...state.messages, toolMsg]);
 
-        // LIVE VISUAL SELF-CRITIQUE: if this turn made visual/layout edits, capture a fresh
-        // AFTER screenshot of the live canvas so the AI actually SEES its own design and
-        // fixes any overlap, face coverage, or reference mismatch before finishing!
-        const visualTools = {
+        // LIVE VISUAL SELF-CRITIQUE (SCOPED BY MODE!):
+        // - Full layout / reference rebuilds get up to 2 art-director self-checks.
+        // - Targeted single-element edits get at most 1 strictly-scoped verification
+        //   that FORBIDS touching or rebuilding unrelated existing layers!
+        const fullLayoutTools = {
           'build_pro_design',
           'arrange_photos_layout',
+        };
+        const targetedVisualTools = {
           'place_attached_image',
           'add_web_image',
           'create_custom_sticker',
@@ -626,13 +648,19 @@ class AgentController extends StateNotifier<AgentState> {
           'set_layer_frame',
           'set_background',
         };
-        final didVisualEdit = results.any(
-          (r) => r.success && visualTools.contains(r.toolName),
+        final didFullLayout = results.any(
+          (r) => r.success && fullLayoutTools.contains(r.toolName),
         );
-        if (didVisualEdit &&
+        final didTargetedVisual = results.any(
+          (r) => r.success && targetedVisualTools.contains(r.toolName),
+        );
+        final isFullMode = didFullLayout || referenceVisionImages.isNotEmpty;
+        final maxChecksForMode = isFullMode ? 2 : 1;
+
+        if ((didFullLayout || didTargetedVisual) &&
             config.allowImagePreview &&
             canvasBoundaryKey != null &&
-            visualSelfChecks < 2 &&
+            visualSelfChecks < maxChecksForMode &&
             step < maxSteps) {
           await Future<void>.delayed(const Duration(milliseconds: 220));
           final afterB64 = await EditorStateSerializer.captureCanvasPreviewBase64(
@@ -641,11 +669,13 @@ class AgentController extends StateNotifier<AgentState> {
           );
           if (afterB64 != null && afterB64.isNotEmpty) {
             visualSelfChecks++;
+            final checkCaption = isFullMode
+                ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Self-Check #$visualSelfChecks: Inspect your full rendered design critically! Verify ZERO overlapping photos, ZERO text over faces, clean margins, balanced framing, and faithful match to any Reference Design. Fix any defect before replying.]'
+                : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT: Verify ONLY that the specific edit the user asked for succeeded cleanly (visible, readable, not clipped). STRICTLY DO NOT move, recolor, delete, clear, or rebuild any other existing layers that the user did not ask to change! If the requested edit looks right, reply concisely right now.]';
             pendingTurnVision = [
               AiVisionImage(
                 base64Jpeg: afterB64,
-                caption:
-                    '[UPDATED CANVAS AFTER YOUR EDITS — Visual Self-Check #$visualSelfChecks: Inspect your actual rendered design critically! Verify ZERO overlapping photos, ZERO text over faces, clean margins, balanced framing, and faithful match to any Reference Design. If anything looks messy or off, fix it immediately before replying!]',
+                caption: checkCaption,
               ),
               ...referenceVisionImages,
             ];
@@ -844,10 +874,11 @@ class AgentController extends StateNotifier<AgentState> {
           }
           if (chunk.textDelta.isNotEmpty) {
             textBuf.write(chunk.textDelta);
-            final display = textBuf
-                .toString()
-                .replaceAll(RegExp(r'<plan>[\s\S]*?(?:</plan>|$)'), '')
-                .trim();
+            final display = sanitizeModelText(
+              textBuf
+                  .toString()
+                  .replaceAll(RegExp(r'<plan>[\s\S]*?(?:</plan>|$)'), ''),
+            );
             state = state.copyWith(streamingText: display);
           }
           if (chunk.toolCalls.isNotEmpty) {

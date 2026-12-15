@@ -113,12 +113,14 @@ class EditorStateSerializer {
 
     final layersJson = <Map<String, dynamic>>[];
     for (int i = 0; i < state.layers.length; i++) {
+      final layer = state.layers[i];
       layersJson.add(
         _serializeLayer(
-          state.layers[i],
+          layer,
           index: i,
           logicalW: logicalW,
           logicalH: logicalH,
+          isSelected: layer.id == state.selectedLayerId,
         ),
       );
     }
@@ -185,6 +187,7 @@ class EditorStateSerializer {
     required int index,
     required double logicalW,
     required double logicalH,
+    bool isSelected = false,
   }) {
     final wPct = ((l.width * l.scale) / logicalW).clamp(0.0, 3.0);
     final hPct = ((l.height * l.scale) / logicalH).clamp(0.0, 3.0);
@@ -193,6 +196,7 @@ class EditorStateSerializer {
       'id': l.id,
       'type': l.type.name,
       'name': l.name,
+      if (isSelected) 'isSelected': true,
       'x': _r(l.x),
       'y': _r(l.y),
       'widthPct': _r(wPct),
@@ -247,6 +251,12 @@ class EditorStateSerializer {
       m['hasImage'] = l.imagePath != null && l.imagePath!.isNotEmpty;
       m['imageAspectRatio'] = _r(l.imageAspectRatio);
       m['imageMask'] = l.imageMask.name;
+      if (l.cornerRadius > 0) m['cornerRadius'] = _r(l.cornerRadius);
+      if (l.strokeColor != null && l.strokeWidth > 0) {
+        m['borderColor'] = colorToHex(l.strokeColor!);
+        m['borderWidth'] = _r(l.strokeWidth);
+      }
+      if (l.hasShadow) m['hasShadow'] = true;
       if (l.imageFlipH) m['flipH'] = true;
       if (l.imageFlipV) m['flipV'] = true;
       if (l.imageBrightness != 0) m['brightness'] = _r(l.imageBrightness);
