@@ -137,13 +137,21 @@ class UpdateBannerCard extends ConsumerWidget {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  updateState.isDownloading
+                                  updateState.isApplyingPatch
                                       ? (s.isAr
-                                          ? 'جاري التحميل... ${(updateState.downloadProgress * 100).round()}%'
-                                          : 'Downloading... ${(updateState.downloadProgress * 100).round()}%')
-                                      : (s.isAr
-                                          ? 'اضغط لعرض المميزات الجديدة والتحديث'
-                                          : 'Tap to view new features & update'),
+                                          ? '⚡ جاري دمج التحديث الذكي...'
+                                          : '⚡ Applying smart delta patch...')
+                                      : updateState.isDownloading
+                                          ? (s.isAr
+                                              ? 'جاري التحميل... ${(updateState.downloadProgress * 100).round()}%'
+                                              : 'Downloading... ${(updateState.downloadProgress * 100).round()}%')
+                                          : update.hasDeltaPatch
+                                              ? (s.isAr
+                                                  ? '⚡ تحديث ذكي ${update.formattedDeltaSize} فقط (توفير ${update.savedPercent}% من النت!)'
+                                                  : '⚡ Smart delta ${update.formattedDeltaSize} only (${update.savedPercent}% saved!)')
+                                              : (s.isAr
+                                                  ? 'اضغط لعرض المميزات الجديدة والتحديث'
+                                                  : 'Tap to view new features & update'),
                                   style: TextStyle(
                                     color: Colors.white.withValues(alpha: 0.88),
                                     fontSize: 11.2,
@@ -464,22 +472,33 @@ class _AppUpdateDialog extends ConsumerWidget {
                                     ],
                                   ),
                                 ),
-                                if (update.formattedSize.isNotEmpty)
+                                if (update.effectiveFormattedSize.isNotEmpty)
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 10, vertical: 5),
                                     decoration: BoxDecoration(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.18),
+                                      color: update.hasDeltaPatch
+                                          ? const Color(0xFF00E0C6)
+                                              .withValues(alpha: 0.28)
+                                          : Colors.white.withValues(alpha: 0.18),
                                       borderRadius: BorderRadius.circular(99),
+                                      border: update.hasDeltaPatch
+                                          ? Border.all(
+                                              color: const Color(0xFF00E0C6),
+                                            )
+                                          : null,
                                     ),
                                     child: Text(
-                                      update.formattedSize,
+                                      update.hasDeltaPatch
+                                          ? (s.isAr
+                                              ? '⚡ ${update.formattedDeltaSize} فقط (بدل ${update.formattedSize})'
+                                              : '⚡ ${update.formattedDeltaSize} delta (was ${update.formattedSize})')
+                                          : update.formattedSize,
                                       textDirection: TextDirection.ltr,
                                       style: const TextStyle(
                                         color: Colors.white,
                                         fontSize: 11.5,
-                                        fontWeight: FontWeight.w800,
+                                        fontWeight: FontWeight.w900,
                                       ),
                                     ),
                                   ),
@@ -584,8 +603,8 @@ class _AppUpdateDialog extends ConsumerWidget {
                         ),
                       ],
 
-                      // Live Animated Download Progress Card
-                      if (state.isDownloading) ...[
+                      // Live Animated Download or Smart Patching Progress Card
+                      if (state.isDownloading || state.isApplyingPatch) ...[
                         const SizedBox(height: 14),
                         Container(
                           padding: const EdgeInsets.all(12),
@@ -605,9 +624,17 @@ class _AppUpdateDialog extends ConsumerWidget {
                                     MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
-                                    s.isAr
-                                        ? 'جاري تحميل التحديث...'
-                                        : 'Downloading update...',
+                                    state.isApplyingPatch
+                                        ? (s.isAr
+                                            ? '⚡ جاري دمج التحديث الذكي...'
+                                            : '⚡ Merging smart delta patch...')
+                                        : (s.isAr
+                                            ? (update.hasDeltaPatch
+                                                ? '⚡ جاري تنزيل التعديلات فقط...'
+                                                : 'جاري تحميل التحديث...')
+                                            : (update.hasDeltaPatch
+                                                ? '⚡ Downloading delta patch...'
+                                                : 'Downloading update...')),
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w800,
@@ -615,9 +642,11 @@ class _AppUpdateDialog extends ConsumerWidget {
                                     ),
                                   ),
                                   Text(
-                                    totalMb.isNotEmpty
-                                        ? '$pct% • $downloadedMb/$totalMb MB'
-                                        : '$pct%',
+                                    state.isApplyingPatch
+                                        ? 'SHA-256 ✓'
+                                        : (totalMb.isNotEmpty
+                                            ? '$pct% • $downloadedMb/$totalMb MB'
+                                            : '$pct%'),
                                     textDirection: TextDirection.ltr,
                                     style: const TextStyle(
                                       fontSize: 11.5,
@@ -631,16 +660,19 @@ class _AppUpdateDialog extends ConsumerWidget {
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(99),
                                 child: LinearProgressIndicator(
-                                  value: state.downloadProgress > 0
-                                      ? state.downloadProgress
-                                      : null,
+                                  value: state.isApplyingPatch
+                                      ? null
+                                      : (state.downloadProgress > 0
+                                          ? state.downloadProgress
+                                          : null),
                                   minHeight: 8,
                                   backgroundColor: isDark
                                       ? Colors.white.withValues(alpha: 0.12)
                                       : Colors.white,
-                                  valueColor:
-                                      const AlwaysStoppedAnimation<Color>(
-                                    AppColors.primaryViolet,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    state.isApplyingPatch
+                                        ? AppColors.secondaryTeal
+                                        : AppColors.primaryViolet,
                                   ),
                                 ),
                               ),
@@ -710,8 +742,30 @@ class _AppUpdateDialog extends ConsumerWidget {
 
                       const SizedBox(height: 16),
 
-                      // Primary Action(s): Background Minimize + Cancel while downloading, OR Download & Install CTA
-                      if (state.isDownloading)
+                      // Primary Action(s): Merging status, OR Background Minimize + Cancel while downloading, OR Download & Install CTA
+                      if (state.isApplyingPatch)
+                        Container(
+                          height: 48,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: AppColors.secondaryTeal.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: AppColors.secondaryTeal.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Text(
+                            s.isAr
+                                ? '⚡ جاري تجهيز التحديث الذكي للتثبيت...'
+                                : '⚡ Preparing smart update for install...',
+                            style: const TextStyle(
+                              fontSize: 12.8,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.secondaryTeal,
+                            ),
+                          ),
+                        )
+                      else if (state.isDownloading)
                         Row(
                           children: [
                             Expanded(
