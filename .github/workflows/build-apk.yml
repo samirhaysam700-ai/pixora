@@ -4,6 +4,12 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      build_windows:
+        description: 'Also build Windows .exe & portable ZIP'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build-android:
@@ -127,6 +133,7 @@ jobs:
           retention-days: 30
 
   build-windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_windows == true }}
     runs-on: windows-2022
     steps:
       - name: Checkout repository
@@ -249,6 +256,7 @@ jobs:
 
   publish-release:
     needs: [ build-android, build-windows ]
+    if: ${{ always() && needs.build-android.result == 'success' && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -277,10 +285,10 @@ jobs:
           APK_NAMED="upload_ready/warda-editor-v${VER_NAME}.apk"
           cp "$APK_SRC" "$APK_NAMED"
 
-          WIN_EXE=$(find release_assets -name "warda-editor-setup-v*.exe" | head -n 1)
-          WIN_ZIP=$(find release_assets -name "warda-editor-windows-portable-v*.zip" | head -n 1)
-          cp "$WIN_EXE" upload_ready/
-          cp "$WIN_ZIP" upload_ready/
+          WIN_EXE=$(find release_assets -name "warda-editor-setup-v*.exe" | head -n 1 || true)
+          WIN_ZIP=$(find release_assets -name "warda-editor-windows-portable-v*.zip" | head -n 1 || true)
+          if [ -n "$WIN_EXE" ]; then cp "$WIN_EXE" upload_ready/; fi
+          if [ -n "$WIN_ZIP" ]; then cp "$WIN_ZIP" upload_ready/; fi
 
           if [ -f RELEASE_NOTES.md ]; then
             NOTES=$(cat RELEASE_NOTES.md)
