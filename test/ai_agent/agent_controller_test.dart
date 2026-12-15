@@ -1,0 +1,327 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pixora/features/ai_agent/agent/agent_controller.dart';
+import 'package:pixora/features/ai_agent/models/ai_models.dart';
+import 'package:pixora/features/ai_agent/providers/ai_provider.dart';
+import 'package:pixora/features/ai_agent/tools/tool_registry.dart';
+import 'package:pixora/features/editor/providers/editor_provider.dart';
+
+/// Deterministic scripted fake provider for testing the autonomous Agent loop.
+class FakeAiProvider implements AiProvider {
+  final List<List<AiStreamChunk>> scriptedTurns;
+  final List<List<AiChatMessage>> receivedHistories = [];
+  int _turnIdx = 0;
+
+  FakeAiProvider(this.scriptedTurns);
+
+  @override
+  String get id => 'fake_provider';
+
+  @override
+  Stream<AiStreamChunk> chat({
+    required List<AiChatMessage> messages,
+    required List<AiToolSpec> tools,
+    String? systemPrompt,
+    String? imageBase64Jpeg,
+    CancelToken? cancelToken,
+  }) async* {
+    receivedHistories.add(List<AiChatMessage>.from(messages));
+    if (_turnIdx >= scriptedTurns.length) {
+      yield const AiStreamChunk(textDelta: 'Done.', isDone: true);
+      return;
+    }
+    final chunks = scriptedTurns[_turnIdx++];
+    for (final c in chunks) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const AiProviderException(
+          kind: AiErrorKind.cancelled,
+          message: 'Cancelled',
+        );
+      }
+      yield c;
+    }
+  }
+
+  @override
+  Future<AiConnectionTestResult> testConnection({
+    CancelToken? cancelToken,
+  }) async =>
+      const AiConnectionTestResult(ok: true, message: 'OK', latencyMs: 1);
+}
+
+void main() {
+  group('AgentController with FakeAiProvider', () {
+    test(
+      'executes multi-step plan, updates canvas, and reverts ALL edits with ONE undo()',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'Promo', width: 1080, height: 1080);
+
+        final fakeProvider = FakeAiProvider([
+          // Turn 1: Plan + 3 tool calls
+          [
+            const AiStreamChunk(
+              textDelta: '<plan>\n- Apply Teal & Orange filter\n- Add gold Summer Sale headline\n- Resize to Instagram Story\n</plan>',
+            ),
+            const AiStreamChunk(
+              toolCalls: [
+                AiToolCall(
+                  id: 'c1',
+                  name: 'apply_filter',
+                  arguments: {'name': 'Teal & Orange', 'intensity': 0.85},
+                ),
+                AiToolCall(
+                  id: 'c2',
+                  name: 'add_text',
+                  arguments: {
+                    'text': 'Summer Sale',
+                    'x': 0.5,
+                    'y': 0.14,
+                    'fontSize': 54,
+                    'fontWeight': 900,
+                    'color': '#FFD700',
+                    'hasShadow': true,
+                  },
+                ),
+                AiToolCall(
+                  id: 'c3',
+                  name: 'set_canvas_size',
+                  arguments: {'width': 1080, 'height': 1920},
+                ),
+              ],
+              isDone: true,
+            ),
+          ],
+          // Turn 2: Final assistant reply
+          [
+            const AiStreamChunk(
+              textDelta: 'All done! Applied Teal & Orange, added gold title, and resized to 1080x1920.',
+              isDone: true,
+            ),
+          ],
+        ]);
+
+        final agent = AgentController(
+          editor: editor,
+          registry: ToolRegistry(),
+          persistHistory: false,
+          stepVisualDelay: Duration.zero,
+          providerBuilder: () async => (
+            provider: fakeProvider,
+            config: const AiProviderConfig(
+              allowImagePreview: false,
+              confirmDestructive: true,
+            ),
+          ),
+        );
+        addTearDown(agent.dispose);
+
+        await agent.sendMessage(
+          'Make this cinematic, add Summer Sale in gold at top, resize to IG story',
+        );
+
+        final after = container.read(editorProvider);
+        expect(after.activeFilterId, 'teal_orange');
+        expect(after.filterIntensity, closeTo(0.85, 0.001));
+        expect(after.canvasWidth, 1080);
+        expect(after.canvasHeight, 1920);
+        expect(after.layers.length, 1);
+        expect(after.layers.first.text, 'Summer Sale');
+        expect(after.layers.first.color, 0xFFFFD700);
+        expect(agent.state.isRunning, isFalse);
+        expect(agent.state.activePlanSteps.length, 3);
+        expect(
+          agent.state.activePlanSteps.every((s) => s.status == AiPlanStepStatus.done),
+          isTrue,
+        );
+
+        // ONE single undo must revert ALL three tool calls together!
+        expect(editor.canUndo, isTrue);
+        editor.undo();
+
+        final reverted = container.read(editorProvider);
+        expect(reverted.activeFilterId, 'original');
+        expect(reverted.canvasWidth, 1080);
+        expect(reverted.canvasHeight, 1080);
+        expect(reverted.layers, isEmpty);
+      },
+    );
+
+    test('returns validation error to model so it can self-correct', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final editor = container.read(editorProvider.notifier);
+      editor.startBlank(width: 1080, height: 1080);
+      final layer = editor.addTextLayer(text: 'Draft');
+
+      final fakeProvider = FakeAiProvider([
+        // Turn 1: Model passes invalid opacity 5.0
+        [
+          AiStreamChunk(
+            toolCalls: [
+              AiToolCall(
+                id: 'bad_1',
+                name: 'set_opacity',
+                arguments: {'layerId': layer.id, 'opacity': 5.0},
+              ),
+            ],
+            isDone: true,
+          ),
+        ],
+        // Turn 2: Model self-corrects to 0.5
+        [
+          AiStreamChunk(
+            toolCalls: [
+              AiToolCall(
+                id: 'good_1',
+                name: 'set_opacity',
+                arguments: {'layerId': layer.id, 'opacity': 0.5},
+              ),
+            ],
+            isDone: true,
+          ),
+        ],
+        // Turn 3: Done
+        [
+          const AiStreamChunk(textDelta: 'Fixed opacity to 50%.', isDone: true),
+        ],
+      ]);
+
+      final agent = AgentController(
+        editor: editor,
+        registry: ToolRegistry(),
+        persistHistory: false,
+        stepVisualDelay: Duration.zero,
+        providerBuilder: () async => (
+          provider: fakeProvider,
+          config: const AiProviderConfig(allowImagePreview: false),
+        ),
+      );
+      addTearDown(agent.dispose);
+
+      await agent.sendMessage('Set text opacity to 50%');
+
+      // Verify Turn 2 received the validation error tool result
+      final secondTurnMsgs = fakeProvider.receivedHistories[1];
+      final toolResultMsg =
+          secondTurnMsgs.firstWhere((m) => m.role == AiMessageRole.tool);
+      expect(toolResultMsg.toolResults.first.success, isFalse);
+      expect(toolResultMsg.toolResults.first.error, contains('<= 1.0'));
+
+      // Verify final layer opacity was corrected to 0.5
+      expect(container.read(editorProvider).layers.first.opacity, 0.5);
+    });
+
+    test('asks confirmation before destructive delete and respects decline', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final editor = container.read(editorProvider.notifier);
+      editor.startBlank();
+      final layer = editor.addTextLayer(text: 'Keep Me');
+
+      final fakeProvider = FakeAiProvider([
+        [
+          AiStreamChunk(
+            toolCalls: [
+              AiToolCall(
+                id: 'del_1',
+                name: 'delete',
+                arguments: {'layerId': layer.id},
+              ),
+            ],
+            isDone: true,
+          ),
+        ],
+        [
+          const AiStreamChunk(textDelta: 'Okay, kept the layer.', isDone: true),
+        ],
+      ]);
+
+      final agent = AgentController(
+        editor: editor,
+        registry: ToolRegistry(),
+        persistHistory: false,
+        stepVisualDelay: Duration.zero,
+        providerBuilder: () async => (
+          provider: fakeProvider,
+          config: const AiProviderConfig(
+            allowImagePreview: false,
+            confirmDestructive: true,
+          ),
+        ),
+      );
+      addTearDown(agent.dispose);
+
+      bool asked = false;
+      await agent.sendMessage(
+        'Delete my text layer',
+        confirmOverride: (call, label) async {
+          asked = true;
+          expect(call.name, 'delete');
+          return false; // User declines
+        },
+      );
+
+      expect(asked, isTrue);
+      // Layer must STILL exist because user declined!
+      expect(container.read(editorProvider).layers.length, 1);
+      expect(
+        agent.state.activePlanSteps.first.status,
+        AiPlanStepStatus.cancelled,
+      );
+    });
+
+    test('enforces maxSteps limit cleanly without infinite looping', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final editor = container.read(editorProvider.notifier);
+      editor.startBlank();
+
+      // Always keep returning a tool call forever
+      final endlessTurns = List.generate(
+        10,
+        (i) => [
+          AiStreamChunk(
+            toolCalls: [
+              AiToolCall(
+                id: 'loop_$i',
+                name: 'list_layers',
+                arguments: const {},
+              ),
+            ],
+            isDone: true,
+          ),
+        ],
+      );
+
+      final fakeProvider = FakeAiProvider(endlessTurns);
+      final agent = AgentController(
+        editor: editor,
+        registry: ToolRegistry(),
+        persistHistory: false,
+        stepVisualDelay: Duration.zero,
+        providerBuilder: () async => (
+          provider: fakeProvider,
+          config: const AiProviderConfig(
+            allowImagePreview: false,
+            maxSteps: 3,
+          ),
+        ),
+      );
+      addTearDown(agent.dispose);
+
+      await agent.sendMessage('Inspect forever');
+
+      expect(fakeProvider.receivedHistories.length, 3);
+      expect(agent.state.isRunning, isFalse);
+      expect(agent.state.messages.last.content, contains('3'));
+    });
+  });
+}

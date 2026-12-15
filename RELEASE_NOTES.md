@@ -1,11 +1,14 @@
 ### بالعربية
-- **نسخة الكمبيوتر الرسمية لنظام ويندوز (`warda editor.exe`) 💻**:
-  - الآن يمكنك تشغيل **warda editor** على الكمبيوتر بملف تثبيت مباشر **`warda-editor-setup-v2.41.0.exe`** (مع أيقونة سطح المكتب وقائمة ابدأ) أو بالنسخة المحمولة **`warda-editor-windows-portable-v2.41.0.zip`** بدون تثبيت!
-  - يشمل **استوديو التصميم الكامل**، القوالب، الكولاج، الخطوط العربية وGoogle Fonts، تصدير PNG/JPG/PDF بجودة 4K وحفظه مباشرة في `Downloads\warda_editor`، مشاركة وفتح مشاريع `.warda`، استوديو باركود QR، قارئ وأدوات PDF، محوّل الصيغ، استخراج النصوص (OCR)، ومزامنة حسابك ومشاريعك سحابياً مع الموبايل عبر البريد الإلكتروني وكلمة المرور!
-- **يشمل أيضاً ميزة v2.40.0**: استخراج النصوص من الصور وملفات PDF المصوّرة بالذكاء الاصطناعي (AI OCR) بدون إنترنت.
+- **المساعد الذكي المدمج داخل المحرر (`AI Copilot ✨`)**:
+  - زر ذكاء اصطناعي عائم ومضيء داخل صفحة التصميم يفتح نافذة محادثة زجاجية قابلة للسحب (نصف شاشة أو ملء الشاشة) يدعم الكتابة و**الأوامر الصوتية بالعربية والإنجليزية** (`speech_to_text`).
+  - **يتحكّم في المحرر بالكامل تلقائياً عبر 49 أداة حقيقية**: الفلاتر، تعديل الألوان، التأثيرات البصرية، النصوص والخطوط والتدرجات والظل والتقويس، الأشكال والملصقات، الخلفيات، إزالة الخلفية، الرسم بالفرشاة، القوالب والكولاج، مقاسات اللوحة والقص والتدوير، والتصدير!
+  - **خطة تنفيذ حيّة + تراجع بضغطة واحدة**: يعرض خطة الخطوات ويُعلّم عليها مباشرةً مع تحديث اللوحة أمامك، وكل تعديلات الذكاء الاصطناعي تُجمع في **خطوة Undo واحدة** للتراجع عنها بالكامل بضغطة زر!
+  - **مفتاحك الخاص بأمان (BYOM)**: يدعم **OpenAI-Compatible** (OpenAI / OpenRouter / Groq / DeepSeek / خوادم محلية)، و**Google Gemini**، و**Anthropic Claude**، ومزوّد **Custom** مع حفظ المفتاح مشفّراً على جهازك فقط (`flutter_secure_storage`) وزر اختبار الاتصال وخيار السماح برؤية معاينة مصغّرة من الصورة والتأكيد قبل الإجراءات الحساسة.
+- **متاح للأندرويد (APK) والكمبيوتر ويندوز (`.exe` ونسخة محمولة ZIP)**!
 
 ### English
-- **Official Windows Desktop Edition (`warda_editor.exe`) 💻**:
-  - Includes a single-file Windows installer **`warda-editor-setup-v2.41.0.exe`** plus a portable archive **`warda-editor-windows-portable-v2.41.0.zip`**.
-  - Full graphic design studio, templates, collage, Arabic & Google Fonts, 4K PNG/JPG/PDF export directly to `Downloads\warda_editor`, `.warda` bundle support, Pro QR Studio, PDF Reader & PDF Tools (via PDFium), Format Converter, offline Image OCR, and Firebase Email/Password cloud project sync across PC & Android!
-- **Also includes v2.40.0**: Offline Arabic & English AI OCR from images & scanned PDFs.
+- **In-App Autonomous AI Agent (`AI Copilot ✨`)**:
+  - Glowing floating AI button on the editor canvas opening a draggable glassmorphism bottom sheet with streaming responses, live ticking plan checklist, tool-call status cards, quick suggestion chips, per-project chat history, and Arabic/English voice input (`speech_to_text`).
+  - **49 validated Editor Tools**: canvas sizing, backgrounds, layers, rich typography, tonal adjustments, curated filters, creative effects, crop/flip/rotate, AI background removal, brush strokes, templates, collage, project actions, and export — all wrapped in **ONE atomic Undo step**.
+  - **Bring-Your-Own-Model (BYOM) AI Settings**: streaming SSE providers (`dio`) for OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, local servers), Google Gemini, Anthropic Claude, and Custom endpoints, with encrypted on-device key storage (`flutter_secure_storage`), Test Connection, optional 1024px preview vision toggle, and destructive action confirmation.
+- **Built for both Android (`.apk`) and Windows Desktop (`.exe` installer & portable `.zip`)**.

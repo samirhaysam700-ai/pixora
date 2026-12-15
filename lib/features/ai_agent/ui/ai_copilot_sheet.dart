@@ -1,0 +1,1032 @@
+import 'dart:io';
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+
+import '../../../core/l10n/app_strings.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../editor/providers/editor_provider.dart';
+import '../agent/agent_controller.dart';
+import '../models/ai_models.dart';
+import '../settings/ai_settings_provider.dart';
+import '../settings/ai_settings_screen.dart';
+import '../tools/tool_registry.dart';
+
+/// Draggable glassmorphism AI Copilot bottom sheet (half & full height)
+/// with live streaming responses, ticking plan checklist, tool-call cards,
+/// inline destructive confirmations, quick suggestion chips, and AR/EN voice input.
+class AiCopilotSheet extends ConsumerStatefulWidget {
+  final GlobalKey canvasBoundaryKey;
+  final EditorToolHooks hooks;
+
+  const AiCopilotSheet({
+    super.key,
+    required this.canvasBoundaryKey,
+    required this.hooks,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required GlobalKey canvasBoundaryKey,
+    required EditorToolHooks hooks,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.22),
+      builder: (_) => AiCopilotSheet(
+        canvasBoundaryKey: canvasBoundaryKey,
+        hooks: hooks,
+      ),
+    );
+  }
+
+  @override
+  ConsumerState<AiCopilotSheet> createState() => _AiCopilotSheetState();
+}
+
+class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
+  final TextEditingController _inputCtrl = TextEditingController();
+  final ScrollController _scrollCtrl = ScrollController();
+
+  SpeechToText? _speech;
+  bool _isListening = false;
+  bool _speechSupported = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _speechSupported =
+        !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+    final pid = ref.read(editorProvider).projectId;
+    Future.microtask(() {
+      ref.read(agentControllerProvider.notifier).syncProject(pid);
+    });
+  }
+
+  @override
+  void dispose() {
+    try {
+      _speech?.stop();
+    } catch (_) {}
+    _inputCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _toggleVoice(bool isAr) async {
+    if (!_speechSupported) return;
+    if (_isListening) {
+      await _speech?.stop();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+
+    _speech ??= SpeechToText();
+    final available = await _speech!.initialize(
+      onStatus: (status) {
+        if (status == 'done' || status == 'notListening') {
+          if (mounted) setState(() => _isListening = false);
+        }
+      },
+      onError: (_) {
+        if (mounted) setState(() => _isListening = false);
+      },
+    );
+    if (!available || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isAr
+                  ? 'التعرف الصوتي غير متاح أو يحتاج إذن الميكروفون.'
+                  : 'Voice input unavailable or microphone permission denied.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isListening = true);
+    await _speech!.listen(
+      localeId: isAr ? 'ar_EG' : 'en_US',
+      listenOptions: SpeechListenOptions(listenMode: ListenMode.dictation),
+      onResult: (res) {
+        if (!mounted) return;
+        setState(() {
+          _inputCtrl.text = res.recognizedWords;
+          _inputCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: _inputCtrl.text.length),
+          );
+        });
+      },
+    );
+  }
+
+  Future<void> _send(String text, {required bool isAr}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    if (_isListening) {
+      await _speech?.stop();
+      if (mounted) setState(() => _isListening = false);
+    }
+    _inputCtrl.clear();
+    _scrollToBottom();
+    await ref.read(agentControllerProvider.notifier).sendMessage(
+          trimmed,
+          canvasBoundaryKey: widget.canvasBoundaryKey,
+          hooks: widget.hooks,
+          isAr: isAr,
+        );
+    _scrollToBottom();
+  }
+
+  String _friendlyErrorText(AiErrorKind kind, String? raw, bool isAr) {
+    switch (kind) {
+      case AiErrorKind.noApiKey:
+        return isAr
+            ? 'لم تقم بإضافة مفتاح API بعد. افتح إعدادات المساعد الذكي لإدخال مفتاحك.'
+            : 'No API key set yet. Open AI Settings to add your key.';
+      case AiErrorKind.unauthorized:
+        return isAr
+            ? 'مفتاح API غير صالح أو منتهي الصلاحية. راجع الإعدادات.'
+            : 'Invalid or unauthorized API key. Please check AI Settings.';
+      case AiErrorKind.rateLimit:
+        return isAr
+            ? 'تم تجاوز حد الطلبات لدى المزوّد (Rate Limit). انتظر لحظات وحاول مجدداً.'
+            : 'Provider rate limit reached. Please wait a moment and retry.';
+      case AiErrorKind.network:
+        return isAr
+            ? 'لا يوجد اتصال بالإنترنت أو تعذّر الوصول للخادم.'
+            : 'No internet connection or provider host unreachable.';
+      case AiErrorKind.timeout:
+        return isAr
+            ? 'انتهت مهلة الاتصال بالنموذج. حاول مرة أخرى.'
+            : 'Model request timed out. Please try again.';
+      case AiErrorKind.invalidResponse:
+        return raw ??
+            (isAr
+                ? 'استجابة غير متوقعة من النموذج.'
+                : 'Invalid response from model.');
+      default:
+        return raw ?? (isAr ? 'حدث خطأ غير متوقع.' : 'Unexpected error.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final isAr = s.isAr;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final agent = ref.watch(agentControllerProvider);
+    final settings = ref.watch(aiSettingsProvider);
+    final editorNotifier = ref.read(editorProvider.notifier);
+
+    ref.listen<AgentState>(agentControllerProvider, (prev, next) {
+      if (prev?.messages.length != next.messages.length ||
+          prev?.streamingText != next.streamingText ||
+          prev?.activePlanSteps.length != next.activePlanSteps.length) {
+        _scrollToBottom();
+      }
+    });
+
+    final kbBottom = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: kbBottom),
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.56,
+        minChildSize: 0.30,
+        maxChildSize: 0.94,
+        snap: true,
+        snapSizes: const [0.35, 0.56, 0.94],
+        builder: (ctx, sheetScrollCtrl) {
+          return ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? AppColors.darkSurface.withValues(alpha: 0.90)
+                      : Colors.white.withValues(alpha: 0.92),
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(28)),
+                  border: Border(
+                    top: BorderSide(
+                      color: AppColors.primaryViolet.withValues(alpha: 0.38),
+                      width: 1.4,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    // Drag handle + Header
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: AppColors.borderSubtle(isDark),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  gradient: AppColors.primaryGradient,
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  color: Colors.white,
+                                  size: 19,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isAr
+                                          ? 'المساعد الذكي AI Copilot'
+                                          : 'AI Copilot',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w900,
+                                        color: AppColors.textPrimary(isDark),
+                                      ),
+                                    ),
+                                    Text(
+                                      settings.config.modelName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textDirection: TextDirection.ltr,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.primaryViolet,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (agent.lastRunCanUndo &&
+                                  !agent.isRunning &&
+                                  editorNotifier.canUndo)
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: AppColors.primaryPink,
+                                  ),
+                                  onPressed: () {
+                                    editorNotifier.undo();
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          isAr
+                                              ? 'تم التراجع عن تعديل المساعد بالكامل ✓'
+                                              : 'Undid entire AI edit ✓',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.undo_rounded, size: 17),
+                                  label: Text(
+                                    isAr ? 'تراجع الكل' : 'Undo AI',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: isAr ? 'محادثة جديدة' : 'New chat',
+                                onPressed: () => ref
+                                    .read(agentControllerProvider.notifier)
+                                    .newChat(),
+                                icon: Icon(
+                                  Icons.add_comment_outlined,
+                                  size: 20,
+                                  color: AppColors.textPrimary(isDark),
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: isAr ? 'إعدادات AI' : 'AI Settings',
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const AiSettingsScreen(),
+                                  ),
+                                ),
+                                icon: Icon(
+                                  Icons.tune_rounded,
+                                  size: 20,
+                                  color: AppColors.primaryViolet,
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => Navigator.of(context).pop(),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 20,
+                                  color: AppColors.textMuted(isDark),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: AppColors.borderSubtle(isDark)),
+
+                    // Live Plan Checklist (while running or after run)
+                    if (agent.activePlanSteps.isNotEmpty)
+                      _buildPlanCard(agent.activePlanSteps, isAr, isDark),
+
+                    // Inline Destructive Confirmation Banner
+                    if (agent.pendingConfirmation != null)
+                      _buildConfirmationCard(
+                        agent.pendingConfirmation!,
+                        isAr,
+                        isDark,
+                      ),
+
+                    // Error banner (e.g. No API Key)
+                    if (agent.lastErrorKind != AiErrorKind.none &&
+                        !agent.isRunning)
+                      _buildErrorBanner(
+                        agent.lastErrorKind,
+                        agent.lastErrorMessage,
+                        isAr,
+                        isDark,
+                      ),
+
+                    // Chat Messages or Quick Suggestions
+                    Expanded(
+                      child: agent.messages.isEmpty && !agent.isRunning
+                          ? _buildWelcomeSuggestions(isAr, isDark)
+                          : ListView.builder(
+                              controller: _scrollCtrl,
+                              padding:
+                                  const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                              itemCount: agent.messages.length +
+                                  (agent.isRunning ? 1 : 0),
+                              itemBuilder: (_, idx) {
+                                if (idx == agent.messages.length) {
+                                  return _buildStreamingBubble(
+                                    agent.streamingText,
+                                    isAr,
+                                    isDark,
+                                  );
+                                }
+                                return _buildMessageItem(
+                                  agent.messages[idx],
+                                  isAr,
+                                  isDark,
+                                );
+                              },
+                            ),
+                    ),
+
+                    // Input Bar + Voice + Send/Stop
+                    SafeArea(
+                      top: false,
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.darkBackground.withValues(alpha: 0.72)
+                              : const Color(0xFFF6F3FC),
+                          border: Border(
+                            top: BorderSide(
+                                color: AppColors.borderSubtle(isDark)),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            if (_speechSupported)
+                              IconButton(
+                                tooltip: isAr ? 'إدخال صوتي' : 'Voice input',
+                                onPressed: agent.isRunning
+                                    ? null
+                                    : () => _toggleVoice(isAr),
+                                icon: Container(
+                                  padding: const EdgeInsets.all(7),
+                                  decoration: BoxDecoration(
+                                    color: _isListening
+                                        ? AppColors.danger
+                                        : AppColors.chipFill(isDark),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    _isListening
+                                        ? Icons.mic_rounded
+                                        : Icons.mic_none_rounded,
+                                    size: 19,
+                                    color: _isListening
+                                        ? Colors.white
+                                        : AppColors.primaryViolet,
+                                  ),
+                                ),
+                              ),
+                            Expanded(
+                              child: TextField(
+                                controller: _inputCtrl,
+                                minLines: 1,
+                                maxLines: 4,
+                                textInputAction: TextInputAction.send,
+                                onSubmitted: (v) {
+                                  if (!agent.isRunning) _send(v, isAr: isAr);
+                                },
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 11),
+                                  hintText: _isListening
+                                      ? (isAr
+                                          ? 'تحدث الآن...'
+                                          : 'Listening...')
+                                      : (isAr
+                                          ? 'اطلب أي تعديل (مثلاً: اجعلها سينمائية وأضف عنوان ذهبي)...'
+                                          : 'Ask AI to edit (e.g., make it cinematic, add gold title)...'),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                    borderSide: BorderSide(
+                                      color: AppColors.borderSubtle(isDark),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (agent.isRunning)
+                              GestureDetector(
+                                onTap: () => ref
+                                    .read(agentControllerProvider.notifier)
+                                    .stop(),
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.danger,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(
+                                    Icons.stop_rounded,
+                                    color: Colors.white,
+                                    size: 22,
+                                  ),
+                                ),
+                              )
+                            else
+                              GestureDetector(
+                                onTap: () =>
+                                    _send(_inputCtrl.text, isAr: isAr),
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    gradient: AppColors.primaryGradient,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(
+                                    Icons.send_rounded,
+                                    color: Colors.white,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildWelcomeSuggestions(bool isAr, bool isDark) {
+    final chips = isAr
+        ? const [
+            ('حسّن صورتي واجعلها سينمائية', Icons.movie_filter_rounded),
+            ('صمّم بوستر عرض خصم احترافي', Icons.campaign_rounded),
+            ('أزل خلفية الصورة', Icons.auto_fix_high_rounded),
+            ('اقترح لوحة ألوان متناسقة للتصميم', Icons.palette_outlined),
+          ]
+        : const [
+            ('Enhance my photo cinematically', Icons.movie_filter_rounded),
+            ('Make a bold poster', Icons.campaign_rounded),
+            ('Remove background', Icons.auto_fix_high_rounded),
+            ('Suggest a color palette', Icons.palette_outlined),
+          ];
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 16),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              gradient: AppColors.primaryGradient,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Icon(Icons.auto_awesome_rounded,
+                color: Colors.white, size: 30),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            isAr
+                ? 'مرحباً! أنا مساعد التصميم الذكي'
+                : 'Hi! I am your AI Design Copilot',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+              color: AppColors.textPrimary(isDark),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isAr
+                ? 'اكتب أو تحدّث بما تريد، وسأقوم بتعديله مباشرة على اللوحة خطوة بخطوة مع إمكانية التراجع بضغطة واحدة.'
+                : 'Type or speak what you want — I will edit your canvas live step by step, and one tap on Undo reverts everything.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.2,
+              height: 1.45,
+              color: AppColors.textMuted(isDark),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: chips
+                .map(
+                  (c) => ActionChip(
+                    avatar: Icon(c.$2,
+                        size: 16, color: AppColors.primaryViolet),
+                    label: Text(
+                      c.$1,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(isDark),
+                      ),
+                    ),
+                    backgroundColor: AppColors.chipFill(isDark),
+                    side: BorderSide(color: AppColors.borderSubtle(isDark)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    onPressed: () => _send(c.$1, isAr: isAr),
+                  ),
+                )
+                .toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlanCard(List<AiPlanStep> steps, bool isAr, bool isDark) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.chipFill(isDark).withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.primaryViolet.withValues(alpha: 0.28),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.checklist_rounded,
+                  size: 16, color: AppColors.primaryViolet),
+              const SizedBox(width: 6),
+              Text(
+                isAr ? 'خطة التنفيذ المباشرة' : 'Live Execution Plan',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.textPrimary(isDark),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final st in steps.take(8))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  _stepIcon(st.status),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      st.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: st.status == AiPlanStepStatus.done
+                            ? AppColors.textMuted(isDark)
+                            : AppColors.textPrimary(isDark),
+                        decoration: st.status == AiPlanStepStatus.done
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stepIcon(AiPlanStepStatus status) {
+    switch (status) {
+      case AiPlanStepStatus.running:
+        return const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: AppColors.primaryViolet,
+          ),
+        );
+      case AiPlanStepStatus.done:
+        return const Icon(Icons.check_circle_rounded,
+            size: 15, color: AppColors.success);
+      case AiPlanStepStatus.failed:
+        return const Icon(Icons.error_rounded,
+            size: 15, color: AppColors.danger);
+      case AiPlanStepStatus.cancelled:
+        return const Icon(Icons.block_rounded, size: 15, color: Colors.orange);
+      case AiPlanStepStatus.awaitingConfirmation:
+        return const Icon(Icons.shield_outlined,
+            size: 15, color: AppColors.primaryPink);
+      case AiPlanStepStatus.pending:
+        return Icon(Icons.radio_button_unchecked_rounded,
+            size: 15, color: Colors.grey.shade500);
+    }
+  }
+
+  Widget _buildConfirmationCard(
+    PendingToolConfirmation pending,
+    bool isAr,
+    bool isDark,
+  ) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primaryPink.withValues(alpha: isDark ? 0.16 : 0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.primaryPink.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded,
+                  color: AppColors.primaryPink, size: 19),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isAr
+                      ? 'تأكيد إجراء حساس: ${pending.displayLabel}'
+                      : 'Confirm action: ${pending.displayLabel}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12.5,
+                    color: AppColors.textPrimary(isDark),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => ref
+                      .read(agentControllerProvider.notifier)
+                      .resolveConfirmation(true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primaryViolet,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(
+                    isAr ? 'تأكيد التنفيذ' : 'Confirm',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => ref
+                      .read(agentControllerProvider.notifier)
+                      .resolveConfirmation(false),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(
+                    isAr ? 'تخطي' : 'Skip',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner(
+    AiErrorKind kind,
+    String? raw,
+    bool isAr,
+    bool isDark,
+  ) {
+    final msg = _friendlyErrorText(kind, raw, isAr);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: AppColors.danger.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.42)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline_rounded,
+              color: AppColors.danger, size: 19),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              msg,
+              style: const TextStyle(
+                fontSize: 11.8,
+                fontWeight: FontWeight.w700,
+                color: AppColors.danger,
+              ),
+            ),
+          ),
+          if (kind == AiErrorKind.noApiKey || kind == AiErrorKind.unauthorized)
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AiSettingsScreen()),
+              ),
+              child: Text(
+                isAr ? 'الإعدادات' : 'Settings',
+                style: const TextStyle(fontWeight: FontWeight.w900),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMessageItem(AiChatMessage msg, bool isAr, bool isDark) {
+    // Tool result cards
+    if (msg.role == AiMessageRole.tool) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final tr in msg.toolResults)
+              Container(
+                margin: const EdgeInsets.only(bottom: 5),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.chipFill(isDark),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(
+                    color: (tr.success ? AppColors.success : AppColors.danger)
+                        .withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      tr.success
+                          ? Icons.check_circle_rounded
+                          : Icons.error_outline_rounded,
+                      size: 16,
+                      color: tr.success ? AppColors.success : AppColors.danger,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        tr.success
+                            ? (tr.summary.isNotEmpty ? tr.summary : tr.toolName)
+                            : (tr.error ?? tr.toolName),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary(isDark),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final isUser = msg.role == AiMessageRole.user;
+    final registry = ref.read(aiToolRegistryProvider);
+
+    return Align(
+      alignment: isUser
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.84,
+        ),
+        margin: const EdgeInsets.only(bottom: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        decoration: BoxDecoration(
+          gradient: isUser ? AppColors.primaryGradient : null,
+          color: isUser
+              ? null
+              : (msg.isError
+                  ? AppColors.danger.withValues(alpha: 0.12)
+                  : AppColors.cardSurface(isDark)),
+          borderRadius: BorderRadius.circular(18),
+          border: isUser
+              ? null
+              : Border.all(
+                  color: msg.isError
+                      ? AppColors.danger.withValues(alpha: 0.45)
+                      : AppColors.borderSubtle(isDark),
+                ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (msg.content.isNotEmpty)
+              SelectableText(
+                msg.content,
+                style: TextStyle(
+                  fontSize: 13.2,
+                  height: 1.45,
+                  fontWeight: FontWeight.w600,
+                  color: isUser
+                      ? Colors.white
+                      : (msg.isError
+                          ? AppColors.danger
+                          : AppColors.textPrimary(isDark)),
+                ),
+              ),
+            if (msg.toolCalls.isNotEmpty) ...[
+              if (msg.content.isNotEmpty) const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: msg.toolCalls
+                    .map(
+                      (tc) => Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.build_circle_outlined,
+                                size: 14, color: AppColors.primaryViolet),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                registry.displayLabel(tc.name, tc.arguments,
+                                    isAr: isAr),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.primaryViolet,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStreamingBubble(String text, bool isAr, bool isDark) {
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.84,
+        ),
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface(isDark),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: AppColors.primaryViolet.withValues(alpha: 0.45),
+          ),
+        ),
+        child: text.isEmpty
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.primaryViolet,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    isAr ? 'جاري التفكير والتنفيذ...' : 'Thinking & editing...',
+                    style: TextStyle(
+                      fontSize: 12.2,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted(isDark),
+                    ),
+                  ),
+                ],
+              )
+            : Text(
+                text,
+                style: TextStyle(
+                  fontSize: 13.2,
+                  height: 1.45,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary(isDark),
+                ),
+              ),
+      ),
+    );
+  }
+}

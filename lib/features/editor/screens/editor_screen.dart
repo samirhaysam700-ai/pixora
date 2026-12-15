@@ -13,12 +13,17 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/image_helper.dart';
+import '../../ai_agent/settings/ai_settings_screen.dart';
+import '../../ai_agent/tools/tool_registry.dart';
+import '../../ai_agent/ui/ai_copilot_fab.dart';
+import '../../ai_agent/ui/ai_copilot_sheet.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../pinterest/widgets/pinterest_search_view.dart';
 import '../../projects/models/project_model.dart';
 import '../../projects/services/collaboration_service.dart';
 import '../../projects/widgets/share_collaborate_sheet.dart';
 import '../../tools/screens/image_ocr_screen.dart';
+import '../../tools/screens/pdf_tools_screen.dart';
 import '../../tools/screens/qr_generator_screen.dart';
 import '../models/background_state.dart';
 import '../models/editor_layer.dart';
@@ -339,6 +344,91 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           asNewPage: choice == 'new_page',
           pageName: s.isAr ? 'تصميم محسّن HD' : 'Enhanced HD',
         );
+  }
+
+  /// Opens the floating glassmorphism AI Copilot sheet wired to the live editor.
+  void _openAiCopilot() {
+    final hooks = EditorToolHooks(
+      onZoomToFit: () => ref.read(editorProvider.notifier).setZoom(1.0),
+      onPickImage: () async {
+        final picked =
+            await ImagePicker().pickImage(source: ImageSource.gallery);
+        return picked?.path;
+      },
+      onOpenToolPanel: (tool) {
+        if (!mounted) return;
+        if (tool == EditorTool.none) {
+          ref.read(editorProvider.notifier).closeTool();
+          setState(() => _sheetOpen = false);
+        } else {
+          _openGlobalOverlay(tool);
+        }
+      },
+      onOpenScreen: (screen) {
+        if (!mounted) return;
+        switch (screen) {
+          case 'qr_studio':
+            _insertQrCodeIntoDesign();
+            break;
+          case 'enhancer':
+            _enhanceWholeDesign();
+            break;
+          case 'cutout':
+            _pickPhotoAndInsertCutout();
+            break;
+          case 'ocr':
+            _extractTextIntoDesign();
+            break;
+          case 'pdf_tools':
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PdfToolsScreen()),
+            );
+            break;
+          case 'ai_settings':
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AiSettingsScreen()),
+            );
+            break;
+          case 'export_sheet':
+            _openExportSheet();
+            break;
+        }
+      },
+      onExport: ({
+        required ExportFormat format,
+        required int quality,
+        required int scale,
+        required bool transparent,
+      }) async {
+        final st = ref.read(editorProvider);
+        final opts = ExportOptions(
+          format: format,
+          quality: quality,
+          scaleMultiplier: scale,
+          transparentBackground: transparent,
+        );
+        final bytes = await ExportService.captureAndEncode(
+          boundaryKey: _exportKey,
+          options: opts,
+          designWidth: st.canvasWidth,
+          designHeight: st.canvasHeight,
+        );
+        if (bytes == null) return null;
+        final saved = await ExportService.saveDesign(
+          bytes: bytes,
+          options: opts,
+          projectName: st.projectName,
+          saveToGallery: true,
+        );
+        return saved?.path;
+      },
+    );
+
+    AiCopilotSheet.show(
+      context,
+      canvasBoundaryKey: _exportKey,
+      hooks: hooks,
+    );
   }
 
   /// Opens Pro AI OCR screen (optionally preloaded with an image layer) and inserts
@@ -1777,6 +1867,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             ),
           ],
         ),
+
+        // ---- FLOATING GLOWING AI COPILOT BUTTON ----
+        if (!isInlineEditingText && !isBottomSheetVisible)
+          PositionedDirectional(
+            end: 14,
+            bottom: 84 + MediaQuery.paddingOf(context).bottom,
+            child: AiCopilotFab(onTap: _openAiCopilot),
+          ),
 
         // ---- FLOATING COMPACT INLINE TEXT KEYBOARD BAR (NEVER SHRINKS ARTBOARD!) ----
         if (isInlineEditingText &&

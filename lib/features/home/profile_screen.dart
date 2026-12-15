@@ -10,6 +10,8 @@ import '../../core/theme/app_theme.dart';
 import '../../shared/widgets/glass_panel.dart';
 import '../../shared/widgets/pixora_logo.dart';
 import '../../shared/widgets/update_notice_widgets.dart';
+import '../ai_agent/settings/ai_settings_provider.dart';
+import '../ai_agent/settings/ai_settings_screen.dart';
 import '../auth/widgets/account_cloud_widgets.dart';
 import '../filters/providers/custom_filters_provider.dart';
 import '../projects/providers/projects_provider.dart';
@@ -26,6 +28,7 @@ class ProfileScreen extends ConsumerWidget {
     final customFilterCount = ref.watch(customFiltersProvider).length;
     final updateState = ref.watch(appUpdateProvider);
     final updateNotifier = ref.read(appUpdateProvider.notifier);
+    final aiSettings = ref.watch(aiSettingsProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -141,6 +144,45 @@ class ProfileScreen extends ConsumerWidget {
                     onTap: () {
                       settingsNotifier.toggleLocale();
                     },
+                  ),
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: AppColors.primaryViolet,
+                    ),
+                    title: Text(
+                      s.isAr ? 'إعدادات المساعد الذكي (AI)' : 'AI Settings',
+                    ),
+                    subtitle: Text(
+                      aiSettings.hasApiKey
+                          ? '${aiSettings.config.modelName} ✓'
+                          : (s.isAr
+                              ? 'اربط مفتاح OpenAI / Gemini / Claude لتشغيل مساعد التصميم'
+                              : 'Connect OpenAI, Gemini, Claude, or custom model'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 6),
+                      decoration: BoxDecoration(
+                        gradient: AppColors.primaryGradient,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: const Text(
+                        'AI',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const AiSettingsScreen(),
+                      ),
+                    ),
                   ),
                   const Divider(height: 1, indent: 16, endIndent: 16),
                   ListTile(

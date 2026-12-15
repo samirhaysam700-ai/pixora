@@ -40,6 +40,8 @@ class EditorNotifier extends StateNotifier<EditorState> {
   Timer? _debounceTimer;
   Timer? _collabDebounceTimer;
   EditorState? _gestureStartSnapshot;
+  EditorState? _undoGroupBeforeSnapshot;
+  int _undoGroupDepth = 0;
   bool _hasUnsavedLocalChanges = false;
   bool _dirtyForCollab = false;
   bool _collabPushInFlight = false;
@@ -79,6 +81,14 @@ class EditorNotifier extends StateNotifier<EditorState> {
   }
 
   void _commit(String description, EditorState next) {
+    if (_undoGroupDepth > 0) {
+      // Live canvas update inside an active AI/batch undo group without
+      // polluting individual undo entries — committed as ONE Undo step at end.
+      state = next;
+      _hasUnsavedLocalChanges = true;
+      _dirtyForCollab = true;
+      return;
+    }
     final cmd = SnapshotCommand(
       description: description,
       before: state,
@@ -91,6 +101,53 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _redoStack.clear();
     state = next;
     _scheduleDebouncedSave();
+  }
+
+  /// Begins a grouped undo transaction (e.g., an entire multi-step AI Agent run).
+  /// All mutations update the canvas live immediately, and a single [undo()]
+  /// reverts the whole group once [commitUndoGroup] is called.
+  void beginUndoGroup() {
+    if (_undoGroupDepth == 0) {
+      _undoGroupBeforeSnapshot = state;
+      _debounceTimer?.cancel();
+      _debounceTimer = null;
+    }
+    _undoGroupDepth++;
+  }
+
+  /// Commits all live mutations since [beginUndoGroup] as ONE atomic Undo step.
+  void commitUndoGroup(String description) {
+    if (_undoGroupDepth <= 0) return;
+    _undoGroupDepth--;
+    if (_undoGroupDepth > 0) return;
+    final before = _undoGroupBeforeSnapshot;
+    _undoGroupBeforeSnapshot = null;
+    if (before == null || identical(before, state)) {
+      if (_hasUnsavedLocalChanges) _scheduleDebouncedSave();
+      return;
+    }
+    _undoStack.add(SnapshotCommand(
+      description: description,
+      before: before,
+      after: state,
+    ));
+    if (_undoStack.length > _maxHistory) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+    _scheduleDebouncedSave();
+  }
+
+  /// Aborts an open undo group, optionally reverting to the pre-group snapshot.
+  void cancelUndoGroup({bool revert = false}) {
+    if (_undoGroupDepth <= 0) return;
+    final before = _undoGroupBeforeSnapshot;
+    _undoGroupDepth = 0;
+    _undoGroupBeforeSnapshot = null;
+    if (revert && before != null) {
+      state = before;
+    }
+    if (_hasUnsavedLocalChanges) _scheduleDebouncedSave();
   }
 
   void beginTransientEdit() {

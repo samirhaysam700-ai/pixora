@@ -1,0 +1,360 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+
+import '../models/ai_models.dart';
+import 'ai_provider.dart';
+
+/// OpenAI-compatible streaming SSE provider:
+/// Supports OpenAI, OpenRouter, Groq, DeepSeek, Ollama, LM Studio, and any
+/// server implementing `/chat/completions` with tool calling.
+class OpenAiCompatibleProvider implements AiProvider {
+  final String apiKey;
+  final String modelName;
+  final String baseUrl;
+  final Map<String, String> extraHeaders;
+  final int timeoutSeconds;
+  final Dio _dio;
+
+  OpenAiCompatibleProvider({
+    required this.apiKey,
+    required this.modelName,
+    required this.baseUrl,
+    this.extraHeaders = const {},
+    this.timeoutSeconds = 60,
+    Dio? dio,
+  }) : _dio = dio ?? AiSseUtils.createDio(timeoutSeconds: timeoutSeconds);
+
+  @override
+  String get id => 'openai_compatible';
+
+  String _resolveEndpoint() {
+    final trimmed = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (trimmed.isEmpty) {
+      return 'https://api.openai.com/v1/chat/completions';
+    }
+    if (trimmed.endsWith('/chat/completions')) {
+      return trimmed;
+    }
+    return '$trimmed/chat/completions';
+  }
+
+  Map<String, String> _buildHeaders() {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'text/event-stream',
+      ...extraHeaders,
+    };
+    if (apiKey.trim().isNotEmpty && !headers.containsKey('Authorization')) {
+      headers['Authorization'] = 'Bearer ${apiKey.trim()}';
+    }
+    return headers;
+  }
+
+  List<Map<String, dynamic>> _encodeMessages(
+    List<AiChatMessage> messages,
+    String? systemPrompt,
+    String? imageBase64Jpeg,
+  ) {
+    final out = <Map<String, dynamic>>[];
+    if (systemPrompt != null && systemPrompt.trim().isNotEmpty) {
+      out.add({'role': 'system', 'content': systemPrompt});
+    }
+
+    int lastUserIdx = -1;
+    for (int i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role == AiMessageRole.user) {
+        lastUserIdx = i;
+        break;
+      }
+    }
+
+    for (int i = 0; i < messages.length; i++) {
+      final m = messages[i];
+      if (m.role == AiMessageRole.system) {
+        out.add({'role': 'system', 'content': m.content});
+        continue;
+      }
+      if (m.role == AiMessageRole.user) {
+        if (i == lastUserIdx &&
+            imageBase64Jpeg != null &&
+            imageBase64Jpeg.isNotEmpty) {
+          out.add({
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': m.content},
+              {
+                'type': 'image_url',
+                'image_url': {
+                  'url': 'data:image/jpeg;base64,$imageBase64Jpeg',
+                },
+              },
+            ],
+          });
+        } else {
+          out.add({'role': 'user', 'content': m.content});
+        }
+        continue;
+      }
+      if (m.role == AiMessageRole.assistant) {
+        final msg = <String, dynamic>{
+          'role': 'assistant',
+          'content': m.content.isEmpty && m.toolCalls.isNotEmpty
+              ? null
+              : m.content,
+        };
+        if (m.toolCalls.isNotEmpty) {
+          msg['tool_calls'] = m.toolCalls
+              .map(
+                (tc) => {
+                  'id': tc.id,
+                  'type': 'function',
+                  'function': {
+                    'name': tc.name,
+                    'arguments': jsonEncode(tc.arguments),
+                  },
+                },
+              )
+              .toList();
+        }
+        out.add(msg);
+        continue;
+      }
+      if (m.role == AiMessageRole.tool) {
+        for (final tr in m.toolResults) {
+          out.add({
+            'role': 'tool',
+            'tool_call_id': tr.toolCallId,
+            'name': tr.toolName,
+            'content': jsonEncode({
+              'success': tr.success,
+              'summary': tr.summary,
+              if (tr.error != null) 'error': tr.error,
+              if (tr.createdLayerIds.isNotEmpty)
+                'createdLayerIds': tr.createdLayerIds,
+              if (tr.data.isNotEmpty) 'data': tr.data,
+            }),
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  @override
+  Stream<AiStreamChunk> chat({
+    required List<AiChatMessage> messages,
+    required List<AiToolSpec> tools,
+    String? systemPrompt,
+    String? imageBase64Jpeg,
+    CancelToken? cancelToken,
+  }) async* {
+    final payload = <String, dynamic>{
+      'model': modelName.trim(),
+      'stream': true,
+      'messages': _encodeMessages(messages, systemPrompt, imageBase64Jpeg),
+    };
+    if (tools.isNotEmpty) {
+      payload['tools'] = tools
+          .map(
+            (t) => {
+              'type': 'function',
+              'function': {
+                'name': t.name,
+                'description': t.description,
+                'parameters': t.parameters,
+              },
+            },
+          )
+          .toList();
+      payload['tool_choice'] = 'auto';
+    }
+
+    Response<ResponseBody> response;
+    try {
+      response = await _dio.post<ResponseBody>(
+        _resolveEndpoint(),
+        data: jsonEncode(payload),
+        cancelToken: cancelToken,
+        options: Options(
+          headers: _buildHeaders(),
+          responseType: ResponseType.stream,
+        ),
+      );
+    } on DioException catch (e) {
+      throw AiSseUtils.classifyDioError(e);
+    }
+
+    final status = response.statusCode ?? 0;
+    final body = response.data;
+    if (body == null) {
+      throw const AiProviderException(
+        kind: AiErrorKind.invalidResponse,
+        message: 'Empty response stream from provider.',
+      );
+    }
+    if (status < 200 || status >= 300) {
+      final errText = await AiSseUtils.readStreamBody(body);
+      throw AiSseUtils.classifyHttpError(status, errText);
+    }
+
+    final toolBuffers = <int, _PartialToolCall>{};
+    String? finishReason;
+
+    try {
+      await for (final line in AiSseUtils.decodeLines(body.stream)) {
+        if (cancelToken?.isCancelled ?? false) {
+          throw const AiProviderException(
+            kind: AiErrorKind.cancelled,
+            message: 'Request cancelled by user.',
+          );
+        }
+        final trimmed = line.trim();
+        if (trimmed.isEmpty || trimmed.startsWith(':')) continue;
+        if (!trimmed.startsWith('data:')) continue;
+        final dataStr = trimmed.substring(5).trim();
+        if (dataStr == '[DONE]') {
+          break;
+        }
+
+        Map<String, dynamic> json;
+        try {
+          final decoded = jsonDecode(dataStr);
+          if (decoded is! Map<String, dynamic>) continue;
+          json = decoded;
+        } catch (_) {
+          continue;
+        }
+
+        if (json['error'] != null) {
+          throw AiSseUtils.classifyHttpError(400, dataStr);
+        }
+
+        final choices = json['choices'];
+        if (choices is! List || choices.isEmpty) continue;
+        final first = choices.first;
+        if (first is! Map<String, dynamic>) continue;
+
+        final fr = first['finish_reason'] as String?;
+        if (fr != null && fr.isNotEmpty) finishReason = fr;
+
+        final delta = first['delta'];
+        if (delta is Map<String, dynamic>) {
+          final text = delta['content'];
+          if (text is String && text.isNotEmpty) {
+            yield AiStreamChunk(textDelta: text);
+          }
+
+          final rawCalls = delta['tool_calls'];
+          if (rawCalls is List) {
+            for (final item in rawCalls) {
+              if (item is! Map<String, dynamic>) continue;
+              final idx = (item['index'] as num?)?.toInt() ?? 0;
+              final buf = toolBuffers.putIfAbsent(idx, _PartialToolCall.new);
+              final id = item['id'] as String?;
+              if (id != null && id.isNotEmpty) buf.id = id;
+              final fn = item['function'];
+              if (fn is Map<String, dynamic>) {
+                final name = fn['name'] as String?;
+                if (name != null && name.isNotEmpty) buf.name += name;
+                final args = fn['arguments'] as String?;
+                if (args != null && args.isNotEmpty) buf.argsBuf.write(args);
+              }
+            }
+          }
+        }
+      }
+    } on DioException catch (e) {
+      throw AiSseUtils.classifyDioError(e);
+    }
+
+    final completedCalls = <AiToolCall>[];
+    final sortedKeys = toolBuffers.keys.toList()..sort();
+    for (final k in sortedKeys) {
+      final b = toolBuffers[k]!;
+      if (b.name.trim().isEmpty) continue;
+      Map<String, dynamic> parsedArgs = const {};
+      final rawArgs = b.argsBuf.toString().trim();
+      if (rawArgs.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawArgs);
+          if (decoded is Map<String, dynamic>) {
+            parsedArgs = decoded;
+          }
+        } catch (_) {
+          parsedArgs = {'_raw': rawArgs};
+        }
+      }
+      completedCalls.add(
+        AiToolCall(
+          id: b.id.isNotEmpty ? b.id : 'call_${k}_${DateTime.now().microsecondsSinceEpoch}',
+          name: b.name.trim(),
+          arguments: parsedArgs,
+        ),
+      );
+    }
+
+    yield AiStreamChunk(
+      toolCalls: completedCalls,
+      isDone: true,
+      finishReason: finishReason,
+    );
+  }
+
+  @override
+  Future<AiConnectionTestResult> testConnection({
+    CancelToken? cancelToken,
+  }) async {
+    final sw = Stopwatch()..start();
+    try {
+      final response = await _dio.post<dynamic>(
+        _resolveEndpoint(),
+        data: jsonEncode({
+          'model': modelName.trim(),
+          'max_tokens': 8,
+          'messages': [
+            {'role': 'user', 'content': 'Reply with OK'},
+          ],
+        }),
+        cancelToken: cancelToken,
+        options: Options(
+          headers: {
+            ..._buildHeaders(),
+            'Accept': 'application/json',
+          },
+          responseType: ResponseType.plain,
+        ),
+      );
+      sw.stop();
+      final status = response.statusCode ?? 0;
+      if (status >= 200 && status < 300) {
+        return AiConnectionTestResult(
+          ok: true,
+          message: 'Connected ($modelName)',
+          latencyMs: sw.elapsedMilliseconds,
+        );
+      }
+      final ex = AiSseUtils.classifyHttpError(status, '${response.data ?? ''}');
+      return AiConnectionTestResult(
+        ok: false,
+        message: ex.message,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    } on DioException catch (e) {
+      sw.stop();
+      final ex = AiSseUtils.classifyDioError(e);
+      return AiConnectionTestResult(
+        ok: false,
+        message: ex.message,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    }
+  }
+}
+
+class _PartialToolCall {
+  String id = '';
+  String name = '';
+  final StringBuffer argsBuf = StringBuffer();
+}

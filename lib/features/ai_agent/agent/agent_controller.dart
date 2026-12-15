@@ -1,0 +1,721 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../editor/providers/custom_fonts_provider.dart';
+import '../../editor/providers/editor_provider.dart';
+import '../models/ai_models.dart';
+import '../providers/ai_provider.dart';
+import '../providers/ai_provider_factory.dart';
+import '../settings/ai_settings_provider.dart';
+import '../tools/editor_state_serializer.dart';
+import '../tools/tool_registry.dart';
+import 'ai_system_prompt.dart';
+
+class PendingToolConfirmation {
+  final AiToolCall toolCall;
+  final String displayLabel;
+  final Completer<bool> completer;
+
+  PendingToolConfirmation({
+    required this.toolCall,
+    required this.displayLabel,
+    required this.completer,
+  });
+}
+
+class AgentState {
+  final String projectId;
+  final List<AiChatMessage> messages;
+  final bool isRunning;
+  final String streamingText;
+  final List<AiPlanStep> activePlanSteps;
+  final PendingToolConfirmation? pendingConfirmation;
+  final AiErrorKind lastErrorKind;
+  final String? lastErrorMessage;
+  final bool lastRunCanUndo;
+  final int currentStep;
+
+  const AgentState({
+    this.projectId = '',
+    this.messages = const [],
+    this.isRunning = false,
+    this.streamingText = '',
+    this.activePlanSteps = const [],
+    this.pendingConfirmation,
+    this.lastErrorKind = AiErrorKind.none,
+    this.lastErrorMessage,
+    this.lastRunCanUndo = false,
+    this.currentStep = 0,
+  });
+
+  AgentState copyWith({
+    String? projectId,
+    List<AiChatMessage>? messages,
+    bool? isRunning,
+    String? streamingText,
+    List<AiPlanStep>? activePlanSteps,
+    PendingToolConfirmation? pendingConfirmation,
+    bool clearConfirmation = false,
+    AiErrorKind? lastErrorKind,
+    String? lastErrorMessage,
+    bool clearError = false,
+    bool? lastRunCanUndo,
+    int? currentStep,
+  }) {
+    return AgentState(
+      projectId: projectId ?? this.projectId,
+      messages: messages ?? this.messages,
+      isRunning: isRunning ?? this.isRunning,
+      streamingText: streamingText ?? this.streamingText,
+      activePlanSteps: activePlanSteps ?? this.activePlanSteps,
+      pendingConfirmation: clearConfirmation
+          ? null
+          : (pendingConfirmation ?? this.pendingConfirmation),
+      lastErrorKind:
+          clearError ? AiErrorKind.none : (lastErrorKind ?? this.lastErrorKind),
+      lastErrorMessage:
+          clearError ? null : (lastErrorMessage ?? this.lastErrorMessage),
+      lastRunCanUndo: lastRunCanUndo ?? this.lastRunCanUndo,
+      currentStep: currentStep ?? this.currentStep,
+    );
+  }
+}
+
+typedef ProviderBuilder = Future<({AiProvider provider, AiProviderConfig config})>
+    Function();
+
+typedef DestructiveConfirmCallback = Future<bool> Function(
+  AiToolCall call,
+  String displayLabel,
+);
+
+/// Orchestrates the autonomous multi-step AI Copilot tool-calling loop:
+/// - Streams model responses & parses `<plan>` checklists
+/// - Validates & executes up to 25 tool calls sequentially with live canvas animation
+/// - Wraps the entire run in ONE undo group (`beginUndoGroup` / `commitUndoGroup`)
+/// - Handles retry with exponential backoff, per-call timeouts, cancellation,
+///   destructive confirmations, and per-project chat persistence.
+class AgentController extends StateNotifier<AgentState> {
+  static const String _chatBoxName = 'warda_ai_chats';
+  static const int hardMaxSteps = 25;
+
+  final EditorNotifier _editor;
+  final ToolRegistry _registry;
+  final ProviderBuilder _providerBuilder;
+  final List<String> Function()? _extraFontsBuilder;
+  final bool _persistHistory;
+  final Duration _stepVisualDelay;
+  final List<Duration> _retryDelays;
+
+  CancelToken? _cancelToken;
+  bool _stoppedByUser = false;
+
+  AgentController({
+    required EditorNotifier editor,
+    required ToolRegistry registry,
+    required ProviderBuilder providerBuilder,
+    List<String> Function()? extraFontsBuilder,
+    bool persistHistory = true,
+    Duration stepVisualDelay = const Duration(milliseconds: 110),
+    List<Duration> retryDelays = const [
+      Duration(milliseconds: 600),
+      Duration(milliseconds: 1500),
+    ],
+  })  : _editor = editor,
+        _registry = registry,
+        _providerBuilder = providerBuilder,
+        _extraFontsBuilder = extraFontsBuilder,
+        _persistHistory = persistHistory,
+        _stepVisualDelay = stepVisualDelay,
+        _retryDelays = retryDelays,
+        super(AgentState(projectId: editor.state.projectId));
+
+  ToolRegistry get registry => _registry;
+
+  Future<Box<String>?> _openChatBox() async {
+    if (!_persistHistory) return null;
+    try {
+      if (Hive.isBoxOpen(_chatBoxName)) return Hive.box<String>(_chatBoxName);
+      return await Hive.openBox<String>(_chatBoxName);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Loads saved chat history for [projectId] (switching cleanly between projects).
+  Future<void> syncProject(String projectId) async {
+    if (projectId == state.projectId && state.messages.isNotEmpty) return;
+    if (state.isRunning) stop();
+
+    final loaded = <AiChatMessage>[];
+    final box = await _openChatBox();
+    if (box != null) {
+      final raw = box.get(projectId);
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final list = jsonDecode(raw);
+          if (list is List) {
+            for (final item in list) {
+              if (item is Map<String, dynamic>) {
+                loaded.add(AiChatMessage.fromJson(item));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    if (!mounted) return;
+    state = AgentState(
+      projectId: projectId,
+      messages: loaded,
+    );
+  }
+
+  Future<void> _saveHistory() async {
+    final box = await _openChatBox();
+    if (box == null || state.projectId.isEmpty) return;
+    try {
+      final trimmed = state.messages.length > 60
+          ? state.messages.sublist(state.messages.length - 60)
+          : state.messages;
+      await box.put(
+        state.projectId,
+        jsonEncode(trimmed.map((m) => m.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  /// Clears chat history for the active project and starts fresh.
+  Future<void> newChat() async {
+    if (state.isRunning) stop();
+    final pid = _editor.state.projectId;
+    state = AgentState(projectId: pid);
+    final box = await _openChatBox();
+    if (box != null && pid.isNotEmpty) {
+      await box.delete(pid);
+    }
+  }
+
+  /// Stops an active AI agent run immediately.
+  void stop() {
+    _stoppedByUser = true;
+    try {
+      _cancelToken?.cancel('Stopped by user');
+    } catch (_) {}
+    _cancelToken = null;
+    final pending = state.pendingConfirmation;
+    if (pending != null && !pending.completer.isCompleted) {
+      pending.completer.complete(false);
+    }
+    if (mounted) {
+      final updatedSteps = state.activePlanSteps
+          .map(
+            (s) => s.status == AiPlanStepStatus.running ||
+                    s.status == AiPlanStepStatus.awaitingConfirmation
+                ? s.copyWith(status: AiPlanStepStatus.cancelled)
+                : s,
+          )
+          .toList();
+      state = state.copyWith(
+        isRunning: false,
+        streamingText: '',
+        activePlanSteps: updatedSteps,
+        clearConfirmation: true,
+      );
+    }
+  }
+
+  /// Resolves an inline destructive action confirmation from the UI.
+  void resolveConfirmation(bool approved) {
+    final pending = state.pendingConfirmation;
+    if (pending != null && !pending.completer.isCompleted) {
+      pending.completer.complete(approved);
+    }
+    if (mounted) {
+      state = state.copyWith(clearConfirmation: true);
+    }
+  }
+
+  void clearError() {
+    if (state.lastErrorKind != AiErrorKind.none) {
+      state = state.copyWith(clearError: true);
+    }
+  }
+
+  /// Parses `<plan>...</plan>` bullet items emitted by the model into checklist steps.
+  static ({List<AiPlanStep> steps, String cleanedText}) extractPlanSteps(
+    String rawText,
+  ) {
+    final re = RegExp(r'<plan>([\s\S]*?)</plan>', caseSensitive: false);
+    final match = re.firstMatch(rawText);
+    if (match == null) {
+      return (steps: const [], cleanedText: rawText.trim());
+    }
+    final inner = match.group(1) ?? '';
+    final lines = inner
+        .split('\n')
+        .map((l) => l.trim().replaceFirst(RegExp(r'^[-*•\d.)]+\s*'), '').trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    final steps = <AiPlanStep>[];
+    for (int i = 0; i < lines.length; i++) {
+      steps.add(
+        AiPlanStep(
+          id: 'plan_$i',
+          title: lines[i],
+          status: AiPlanStepStatus.pending,
+        ),
+      );
+    }
+    final cleaned = rawText.replaceFirst(re, '').trim();
+    return (steps: steps, cleanedText: cleaned);
+  }
+
+  /// Executes a complete user prompt through the autonomous tool-calling loop.
+  Future<void> sendMessage(
+    String userText, {
+    GlobalKey? canvasBoundaryKey,
+    EditorToolHooks hooks = const EditorToolHooks(),
+    bool isAr = false,
+    DestructiveConfirmCallback? confirmOverride,
+  }) async {
+    final trimmed = userText.trim();
+    if (trimmed.isEmpty || state.isRunning) return;
+
+    final pid = _editor.state.projectId;
+    if (pid != state.projectId) {
+      await syncProject(pid);
+    }
+
+    _stoppedByUser = false;
+    _cancelToken = CancelToken();
+
+    AiProvider provider;
+    AiProviderConfig config;
+    try {
+      final built = await _providerBuilder();
+      provider = built.provider;
+      config = built.config;
+    } on AiProviderException catch (e) {
+      state = state.copyWith(
+        lastErrorKind: e.kind,
+        lastErrorMessage: e.message,
+      );
+      return;
+    }
+
+    // Capture downscaled preview (max 1024px) off-main-thread if permitted
+    String? previewB64;
+    if (config.allowImagePreview && canvasBoundaryKey != null) {
+      previewB64 = await EditorStateSerializer.captureCanvasPreviewBase64(
+        canvasBoundaryKey,
+        maxDim: 1024,
+      );
+    }
+
+    final userMsg = AiChatMessage(
+      id: const Uuid().v4(),
+      role: AiMessageRole.user,
+      content: trimmed,
+      timestamp: DateTime.now(),
+      hasAttachedImage: previewB64 != null,
+    );
+
+    final runMessages = [...state.messages, userMsg];
+    state = state.copyWith(
+      messages: runMessages,
+      isRunning: true,
+      streamingText: '',
+      activePlanSteps: const [],
+      clearError: true,
+      clearConfirmation: true,
+      currentStep: 0,
+    );
+    await _saveHistory();
+
+    final maxSteps = config.maxSteps.clamp(1, hardMaxSteps);
+    final toolCtx = ToolExecutionContext(
+      editor: _editor,
+      hooks: hooks,
+      isAr: isAr,
+    );
+
+    bool anyMutation = false;
+    _editor.beginUndoGroup();
+
+    try {
+      for (int step = 1; step <= maxSteps; step++) {
+        if (_stoppedByUser || !mounted) break;
+        state = state.copyWith(currentStep: step, streamingText: '');
+
+        // Refresh serialized editor state each turn so the model sees every edit!
+        final stateJson = EditorStateSerializer.serialize(
+          _editor.state,
+          extraFonts: _extraFontsBuilder?.call() ?? const [],
+          includeCatalogs: step == 1,
+        );
+        final systemPrompt = AiSystemPrompt.build(
+          editorStateJson: stateJson,
+          isAr: isAr,
+          hasImageAttached: step == 1 && previewB64 != null,
+        );
+
+        final turn = await _streamTurnWithRetry(
+          provider: provider,
+          messages: state.messages,
+          tools: _registry.specs,
+          systemPrompt: systemPrompt,
+          imageBase64Jpeg: step == 1 ? previewB64 : null,
+        );
+
+        if (_stoppedByUser || !mounted) break;
+
+        // Parse any <plan> checklist from model output
+        final extracted = extractPlanSteps(turn.text);
+        if (extracted.steps.isNotEmpty && state.activePlanSteps.isEmpty) {
+          state = state.copyWith(activePlanSteps: extracted.steps);
+        }
+
+        // Case A: Model returned final answer (no tool calls)
+        if (turn.toolCalls.isEmpty) {
+          final finalAssistant = AiChatMessage(
+            id: const Uuid().v4(),
+            role: AiMessageRole.assistant,
+            content: extracted.cleanedText.isNotEmpty
+                ? extracted.cleanedText
+                : (isAr ? 'تم تنفيذ المطلوب بنجاح ✓' : 'Done!'),
+            timestamp: DateTime.now(),
+            planSteps: state.activePlanSteps,
+          );
+          state = state.copyWith(
+            messages: [...state.messages, finalAssistant],
+            isRunning: false,
+            streamingText: '',
+            lastRunCanUndo: anyMutation,
+          );
+          await _saveHistory();
+          return;
+        }
+
+        // Case B: Model requested 1+ tool calls -> append assistant turn, then execute
+        final assistantToolTurn = AiChatMessage(
+          id: const Uuid().v4(),
+          role: AiMessageRole.assistant,
+          content: extracted.cleanedText,
+          timestamp: DateTime.now(),
+          toolCalls: turn.toolCalls,
+        );
+        state = state.copyWith(
+          messages: [...state.messages, assistantToolTurn],
+          streamingText: '',
+        );
+
+        final results = <AiToolResult>[];
+        for (final tc in turn.toolCalls) {
+          if (_stoppedByUser || !mounted) break;
+
+          final label = _registry.displayLabel(tc.name, tc.arguments, isAr: isAr);
+          final stepId = 'step_${tc.id}';
+          final nextSteps = List<AiPlanStep>.from(state.activePlanSteps);
+          final existingPendingIdx = nextSteps.indexWhere(
+            (s) => s.status == AiPlanStepStatus.pending && s.toolName == null,
+          );
+
+          int activeIdx;
+          if (existingPendingIdx >= 0) {
+            activeIdx = existingPendingIdx;
+            nextSteps[activeIdx] = nextSteps[activeIdx].copyWith(
+              toolName: tc.name,
+              status: AiPlanStepStatus.running,
+              detail: label,
+            );
+          } else {
+            activeIdx = nextSteps.length;
+            nextSteps.add(
+              AiPlanStep(
+                id: stepId,
+                title: label,
+                toolName: tc.name,
+                status: AiPlanStepStatus.running,
+              ),
+            );
+          }
+          state = state.copyWith(activePlanSteps: nextSteps);
+
+          // Confirm destructive actions if enabled
+          if (config.confirmDestructive && _registry.isDestructive(tc.name)) {
+            final awaitingSteps = List<AiPlanStep>.from(state.activePlanSteps);
+            awaitingSteps[activeIdx] = awaitingSteps[activeIdx].copyWith(
+              status: AiPlanStepStatus.awaitingConfirmation,
+            );
+            state = state.copyWith(activePlanSteps: awaitingSteps);
+
+            bool allowed;
+            if (confirmOverride != null) {
+              allowed = await confirmOverride(tc, label);
+            } else {
+              final completer = Completer<bool>();
+              state = state.copyWith(
+                pendingConfirmation: PendingToolConfirmation(
+                  toolCall: tc,
+                  displayLabel: label,
+                  completer: completer,
+                ),
+              );
+              allowed = await completer.future;
+            }
+
+            if (_stoppedByUser || !mounted) break;
+
+            if (!allowed) {
+              final cancelledSteps = List<AiPlanStep>.from(state.activePlanSteps);
+              cancelledSteps[activeIdx] = cancelledSteps[activeIdx].copyWith(
+                status: AiPlanStepStatus.cancelled,
+              );
+              state = state.copyWith(
+                activePlanSteps: cancelledSteps,
+                clearConfirmation: true,
+              );
+              results.add(
+                AiToolResult(
+                  toolCallId: tc.id,
+                  toolName: tc.name,
+                  success: false,
+                  error: 'User declined confirmation for destructive action "${tc.name}".',
+                ),
+              );
+              continue;
+            }
+
+            final resumedSteps = List<AiPlanStep>.from(state.activePlanSteps);
+            resumedSteps[activeIdx] = resumedSteps[activeIdx].copyWith(
+              status: AiPlanStepStatus.running,
+            );
+            state = state.copyWith(
+              activePlanSteps: resumedSteps,
+              clearConfirmation: true,
+            );
+          }
+
+          // Execute validated editor command
+          final res = await _registry.execute(tc, toolCtx);
+          results.add(res);
+          if (res.success &&
+              tc.name != 'list_layers' &&
+              tc.name != 'list_filters' &&
+              tc.name != 'open_screen' &&
+              tc.name != 'open_tool_panel') {
+            anyMutation = true;
+          }
+
+          if (!mounted) break;
+          final doneSteps = List<AiPlanStep>.from(state.activePlanSteps);
+          if (activeIdx < doneSteps.length) {
+            doneSteps[activeIdx] = doneSteps[activeIdx].copyWith(
+              status: res.success
+                  ? AiPlanStepStatus.done
+                  : AiPlanStepStatus.failed,
+              detail: res.success ? res.summary : res.error,
+            );
+          }
+          state = state.copyWith(activePlanSteps: doneSteps);
+
+          if (_stepVisualDelay > Duration.zero) {
+            await Future<void>.delayed(_stepVisualDelay);
+          }
+        }
+
+        if (_stoppedByUser || !mounted) break;
+
+        final toolMsg = AiChatMessage(
+          id: const Uuid().v4(),
+          role: AiMessageRole.tool,
+          timestamp: DateTime.now(),
+          toolResults: results,
+        );
+        state = state.copyWith(messages: [...state.messages, toolMsg]);
+
+        // Safety stop if we just hit maxSteps
+        if (step == maxSteps) {
+          final capMsg = AiChatMessage(
+            id: const Uuid().v4(),
+            role: AiMessageRole.assistant,
+            content: isAr
+                ? 'تم الوصول للحد الأقصى للخطوات ($maxSteps خطوة) وإيقاف التنفيذ بأمان.'
+                : 'Reached the maximum limit of $maxSteps steps and stopped safely.',
+            timestamp: DateTime.now(),
+            planSteps: state.activePlanSteps,
+          );
+          state = state.copyWith(
+            messages: [...state.messages, capMsg],
+            isRunning: false,
+            streamingText: '',
+            lastRunCanUndo: anyMutation,
+          );
+          await _saveHistory();
+        }
+      }
+    } on AiProviderException catch (e) {
+      if (mounted) {
+        if (e.kind == AiErrorKind.cancelled || _stoppedByUser) {
+          state = state.copyWith(
+            isRunning: false,
+            streamingText: '',
+            clearConfirmation: true,
+            lastRunCanUndo: anyMutation,
+          );
+        } else {
+          final errMsg = AiChatMessage(
+            id: const Uuid().v4(),
+            role: AiMessageRole.assistant,
+            content: e.message,
+            timestamp: DateTime.now(),
+            isError: true,
+            errorKind: e.kind,
+          );
+          state = state.copyWith(
+            messages: [...state.messages, errMsg],
+            isRunning: false,
+            streamingText: '',
+            lastErrorKind: e.kind,
+            lastErrorMessage: e.message,
+            clearConfirmation: true,
+            lastRunCanUndo: anyMutation,
+          );
+          await _saveHistory();
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        final errMsg = AiChatMessage(
+          id: const Uuid().v4(),
+          role: AiMessageRole.assistant,
+          content: '$e',
+          timestamp: DateTime.now(),
+          isError: true,
+          errorKind: AiErrorKind.invalidResponse,
+        );
+        state = state.copyWith(
+          messages: [...state.messages, errMsg],
+          isRunning: false,
+          streamingText: '',
+          lastErrorKind: AiErrorKind.invalidResponse,
+          lastErrorMessage: '$e',
+          clearConfirmation: true,
+          lastRunCanUndo: anyMutation,
+        );
+        await _saveHistory();
+      }
+    } finally {
+      // ALWAYS commit the single undo group so one Undo reverts everything done!
+      _editor.commitUndoGroup(
+        isAr ? 'مساعد الذكاء الاصطناعي' : 'AI Copilot Edit',
+      );
+      if (mounted && state.isRunning) {
+        state = state.copyWith(
+          isRunning: false,
+          streamingText: '',
+          clearConfirmation: true,
+          lastRunCanUndo: anyMutation,
+        );
+      }
+    }
+  }
+
+  /// Calls `provider.chat` with exponential backoff retry on transient errors.
+  Future<({String text, List<AiToolCall> toolCalls})> _streamTurnWithRetry({
+    required AiProvider provider,
+    required List<AiChatMessage> messages,
+    required List<AiToolSpec> tools,
+    required String systemPrompt,
+    required String? imageBase64Jpeg,
+  }) async {
+    int attempt = 0;
+    while (true) {
+      try {
+        final textBuf = StringBuffer();
+        final calls = <AiToolCall>[];
+        await for (final chunk in provider.chat(
+          messages: messages,
+          tools: tools,
+          systemPrompt: systemPrompt,
+          imageBase64Jpeg: imageBase64Jpeg,
+          cancelToken: _cancelToken,
+        )) {
+          if (_stoppedByUser || !mounted) {
+            throw const AiProviderException(
+              kind: AiErrorKind.cancelled,
+              message: 'Cancelled',
+            );
+          }
+          if (chunk.textDelta.isNotEmpty) {
+            textBuf.write(chunk.textDelta);
+            final display = textBuf
+                .toString()
+                .replaceAll(RegExp(r'<plan>[\s\S]*?(?:</plan>|$)'), '')
+                .trim();
+            state = state.copyWith(streamingText: display);
+          }
+          if (chunk.toolCalls.isNotEmpty) {
+            calls.addAll(chunk.toolCalls);
+          }
+        }
+        return (text: textBuf.toString(), toolCalls: calls);
+      } on AiProviderException catch (e) {
+        if (!e.isRetryable ||
+            _stoppedByUser ||
+            attempt >= _retryDelays.length) {
+          rethrow;
+        }
+        await Future<void>.delayed(_retryDelays[attempt]);
+        attempt++;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+}
+
+final aiToolRegistryProvider = Provider<ToolRegistry>((ref) => ToolRegistry());
+
+final agentControllerProvider =
+    StateNotifierProvider<AgentController, AgentState>((ref) {
+  final editor = ref.read(editorProvider.notifier);
+  final registry = ref.read(aiToolRegistryProvider);
+  return AgentController(
+    editor: editor,
+    registry: registry,
+    extraFontsBuilder: () =>
+        ref.read(customFontsProvider).map((f) => f.familyName).toList(),
+    providerBuilder: () async {
+      final settingsNotifier = ref.read(aiSettingsProvider.notifier);
+      final config = ref.read(aiSettingsProvider).config;
+      final apiKey = (await settingsNotifier.readCurrentApiKey()).trim();
+      final isLocal = config.baseUrl.contains('localhost') ||
+          config.baseUrl.contains('127.0.0.1');
+      if (apiKey.isEmpty &&
+          !isLocal &&
+          config.providerKind != AiProviderKind.custom) {
+        throw const AiProviderException(
+          kind: AiErrorKind.noApiKey,
+          message: 'No API key configured. Open AI Settings to add your key.',
+        );
+      }
+      final provider = AiProviderFactory.create(
+        config: config,
+        apiKey: apiKey,
+      );
+      return (provider: provider, config: config);
+    },
+  );
+});
