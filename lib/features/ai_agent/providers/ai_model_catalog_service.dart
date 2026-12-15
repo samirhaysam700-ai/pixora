@@ -393,12 +393,13 @@ class AiModelCatalogService {
         if (rawName.isEmpty) continue;
         final id = rawName.replaceFirst(RegExp(r'^models/'), '');
         final lower = id.toLowerCase();
-        // Skip embedding/aqa/imagen/veo/tts/image-gen/audio-only models for the text+tool agent!
+        // Skip embedding/aqa/imagen/veo/tts/image-gen/audio/transcribe models for the text+tool agent!
         if (lower.contains('embedding') ||
             lower.contains('aqa') ||
             lower.contains('imagen') ||
             lower.contains('veo') ||
             lower.contains('tts') ||
+            lower.contains('transcribe') ||
             lower.contains('-image') ||
             lower.contains('image-generation') ||
             lower.contains('native-audio') ||

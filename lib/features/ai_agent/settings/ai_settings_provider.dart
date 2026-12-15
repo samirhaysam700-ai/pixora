@@ -5,6 +5,7 @@ import '../models/ai_models.dart';
 import '../providers/ai_model_catalog_service.dart';
 import '../providers/ai_provider_factory.dart';
 import '../providers/openrouter_oauth_service.dart';
+import '../providers/warda_free_ai_provider.dart';
 import 'ai_settings_repository.dart';
 
 class AiSettingsState {
@@ -55,9 +56,30 @@ class AiSettingsNotifier extends StateNotifier<AiSettingsState> {
   }
 
   Future<void> _hydrateKeyStatus() async {
+    if (WardaFreeAiProvider.isBuiltInConfig(state.config)) {
+      if (!mounted) return;
+      state = state.copyWith(hasApiKey: true, isLoading: false);
+      return;
+    }
     final key = await _repo.readApiKey(state.config.providerKind);
     if (!mounted) return;
     state = state.copyWith(hasApiKey: key.trim().isNotEmpty, isLoading: false);
+  }
+
+  /// Activates the built-in 100% free default Warda AI model (zero API key needed).
+  Future<void> activateBuiltInFree() async {
+    final next = state.config.copyWith(
+      providerKind: AiProviderKind.custom,
+      modelName: WardaFreeAiProvider.builtInModelId,
+      baseUrl: WardaFreeAiProvider.builtInEndpoint,
+    );
+    await _repo.saveConfig(next);
+    if (!mounted) return;
+    state = state.copyWith(
+      config: next,
+      hasApiKey: true,
+      clearTestResult: true,
+    );
   }
 
   Future<String> readCurrentApiKey() =>
@@ -244,7 +266,9 @@ class AiSettingsNotifier extends StateNotifier<AiSettingsState> {
     state = state.copyWith(isTesting: true, clearTestResult: true);
 
     final key = (overrideApiKey ?? await readCurrentApiKey()).trim();
-    final needsKey = state.config.providerKind != AiProviderKind.custom &&
+    final isBuiltIn = WardaFreeAiProvider.isBuiltInConfig(state.config);
+    final needsKey = !isBuiltIn &&
+        state.config.providerKind != AiProviderKind.custom &&
         !state.config.baseUrl.contains('localhost') &&
         !state.config.baseUrl.contains('127.0.0.1');
     if (needsKey && key.isEmpty) {

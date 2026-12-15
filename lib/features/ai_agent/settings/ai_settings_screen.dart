@@ -7,6 +7,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/glass_panel.dart';
 import '../models/ai_models.dart';
 import '../providers/ai_model_catalog_service.dart';
+import '../providers/warda_free_ai_provider.dart';
 import '../ui/ai_model_picker_sheet.dart';
 import 'ai_settings_provider.dart';
 
@@ -125,9 +126,14 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
     );
     if (selected != null && mounted) {
       _modelCtrl.text = selected;
-      await ref
-          .read(aiSettingsProvider.notifier)
-          .updateConfig(modelName: selected);
+      if (selected == WardaFreeAiProvider.builtInModelId) {
+        await ref.read(aiSettingsProvider.notifier).activateBuiltInFree();
+        _syncControllersFromState();
+      } else {
+        await ref
+            .read(aiSettingsProvider.notifier)
+            .updateConfig(modelName: selected);
+      }
       setState(() {});
     }
   }
@@ -397,6 +403,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
   /// TAB 1: Buddy-style 1-click OpenRouter OAuth + Free OpenAI (GitHub Models) + Gemini/Groq Free
   Widget _buildFreeSignInTab(AiSettingsState st, bool isAr, bool isDark) {
     final cfg = st.config;
+    final isBuiltInFreeActive = WardaFreeAiProvider.isBuiltInConfig(cfg);
     final isOpenRouterActive =
         cfg.baseUrl.toLowerCase().contains('openrouter.ai') && st.hasApiKey;
     final isGitHubModelsActive =
@@ -409,6 +416,45 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
       children: [
+        // 0. BUILT-IN ZERO-KEY DEFAULT MODEL (WORKS FOR EVERYONE OUT OF THE BOX!)
+        _buildFreeProviderCard(
+          isDark: isDark,
+          isAr: isAr,
+          icon: Icons.bolt_rounded,
+          accent: AppColors.success,
+          title: isAr
+              ? 'مساعد وردة المجاني المدمج ⚡ (الافتراضي للجميع)'
+              : 'Warda Built-In Free AI ⚡ (Default for Everyone)',
+          subtitle: isAr
+              ? 'يعمل فوراً لكل من يجرّب التطبيق بدون أي مفتاح API أو تسجيل دخول — ينفّذ تعديلات الخلفية والنصوص والخطوط والصور وبنترست وبيكس ارت والفلاتر وتظبيط التصميم ومحاكاة التابلوهات مجاناً!'
+              : 'Works immediately out-of-the-box for everyone with ZERO API key or signup — edits backgrounds, texts, fonts, layouts, frames, filters, Picsart/Pinterest stickers & reference layouts!',
+          badges: [
+            isAr ? 'مجاني 100%' : '100% Free',
+            isAr ? 'بدون مفتاح API' : 'Zero API Key',
+            isAr ? 'يعمل فوراً ⚡' : 'Ready Now ⚡',
+          ],
+          isConnected: isBuiltInFreeActive,
+          buttonLabel: isBuiltInFreeActive
+              ? (isAr ? 'مفعّل حالياً ✓' : 'Currently Active ✓')
+              : (isAr ? 'تفعيل المساعد المجاني الافتراضي' : 'Activate Default Free AI'),
+          onTap: () async {
+            await ref.read(aiSettingsProvider.notifier).activateBuiltInFree();
+            _syncControllersFromState();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: AppColors.success,
+                content: Text(
+                  isAr
+                      ? 'تم تفعيل مساعد وردة المجاني ⚡ بنجاح — يعمل فوراً بدون مفتاح!'
+                      : 'Warda AI Free ⚡ activated — ready immediately with no API key!',
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+
         // 1. HERO: 1-Click OpenRouter Browser Sign-In (OAuth 2.0 PKCE)
         Container(
           decoration: BoxDecoration(

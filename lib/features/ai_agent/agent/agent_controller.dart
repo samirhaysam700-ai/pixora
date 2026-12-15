@@ -13,6 +13,7 @@ import '../models/ai_models.dart';
 import '../providers/ai_model_catalog_service.dart';
 import '../providers/ai_provider.dart';
 import '../providers/ai_provider_factory.dart';
+import '../providers/warda_free_ai_provider.dart';
 import '../settings/ai_settings_provider.dart';
 import '../tools/ai_creative_studio_service.dart';
 import '../tools/editor_state_serializer.dart';
@@ -939,15 +940,26 @@ final agentControllerProvider =
     providerBuilder: () async {
       final settingsNotifier = ref.read(aiSettingsProvider.notifier);
       final config = ref.read(aiSettingsProvider).config;
+      if (WardaFreeAiProvider.isBuiltInConfig(config)) {
+        return (
+          provider: WardaFreeAiProvider(),
+          config: config,
+          apiKey: '',
+        );
+      }
       final apiKey = (await settingsNotifier.readCurrentApiKey()).trim();
       final isLocal = config.baseUrl.contains('localhost') ||
           config.baseUrl.contains('127.0.0.1');
-      if (apiKey.isEmpty &&
-          !isLocal &&
-          config.providerKind != AiProviderKind.custom) {
-        throw const AiProviderException(
-          kind: AiErrorKind.noApiKey,
-          message: 'No API key configured. Open AI Settings to add your key.',
+      if (apiKey.isEmpty && !isLocal) {
+        // Never block a new user with a "No API key" wall — run Warda AI Free ⚡ automatically!
+        return (
+          provider: WardaFreeAiProvider(),
+          config: config.copyWith(
+            providerKind: AiProviderKind.custom,
+            modelName: WardaFreeAiProvider.builtInModelId,
+            baseUrl: WardaFreeAiProvider.builtInEndpoint,
+          ),
+          apiKey: '',
         );
       }
       final provider = AiProviderFactory.create(

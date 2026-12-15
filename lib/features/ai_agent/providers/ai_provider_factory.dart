@@ -4,6 +4,7 @@ import 'anthropic_provider.dart';
 import 'custom_provider.dart';
 import 'gemini_provider.dart';
 import 'openai_compatible_provider.dart';
+import 'warda_free_ai_provider.dart';
 
 class AiProviderFactory {
   AiProviderFactory._();
@@ -12,6 +13,9 @@ class AiProviderFactory {
     required AiProviderConfig config,
     required String apiKey,
   }) {
+    if (WardaFreeAiProvider.isBuiltInConfig(config)) {
+      return WardaFreeAiProvider();
+    }
     switch (config.providerKind) {
       case AiProviderKind.openaiCompatible:
         return OpenAiCompatibleProvider(

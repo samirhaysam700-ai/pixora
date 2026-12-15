@@ -4,12 +4,21 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/ai_models.dart';
+import '../providers/warda_free_ai_provider.dart';
 
 /// Persists non-secret AI settings in Hive and stores API keys EXCLUSIVELY in
 /// OS-encrypted [FlutterSecureStorage]. Never logs or hardcodes API keys.
 class AiSettingsRepository {
   static const String _configKey = 'ai_copilot_config_v1';
   static const String _keyPrefix = 'warda_ai_api_key_';
+
+  /// Default config for every fresh install: Warda AI Free ⚡ works out-of-the-box
+  /// immediately for everyone with zero API key or setup!
+  static const AiProviderConfig builtInFreeDefaultConfig = AiProviderConfig(
+    providerKind: AiProviderKind.custom,
+    modelName: WardaFreeAiProvider.builtInModelId,
+    baseUrl: WardaFreeAiProvider.builtInEndpoint,
+  );
 
   final FlutterSecureStorage _secureStorage;
 
@@ -21,16 +30,29 @@ class AiSettingsRepository {
 
   AiProviderConfig loadConfig() {
     try {
-      if (!Hive.isBoxOpen('pixora_settings')) return const AiProviderConfig();
+      if (!Hive.isBoxOpen('pixora_settings')) return builtInFreeDefaultConfig;
       final raw = Hive.box('pixora_settings').get(_configKey);
       if (raw is String && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
-          return AiProviderConfig.fromJson(decoded);
+          var cfg = AiProviderConfig.fromJson(decoded);
+          // Auto-migrate accidental image-gen/audio/transcribe Gemini models to a real reasoning chat model
+          if (cfg.providerKind == AiProviderKind.gemini) {
+            final lower = cfg.modelName.toLowerCase();
+            if (lower.contains('-image') ||
+                lower.contains('imagen') ||
+                lower.contains('transcribe') ||
+                lower.contains('tts') ||
+                lower.contains('native-audio')) {
+              cfg = cfg.copyWith(modelName: 'gemini-3.5-flash');
+              saveConfig(cfg);
+            }
+          }
+          return cfg;
         }
       }
     } catch (_) {}
-    return const AiProviderConfig();
+    return builtInFreeDefaultConfig;
   }
 
   Future<void> saveConfig(AiProviderConfig config) async {

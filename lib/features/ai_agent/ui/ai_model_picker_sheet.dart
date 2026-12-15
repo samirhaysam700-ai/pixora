@@ -4,6 +4,7 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../models/ai_models.dart';
 import '../providers/ai_model_catalog_service.dart';
+import '../providers/warda_free_ai_provider.dart';
 
 /// Searchable bottom sheet showing curated + live-fetched models with a
 /// "Free only" filter toggle and badges (FREE / Vision / Tools).
@@ -40,6 +41,21 @@ class _AiModelPickerSheetState extends State<AiModelPickerSheet> {
   bool _loading = true;
   late bool _freeOnly;
 
+  static const AiModelEntry _builtInFreeEntry = AiModelEntry(
+    id: WardaFreeAiProvider.builtInModelId,
+    name: 'Warda AI Free ⚡ (مجاني للجميع • بدون مفتاح)',
+    isFree: true,
+    supportsTools: true,
+    supportsVision: true,
+  );
+
+  List<AiModelEntry> _withBuiltIn(List<AiModelEntry> list) {
+    final cleaned = list
+        .where((m) => m.id != WardaFreeAiProvider.builtInModelId)
+        .toList();
+    return [_builtInFreeEntry, ...cleaned];
+  }
+
   @override
   void initState() {
     super.initState();
@@ -47,7 +63,7 @@ class _AiModelPickerSheetState extends State<AiModelPickerSheet> {
     _freeOnly = url.contains('openrouter.ai') ||
         url.contains('models.github.ai') ||
         widget.config.modelName.endsWith(':free');
-    _models = AiModelCatalogService.curatedFor(widget.config);
+    _models = _withBuiltIn(AiModelCatalogService.curatedFor(widget.config));
     _fetchLive();
   }
 
@@ -58,6 +74,13 @@ class _AiModelPickerSheetState extends State<AiModelPickerSheet> {
   }
 
   Future<void> _fetchLive() async {
+    if (WardaFreeAiProvider.isBuiltInConfig(widget.config)) {
+      setState(() {
+        _models = [_builtInFreeEntry];
+        _loading = false;
+      });
+      return;
+    }
     setState(() => _loading = true);
     final live = await AiModelCatalogService.fetchLiveModels(
       config: widget.config,
@@ -66,7 +89,7 @@ class _AiModelPickerSheetState extends State<AiModelPickerSheet> {
     );
     if (!mounted) return;
     setState(() {
-      _models = live;
+      _models = _withBuiltIn(live);
       _loading = false;
     });
   }

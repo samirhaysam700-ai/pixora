@@ -12,6 +12,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../editor/providers/editor_provider.dart';
 import '../agent/agent_controller.dart';
 import '../models/ai_models.dart';
+import '../providers/warda_free_ai_provider.dart';
 import '../settings/ai_settings_provider.dart';
 import '../settings/ai_settings_screen.dart';
 import '../tools/ai_creative_studio_service.dart';
@@ -382,7 +383,11 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
       apiKey: key,
     );
     if (picked != null && mounted) {
-      await settingsNotifier.updateConfig(modelName: picked);
+      if (picked == WardaFreeAiProvider.builtInModelId) {
+        await settingsNotifier.activateBuiltInFree();
+      } else {
+        await settingsNotifier.updateConfig(modelName: picked);
+      }
     }
   }
 
@@ -520,11 +525,21 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                                         children: [
                                           Flexible(
                                             child: Text(
-                                              agent.isRunning &&
-                                                      agent.activeModelName !=
-                                                          null
-                                                  ? agent.activeModelName!
-                                                  : settings.config.modelName,
+                                              () {
+                                                final shown = agent.isRunning &&
+                                                        agent.activeModelName !=
+                                                            null
+                                                    ? agent.activeModelName!
+                                                    : settings.config.modelName;
+                                                if (shown ==
+                                                    WardaFreeAiProvider
+                                                        .builtInModelId) {
+                                                  return isAr
+                                                      ? 'مساعد وردة المجاني ⚡'
+                                                      : 'Warda AI Free ⚡';
+                                                }
+                                                return shown;
+                                              }(),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               textDirection: TextDirection.ltr,

@@ -9,6 +9,7 @@ import 'package:image/image.dart' as img;
 import 'package:pixora/features/ai_agent/agent/agent_controller.dart';
 import 'package:pixora/features/ai_agent/models/ai_models.dart';
 import 'package:pixora/features/ai_agent/providers/ai_provider.dart';
+import 'package:pixora/features/ai_agent/providers/warda_free_ai_provider.dart';
 import 'package:pixora/features/ai_agent/tools/editor_state_serializer.dart';
 import 'package:pixora/features/ai_agent/tools/tool_registry.dart';
 import 'package:pixora/features/editor/providers/editor_provider.dart';
@@ -782,6 +783,49 @@ void main() {
         );
         expect(after['status'], 'CLEAN');
         expect(after['overlappingCount'], 0);
+      },
+    );
+
+    test(
+      'WardaFreeAiProvider works out-of-the-box with zero API key for compound Arabic design commands',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'FreeTest', width: 1080, height: 1080);
+
+        final agent = AgentController(
+          editor: editor,
+          registry: ToolRegistry(),
+          persistHistory: false,
+          stepVisualDelay: Duration.zero,
+          providerBuilder: () async => (
+            provider: WardaFreeAiProvider(),
+            config: const AiProviderConfig(
+              providerKind: AiProviderKind.custom,
+              modelName: WardaFreeAiProvider.builtInModelId,
+              baseUrl: WardaFreeAiProvider.builtInEndpoint,
+              allowImagePreview: false,
+            ),
+            apiKey: '',
+          ),
+        );
+        addTearDown(agent.dispose);
+
+        await agent.sendMessage(
+          'خلي الخلفية كحلي وضيف عنوان "عروض الصيف" باللون الذهبي فوق وطبّق فلتر سينمائي',
+          isAr: true,
+        );
+
+        final st = container.read(editorProvider);
+        expect(st.background.solidColor, 0xFF0F172A);
+        expect(st.activeFilterId, isNot('none'));
+        final textLayers = st.layers.where((l) => l.type.name == 'text').toList();
+        expect(textLayers.length, 1);
+        expect(textLayers.first.text, 'عروض الصيف');
+        expect(textLayers.first.color, 0xFFEAB308);
+        expect(textLayers.first.y, lessThan(0.25));
       },
     );
   });
