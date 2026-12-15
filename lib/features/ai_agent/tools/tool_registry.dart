@@ -2900,11 +2900,31 @@ class ToolRegistry {
           String finalPath = edited.path!;
           if (args['removeBackground'] == true) {
             try {
-              final cut = await BackgroundRemovalService.removeBackground(
-                finalPath,
-                onStatus: (_) {},
+              final norm =
+                  await BackgroundRemovalService.loadNormalizedPhoto(finalPath);
+              final seg = await BackgroundRemovalService.segmentWithAi(
+                imagePath: norm.normalizedPngPath,
+                mode: 'subject',
               );
-              if (cut != null && cut.isNotEmpty && File(cut).existsSync()) {
+              final mask = BackgroundRemovalService.resizeMask(
+                seg.mask,
+                seg.width,
+                seg.height,
+                norm.width,
+                norm.height,
+              );
+              final composed =
+                  await BackgroundRemovalService.composePreviewImage(
+                sourceRgba: norm.rgba,
+                mask: mask,
+                width: norm.width,
+                height: norm.height,
+                bgMode: CutoutBgMode.transparent,
+              );
+              final cut =
+                  await BackgroundRemovalService.saveFinalCutoutPng(composed);
+              composed.dispose();
+              if (cut.isNotEmpty && File(cut).existsSync()) {
                 finalPath = cut;
               }
             } catch (_) {}
