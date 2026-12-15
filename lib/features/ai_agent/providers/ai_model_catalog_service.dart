@@ -393,12 +393,17 @@ class AiModelCatalogService {
         if (rawName.isEmpty) continue;
         final id = rawName.replaceFirst(RegExp(r'^models/'), '');
         final lower = id.toLowerCase();
-        // Skip embedding/aqa/imagen/veo/tts-only models for chat agent
+        // Skip embedding/aqa/imagen/veo/tts/image-gen/audio-only models for the text+tool agent!
         if (lower.contains('embedding') ||
             lower.contains('aqa') ||
             lower.contains('imagen') ||
             lower.contains('veo') ||
-            lower.contains('tts')) {
+            lower.contains('tts') ||
+            lower.contains('-image') ||
+            lower.contains('image-generation') ||
+            lower.contains('native-audio') ||
+            lower.contains('robotics') ||
+            lower.contains('computer-use')) {
           continue;
         }
         final displayName = (item['displayName'] as String?)?.trim() ?? id;
@@ -425,10 +430,12 @@ class AiModelCatalogService {
         int rank(String id) {
           final l = id.toLowerCase();
           int s = 0;
-          if (l.contains('3.5')) s += 8;
-          if (l.contains('3.')) s += 5;
-          if (l.contains('flash-lite')) s += 4;
-          if (l.contains('flash')) s += 3;
+          if (l.contains('3.5')) s += 10;
+          else if (l.contains('3.')) s += 7;
+          else if (l.contains('2.5')) s += 6;
+          if (l.contains('pro')) s += 5;
+          else if (l.contains('flash') && !l.contains('lite')) s += 4;
+          else if (l.contains('flash-lite')) s += 2;
           if (l.contains('gemini')) s += 2;
           return s;
         }

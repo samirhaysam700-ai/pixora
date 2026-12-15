@@ -164,6 +164,8 @@ class EditorStateSerializer {
 
     final fonts = <String>{...curatedFonts, ...extraFonts}.toList();
 
+    final diagnostics = computeLayoutDiagnostics(state);
+
     final map = <String, dynamic>{
       'projectId': state.projectId,
       'projectName': state.projectName,
@@ -194,6 +196,7 @@ class EditorStateSerializer {
         'straightenDegrees': _r(state.crop.straightenDegrees),
       },
       'selectedLayerId': state.selectedLayerId,
+      'layoutDiagnostics': diagnostics,
       'layers': layersJson,
     };
 
@@ -304,6 +307,104 @@ class EditorStateSerializer {
   }
 
   static double _r(double v) => double.parse(v.toStringAsFixed(3));
+
+  /// Computes exact 2D bounding-box collisions and out-of-bounds checks across
+  /// all visible layers so even lightweight AI models immediately see EVERY
+  /// overlapping pair (with exact layerIds!) instead of guessing coordinates.
+  static Map<String, dynamic> computeLayoutDiagnostics(EditorState state) {
+    const double logicalW = 360.0;
+    final double logicalH =
+        logicalW / state.effectiveAspectRatio.clamp(0.25, 4.0);
+
+    final visible = state.layers.where((l) => l.visible).toList();
+    final rects = <({
+      EditorLayer layer,
+      double left,
+      double top,
+      double right,
+      double bottom,
+      double area,
+    })>[];
+
+    for (final l in visible) {
+      final wPct = ((l.width * l.scale) / logicalW).clamp(0.01, 3.0);
+      final hPct = ((l.height * l.scale) / logicalH).clamp(0.01, 3.0);
+      final left = l.x - wPct / 2;
+      final right = l.x + wPct / 2;
+      final top = l.y - hPct / 2;
+      final bottom = l.y + hPct / 2;
+      rects.add((
+        layer: l,
+        left: left,
+        top: top,
+        right: right,
+        bottom: bottom,
+        area: math.max(0.0001, wPct * hPct),
+      ));
+    }
+
+    final overlappingPairs = <Map<String, dynamic>>[];
+    final outOfBounds = <Map<String, dynamic>>[];
+
+    for (final r in rects) {
+      // Ignore full-canvas background cards/frames intentionally spanning the whole page
+      final isFullBackdrop =
+          (r.right - r.left) >= 0.96 && (r.bottom - r.top) >= 0.96;
+      if (!isFullBackdrop &&
+          (r.left < -0.02 || r.top < -0.02 || r.right > 1.02 || r.bottom > 1.02)) {
+        outOfBounds.add({
+          'layerId': r.layer.id,
+          'name': r.layer.name,
+          'type': r.layer.type.name,
+        });
+      }
+    }
+
+    for (int i = 0; i < rects.length; i++) {
+      final a = rects[i];
+      // Skip Polaroid Frame backing cards paired with their own photo
+      if (a.layer.name == 'Polaroid Frame') continue;
+      final aIsFullBackdrop =
+          (a.right - a.left) >= 0.94 && (a.bottom - a.top) >= 0.94;
+      if (aIsFullBackdrop) continue;
+
+      for (int j = i + 1; j < rects.length; j++) {
+        final b = rects[j];
+        if (b.layer.name == 'Polaroid Frame') continue;
+        final bIsFullBackdrop =
+            (b.right - b.left) >= 0.94 && (b.bottom - b.top) >= 0.94;
+        if (bIsFullBackdrop) continue;
+
+        final ix = math.min(a.right, b.right) - math.max(a.left, b.left);
+        final iy = math.min(a.bottom, b.bottom) - math.max(a.top, b.top);
+        if (ix <= 0.008 || iy <= 0.008) continue;
+
+        final interArea = ix * iy;
+        final minArea = math.min(a.area, b.area);
+        final pct = ((interArea / minArea) * 100.0).round();
+        if (pct >= 12) {
+          overlappingPairs.add({
+            'layerAId': a.layer.id,
+            'layerAName': a.layer.name,
+            'layerBId': b.layer.id,
+            'layerBName': b.layer.name,
+            'overlapPct': pct,
+          });
+          if (overlappingPairs.length >= 12) break;
+        }
+      }
+      if (overlappingPairs.length >= 12) break;
+    }
+
+    return {
+      'status': (overlappingPairs.isEmpty && outOfBounds.isEmpty)
+          ? 'CLEAN'
+          : 'ISSUES_FOUND',
+      'overlappingCount': overlappingPairs.length,
+      if (overlappingPairs.isNotEmpty) 'overlappingPairs': overlappingPairs,
+      if (outOfBounds.isNotEmpty) 'outOfBoundsLayers': outOfBounds,
+    };
+  }
 
   /// Captures a downscaled JPEG preview (max [maxDim] px on longest edge) of
   /// the live editor canvas. Pixel encoding runs in a background isolate so

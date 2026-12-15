@@ -655,8 +655,22 @@ class AgentController extends StateNotifier<AgentState> {
           (r) => r.success && targetedVisualTools.contains(r.toolName),
         );
         final isReferenceMode = referenceVisionImages.isNotEmpty;
-        final isFullMode = didFullLayout || isReferenceMode;
-        final maxChecksForMode = isReferenceMode ? 3 : (didFullLayout ? 2 : 1);
+        final liveDiag = EditorStateSerializer.computeLayoutDiagnostics(
+          _editor.currentState,
+        );
+        final overlapCount = (liveDiag['overlappingCount'] as int?) ?? 0;
+        final didMultiMoveResize = results
+                .where(
+                  (r) =>
+                      r.success &&
+                      (r.toolName == 'move' || r.toolName == 'resize'),
+                )
+                .length >=
+            2;
+        final isFullOrPolishMode =
+            didFullLayout || isReferenceMode || didMultiMoveResize || overlapCount > 0;
+        final maxChecksForMode =
+            isReferenceMode ? 3 : (isFullOrPolishMode ? 2 : 1);
 
         if ((didFullLayout || didTargetedVisual) &&
             config.allowImagePreview &&
@@ -670,11 +684,14 @@ class AgentController extends StateNotifier<AgentState> {
           );
           if (afterB64 != null && afterB64.isNotEmpty) {
             visualSelfChecks++;
+            final overlapNote = overlapCount > 0
+                ? ' ⚠️ COLLISION ALERT: $overlapCount overlapping pair(s) still exist: ${jsonEncode(liveDiag['overlappingPairs'])}. Separate/resize them cleanly BEFORE replying!'
+                : ' Layout collision check: CLEAN (0 overlaps).';
             final checkCaption = isReferenceMode
-                ? '[UPDATED CANVAS AFTER YOUR EDITS — Reference Match Check #$visualSelfChecks: Compare your rendered canvas side-by-side against the Reference Design Image! Check: (1) background texture/color match, (2) exact photo count, positions, tilts & frame borders, (3) exact verbatim phrases & matching font style/color/size, (4) missing stickers/tape/florals/ornaments (fetch via search_picsart/search_pinterest or create via create_custom_sticker/generate_ai_image!). Fix ANY mismatch before finishing.]'
-                : isFullMode
-                    ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Self-Check #$visualSelfChecks: Inspect your full rendered design critically! Verify ZERO overlapping photos, ZERO text over faces, clean margins, and balanced framing. Fix any defect before replying.]'
-                    : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT: Verify ONLY that the specific edit the user asked for succeeded cleanly (visible, readable, not clipped). STRICTLY DO NOT move, recolor, delete, clear, or rebuild any other existing layers that the user did not ask to change! If the requested edit looks right, reply concisely right now.]';
+                ? '[UPDATED CANVAS AFTER YOUR EDITS — Reference Match Check #$visualSelfChecks: Compare side-by-side against the Reference Design Image! Check background texture/color, exact photo slots/tilts/frames, verbatim phrases & matching font, and missing stickers/tape/florals.$overlapNote Fix ANY mismatch before finishing.]'
+                : isFullOrPolishMode
+                    ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Polish Check #$visualSelfChecks: Inspect your rendered canvas honestly!$overlapNote Verify top/bottom quotes are centered (x=0.50) and NOT touching corner stickers, margins are symmetric, and nothing clips off-canvas. Keep all user elements (do not wipe), and fix any remaining overlap or misalignment before replying!]'
+                    : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT:$overlapNote Verify ONLY that the specific edit requested succeeded cleanly without changing unrelated layers. If clean, reply concisely now.]';
             pendingTurnVision = [
               AiVisionImage(
                 base64Jpeg: afterB64,

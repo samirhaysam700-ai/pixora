@@ -9,6 +9,7 @@ import 'package:image/image.dart' as img;
 import 'package:pixora/features/ai_agent/agent/agent_controller.dart';
 import 'package:pixora/features/ai_agent/models/ai_models.dart';
 import 'package:pixora/features/ai_agent/providers/ai_provider.dart';
+import 'package:pixora/features/ai_agent/tools/editor_state_serializer.dart';
 import 'package:pixora/features/ai_agent/tools/tool_registry.dart';
 import 'package:pixora/features/editor/providers/editor_provider.dart';
 
@@ -739,6 +740,48 @@ void main() {
           fonts.any((f) => (f as Map)['fontFamily'] == 'Aref Ruqaa'),
           isTrue,
         );
+      },
+    );
+
+    test(
+      'computeLayoutDiagnostics accurately detects overlapping layers and clears when separated',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'CollisionTest', width: 1080, height: 1520);
+
+        final banner = editor.addTextLayer(text: 'عيناها سبحان من خلقها جميلاً');
+        editor.updateLayer(
+          banner.id,
+          (l) => l.copyWith(x: 0.5, y: 0.90, width: 320, height: 60),
+          commit: true,
+        );
+        final heart = editor.addTextLayer(text: '❤️');
+        editor.updateLayer(
+          heart.id,
+          (l) => l.copyWith(x: 0.90, y: 0.90, width: 45, height: 45),
+          commit: true,
+        );
+
+        final before = EditorStateSerializer.computeLayoutDiagnostics(
+          container.read(editorProvider),
+        );
+        expect(before['status'], 'ISSUES_FOUND');
+        expect(before['overlappingCount'], greaterThan(0));
+
+        // Shrink banner cleanly so it no longer collides with the corner heart
+        editor.updateLayer(
+          banner.id,
+          (l) => l.copyWith(width: 210),
+          commit: true,
+        );
+        final after = EditorStateSerializer.computeLayoutDiagnostics(
+          container.read(editorProvider),
+        );
+        expect(after['status'], 'CLEAN');
+        expect(after['overlappingCount'], 0);
       },
     );
   });
