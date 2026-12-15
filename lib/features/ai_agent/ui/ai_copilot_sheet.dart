@@ -91,9 +91,9 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_scrollCtrl.hasClients) {
+      if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
+          0.0,
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
         );
@@ -655,24 +655,31 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                               hasApiKey: settings.hasApiKey,
                               isOAuthBusy: settings.isOAuthInProgress,
                             )
-                          : ListView.builder(
-                              controller: _scrollCtrl,
-                              padding:
-                                  const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                              itemCount: agent.messages.length +
-                                  (agent.isRunning ? 1 : 0),
-                              itemBuilder: (_, idx) {
-                                if (idx == agent.messages.length) {
-                                  return _buildStreamingBubble(
-                                    agent.streamingText,
-                                    isAr,
-                                    isDark,
-                                  );
-                                }
-                                return _buildMessageItem(
-                                  agent.messages[idx],
-                                  isAr,
-                                  isDark,
+                          : Builder(
+                              builder: (_) {
+                                final totalItems = agent.messages.length +
+                                    (agent.isRunning ? 1 : 0);
+                                return ListView.builder(
+                                  controller: _scrollCtrl,
+                                  reverse: true,
+                                  padding:
+                                      const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                                  itemCount: totalItems,
+                                  itemBuilder: (_, idx) {
+                                    final logicalIdx = totalItems - 1 - idx;
+                                    if (logicalIdx == agent.messages.length) {
+                                      return _buildStreamingBubble(
+                                        agent.streamingText,
+                                        isAr,
+                                        isDark,
+                                      );
+                                    }
+                                    return _buildMessageItem(
+                                      agent.messages[logicalIdx],
+                                      isAr,
+                                      isDark,
+                                    );
+                                  },
                                 );
                               },
                             ),
