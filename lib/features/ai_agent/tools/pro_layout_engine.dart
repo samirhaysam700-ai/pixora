@@ -340,7 +340,7 @@ class ProLayoutEngine {
       final cardIdx = layers.indexWhere((l) => l.id == card.id);
       final photoIdx = layers.indexWhere((l) => l.id == layerId);
       if (cardIdx >= 0 && photoIdx >= 0 && photoIdx < cardIdx) {
-        editor.reorderLayer(photoIdx, cardIdx);
+        editor.reorderLayers(photoIdx, cardIdx);
       }
       return;
     }

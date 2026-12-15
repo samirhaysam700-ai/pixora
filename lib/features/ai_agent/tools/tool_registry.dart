@@ -3115,7 +3115,7 @@ class ToolRegistry {
           final cw = (args['canvasWidth'] as num?)?.toInt();
           final ch = (args['canvasHeight'] as num?)?.toInt();
           if (cw != null && ch != null) {
-            ctx.editor.setCanvasSize(cw, ch);
+            ctx.editor.resizeCanvas(cw, ch);
           }
 
           // 2. Clean existing layers
