@@ -10,6 +10,7 @@ import '../../core/services/app_update_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_helper.dart';
+import '../../shared/widgets/canvas_size_preview_box.dart';
 import '../../shared/widgets/update_notice_widgets.dart';
 import '../auth/widgets/account_cloud_widgets.dart';
 import '../collage/widgets/size_and_collage_sheet.dart';
@@ -217,6 +218,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.handyman_rounded,
         const [Color(0xFF6D28D9), Color(0xFFEC4899)],
         widget.onOpenToolsTab,
+        null,
       ),
       (
         s.isAr ? 'مستند A4' : 'A4 Doc',
@@ -224,6 +226,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.description_outlined,
         const [Color(0xFF6D28D9), Color(0xFF9333EA)],
         () => _openPresetCanvas(CanvasPresets.all[0], s.isAr),
+        (CanvasPresets.all[0].width, CanvasPresets.all[0].height),
       ),
       (
         s.collage,
@@ -231,6 +234,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.grid_view_rounded,
         const [Color(0xFF9333EA), Color(0xFFC026D3)],
         () => _openSizeSheet(collageMode: true),
+        null,
       ),
       (
         s.editPhoto,
@@ -238,6 +242,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.photo_library_outlined,
         const [Color(0xFF7C3AED), Color(0xFFEC4899)],
         _pickAndEditPhoto,
+        null,
       ),
       (
         s.blankCanvas,
@@ -245,6 +250,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.aspect_ratio_rounded,
         const [Color(0xFF5B21B6), Color(0xFF7C3AED)],
         () => _openSizeSheet(collageMode: false),
+        null,
       ),
       (
         s.isAr ? 'منشور IG' : 'IG Post',
@@ -252,6 +258,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.photo_camera_outlined,
         const [Color(0xFFF58529), Color(0xFFDD2A7B)],
         () => _openPresetCanvas(CanvasPresets.all[1], s.isAr),
+        (CanvasPresets.all[1].width, CanvasPresets.all[1].height),
       ),
       (
         s.isAr ? 'ستوري' : 'Story',
@@ -259,6 +266,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.amp_stories_rounded,
         const [Color(0xFFE11D48), Color(0xFF9333EA)],
         () => _openPresetCanvas(CanvasPresets.all[3], s.isAr),
+        (CanvasPresets.all[3].width, CanvasPresets.all[3].height),
       ),
       (
         s.isAr ? 'صورة 10×15' : '10×15 cm',
@@ -266,6 +274,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.photo_size_select_actual_outlined,
         const [Color(0xFF10B981), Color(0xFF059669)],
         () => _openPresetCanvas(CanvasPresets.all[4], s.isAr),
+        (CanvasPresets.all[4].width, CanvasPresets.all[4].height),
       ),
       (
         s.isAr ? 'مربع 5×5' : '5×5 cm',
@@ -273,6 +282,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.crop_square_rounded,
         const [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
         () => _openPresetCanvas(CanvasPresets.all[5], s.isAr),
+        (CanvasPresets.all[5].width, CanvasPresets.all[5].height),
       ),
       (
         s.isAr ? 'ورق A5' : 'A5 Flyer',
@@ -280,6 +290,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.article_outlined,
         const [Color(0xFFA855F7), Color(0xFF7C3AED)],
         () => _openPresetCanvas(CanvasPresets.all[6], s.isAr),
+        (CanvasPresets.all[6].width, CanvasPresets.all[6].height),
       ),
       (
         s.isAr ? 'بوستر A3' : 'A3 Poster',
@@ -287,6 +298,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.crop_portrait_rounded,
         const [Color(0xFFF97316), Color(0xFFE11D48)],
         () => _openPresetCanvas(CanvasPresets.all[7], s.isAr),
+        (CanvasPresets.all[7].width, CanvasPresets.all[7].height),
       ),
       (
         s.isAr ? 'يوتيوب HD' : 'YouTube',
@@ -294,6 +306,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.play_circle_outline_rounded,
         const [Color(0xFFDC2626), Color(0xFFF97316)],
         () => _openPresetCanvas(CanvasPresets.all[9], s.isAr),
+        (CanvasPresets.all[9].width, CanvasPresets.all[9].height),
       ),
       (
         s.isAr ? 'كارت 9×5' : 'Card 9×5',
@@ -301,6 +314,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         Icons.badge_outlined,
         const [Color(0xFF7E22CE), Color(0xFFA855F7)],
         () => _openPresetCanvas(CanvasPresets.all[10], s.isAr),
+        (CanvasPresets.all[10].width, CanvasPresets.all[10].height),
       ),
     ];
 
@@ -813,7 +827,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                 ),
                               ],
                             ),
-                            child: Icon(tile.$3, color: Colors.white, size: 28),
+                            child: tile.$6 != null
+                                ? CanvasSizeMiniPreview(
+                                    widthPx: tile.$6!.$1,
+                                    heightPx: tile.$6!.$2,
+                                    boxSize: 42,
+                                    active: true,
+                                    isDark: isDark,
+                                  )
+                                : Icon(tile.$3, color: Colors.white, size: 28),
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -894,13 +916,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         child: Row(
           children: [
             Container(
-              width: 42,
-              height: 42,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
-                color: AppColors.primaryViolet.withValues(alpha: isDark ? 0.22 : 0.10),
-                borderRadius: BorderRadius.circular(12),
+                color: AppColors.primaryViolet.withValues(alpha: isDark ? 0.20 : 0.08),
+                borderRadius: BorderRadius.circular(13),
               ),
-              child: Icon(preset.icon, color: AppColors.primaryViolet, size: 21),
+              child: CanvasSizeMiniPreview(
+                widthPx: preset.width,
+                heightPx: preset.height,
+                boxSize: 44,
+                isDark: isDark,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

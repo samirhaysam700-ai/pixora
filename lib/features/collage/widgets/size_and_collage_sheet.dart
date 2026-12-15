@@ -5,6 +5,7 @@ import '../../../core/constants/canvas_presets.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../shared/widgets/canvas_size_preview_box.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../editor/providers/editor_provider.dart';
 import '../../editor/screens/editor_screen.dart';
@@ -183,12 +184,23 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
               ),
               const SizedBox(height: 12),
 
+              // Live proportional artboard preview (morphs smoothly as you pick presets or type!)
+              CanvasSizeLivePreviewCard(
+                widthPx: _widthPx,
+                heightPx: _heightPx,
+                isAr: s.isAr,
+                isDark: isDark,
+                useCm: _useCm,
+              ),
+              const SizedBox(height: 12),
+
               Row(
                 children: [
                   Expanded(
                     child: TextField(
                       controller: _wCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(_readFields),
                       decoration: InputDecoration(
                         labelText: '${s.width} (${_useCm ? (s.isAr ? 'سم' : 'cm') : 'px'})',
                         filled: true,
@@ -216,6 +228,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                     child: TextField(
                       controller: _hCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(_readFields),
                       decoration: InputDecoration(
                         labelText: '${s.height} (${_useCm ? (s.isAr ? 'سم' : 'cm') : 'px'})',
                         filled: true,
@@ -232,7 +245,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
               const SizedBox(height: 12),
 
               SizedBox(
-                height: 48,
+                height: 76,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: presets.length,
@@ -249,11 +262,11 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                         _syncFields();
                       },
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                         decoration: BoxDecoration(
                           gradient: active ? AppColors.primaryGradient : null,
                           color: active ? null : AppColors.chipFill(isDark),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(14),
                           border: Border.all(
                             color: active
                                 ? AppColors.primaryViolet
@@ -263,11 +276,19 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
+                            CanvasSizeMiniPreview(
+                              widthPx: p.$2,
+                              heightPx: p.$3,
+                              boxSize: 28,
+                              active: active,
+                              isDark: isDark,
+                            ),
+                            const SizedBox(height: 3),
                             Text(
                               p.$1,
                               textDirection: TextDirection.ltr,
                               style: TextStyle(
-                                fontSize: 11.5,
+                                fontSize: 10.8,
                                 fontWeight: FontWeight.w800,
                                 color: active ? Colors.white : AppColors.textPrimary(isDark),
                               ),
@@ -278,7 +299,7 @@ class _SizeAndCollageSheetState extends ConsumerState<SizeAndCollageSheet> {
                                   : '${p.$2}×${p.$3} px',
                               textDirection: TextDirection.ltr,
                               style: TextStyle(
-                                fontSize: 9.5,
+                                fontSize: 9,
                                 color: active ? Colors.white70 : AppColors.textMuted(isDark),
                               ),
                             ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/canvas_presets.dart';
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/canvas_size_preview_box.dart';
 import '../../providers/editor_provider.dart';
 
 class CanvasSizePanel extends ConsumerStatefulWidget {
@@ -183,7 +184,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
         const SizedBox(height: 10),
 
         SizedBox(
-          height: 48,
+          height: 68,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: presets.length,
@@ -197,7 +198,7 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                   _syncControllers(p.$2, p.$3);
                 },
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     gradient: active ? AppColors.primaryGradient : null,
                     color: active ? null : fieldFill,
@@ -208,27 +209,41 @@ class _CanvasSizePanelState extends ConsumerState<CanvasSizePanel> {
                           : AppColors.borderSubtle(isDark),
                     ),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        p.$1,
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          color: active ? Colors.white : textColor,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 11.5,
-                        ),
+                      CanvasSizeMiniPreview(
+                        widthPx: p.$2,
+                        heightPx: p.$3,
+                        boxSize: 34,
+                        active: active,
+                        isDark: isDark,
                       ),
-                      Text(
-                        _useCm
-                            ? CanvasPresets.formatCm(p.$2, p.$3, s.isAr)
-                            : '${p.$2}×${p.$3} px',
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          color: active ? Colors.white70 : mutedColor,
-                          fontSize: 9.5,
-                        ),
+                      const SizedBox(width: 7),
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            p.$1,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              color: active ? Colors.white : textColor,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11.2,
+                            ),
+                          ),
+                          Text(
+                            _useCm
+                                ? CanvasPresets.formatCm(p.$2, p.$3, s.isAr)
+                                : '${p.$2}×${p.$3} px',
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              color: active ? Colors.white70 : mutedColor,
+                              fontSize: 9.3,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
