@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:pixora/features/ai_agent/agent/agent_controller.dart';
 import 'package:pixora/features/ai_agent/models/ai_models.dart';
 import 'package:pixora/features/ai_agent/providers/ai_provider.dart';
@@ -51,6 +55,31 @@ class FakeAiProvider implements AiProvider {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tempDir;
+
+  setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('pixora_agent_test_');
+    const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathProviderChannel, (call) async {
+      return tempDir.path;
+    });
+    Hive.init(tempDir.path);
+    await Hive.openBox('pixora_settings');
+    await Hive.openBox<String>('pixora_projects');
+  });
+
+  tearDownAll(() async {
+    await Hive.close();
+    try {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    } catch (_) {}
+  });
+
   group('AgentController with FakeAiProvider', () {
     test(
       'executes multi-step plan, updates canvas, and reverts ALL edits with ONE undo()',
