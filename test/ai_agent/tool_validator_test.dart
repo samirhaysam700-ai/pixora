@@ -160,6 +160,47 @@ void main() {
       expect(res.error, isNull);
     });
 
+    test('validates creative studio tools (attachments, Picsart, Pinterest, custom sticker)', () {
+      expect(
+        ToolValidator.validate(
+          spec: registry.find('place_attached_image')!.spec,
+          args: {'attachmentId': 'att_1', 'x': 0.5, 'y': 0.5, 'width': 0.6},
+          editorState: baseState,
+        ).isValid,
+        isTrue,
+      );
+      expect(
+        ToolValidator.validate(
+          spec: registry.find('search_picsart')!.spec,
+          args: {'query': 'عبارات عربية', 'limit': 6},
+          editorState: baseState,
+        ).isValid,
+        isTrue,
+      );
+      expect(
+        ToolValidator.validate(
+          spec: registry.find('search_pinterest')!.spec,
+          args: {'query': 'luxury gold background'},
+          editorState: baseState,
+        ).isValid,
+        isTrue,
+      );
+      expect(
+        ToolValidator.validate(
+          spec: registry.find('create_custom_sticker')!.spec,
+          args: {
+            'name': 'Sale Badge',
+            'elements': [
+              {'type': 'burst', 'fillColor': '#FFD700'},
+              {'type': 'text', 'text': '50%', 'fillColor': '#000000'},
+            ],
+          },
+          editorState: baseState,
+        ).isValid,
+        isTrue,
+      );
+    });
+
     test('parseHexColor handles 3, 6, and 8 digit hex strings', () {
       expect(ToolValidator.parseHexColor('#FFF'), 0xFFFFFFFF);
       expect(ToolValidator.parseHexColor('#FFD700'), 0xFFFFD700);

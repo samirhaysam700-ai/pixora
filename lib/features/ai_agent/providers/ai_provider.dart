@@ -19,17 +19,29 @@ class AiToolSpec {
   });
 }
 
+/// Vision image passed alongside a user message (canvas preview, reference design, or user asset).
+class AiVisionImage {
+  final String base64Jpeg;
+  final String caption;
+
+  const AiVisionImage({
+    required this.base64Jpeg,
+    this.caption = '',
+  });
+}
+
 /// Abstract Bring-Your-Own-Model provider interface with streaming SSE chat.
 abstract class AiProvider {
   String get id;
 
   /// Streams assistant text deltas and tool calls for the given conversation.
-  /// If [imageBase64Jpeg] is provided, attaches it to the most recent user turn.
+  /// If [visionImages] or [imageBase64Jpeg] are provided, attaches them to the most recent user turn.
   Stream<AiStreamChunk> chat({
     required List<AiChatMessage> messages,
     required List<AiToolSpec> tools,
     String? systemPrompt,
     String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
     CancelToken? cancelToken,
   });
 

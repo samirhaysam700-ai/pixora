@@ -28,6 +28,7 @@ class FakeAiProvider implements AiProvider {
     required List<AiToolSpec> tools,
     String? systemPrompt,
     String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
     CancelToken? cancelToken,
   }) async* {
     receivedHistories.add(List<AiChatMessage>.from(messages));
@@ -64,6 +65,7 @@ class _RateLimitAiProvider implements AiProvider {
     required List<AiToolSpec> tools,
     String? systemPrompt,
     String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
     CancelToken? cancelToken,
   }) async* {
     throw const AiProviderException(
@@ -171,6 +173,7 @@ void main() {
               allowImagePreview: false,
               confirmDestructive: true,
             ),
+            apiKey: '',
           ),
         );
         addTearDown(agent.dispose);
@@ -255,6 +258,7 @@ void main() {
         providerBuilder: () async => (
           provider: fakeProvider,
           config: const AiProviderConfig(allowImagePreview: false),
+          apiKey: '',
         ),
       );
       addTearDown(agent.dispose);
@@ -309,6 +313,7 @@ void main() {
             allowImagePreview: false,
             confirmDestructive: true,
           ),
+          apiKey: '',
         ),
       );
       addTearDown(agent.dispose);
@@ -368,6 +373,7 @@ void main() {
             allowImagePreview: false,
             maxSteps: 3,
           ),
+          apiKey: '',
         ),
       );
       addTearDown(agent.dispose);
@@ -410,6 +416,7 @@ void main() {
             modelName: 'google/gemma-4-31b-it:free',
             allowImagePreview: false,
           ),
+          apiKey: '',
         ),
         fallbackProviderBuilder: (fallbackConfig) async {
           fallbackModelsTried.add(fallbackConfig.modelName);
@@ -428,6 +435,77 @@ void main() {
         agent.state.messages.last.content,
         contains('fallback free model'),
       );
+    });
+
+    test('places user-attached photo on canvas via place_attached_image', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final editor = container.read(editorProvider.notifier);
+      editor.startBlank(width: 1080, height: 1080);
+
+      // Create a tiny real file in tempDir representing a user-attached photo
+      final dummyPhoto = File('${tempDir.path}/user_photo_test.png');
+      await dummyPhoto.writeAsBytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+      final fakeProvider = FakeAiProvider([
+        [
+          const AiStreamChunk(
+            toolCalls: [
+              AiToolCall(
+                id: 'place_1',
+                name: 'place_attached_image',
+                arguments: {
+                  'attachmentId': 'att_1',
+                  'name': 'User Product',
+                  'x': 0.5,
+                  'y': 0.55,
+                  'width': 0.6,
+                  'cornerRadius': 24.0,
+                },
+              ),
+            ],
+            isDone: true,
+          ),
+        ],
+        [
+          const AiStreamChunk(
+            textDelta: 'Placed your attached photo into the design!',
+            isDone: true,
+          ),
+        ],
+      ]);
+
+      final agent = AgentController(
+        editor: editor,
+        registry: ToolRegistry(),
+        persistHistory: false,
+        stepVisualDelay: Duration.zero,
+        providerBuilder: () async => (
+          provider: fakeProvider,
+          config: const AiProviderConfig(allowImagePreview: false),
+          apiKey: '',
+        ),
+      );
+      addTearDown(agent.dispose);
+
+      await agent.sendMessage(
+        'Place my product photo in the center',
+        attachments: [
+          AiChatAttachment(
+            id: 'att_1',
+            localPath: dummyPhoto.path,
+            role: AiAttachmentRole.asset,
+            label: 'Product',
+          ),
+        ],
+      );
+
+      final layers = container.read(editorProvider).layers;
+      expect(layers.length, 1);
+      expect(layers.first.name, 'User Product');
+      expect(layers.first.imagePath, dummyPhoto.path);
+      expect(layers.first.cornerRadius, 24.0);
     });
   });
 }

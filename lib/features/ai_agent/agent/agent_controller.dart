@@ -14,6 +14,7 @@ import '../providers/ai_model_catalog_service.dart';
 import '../providers/ai_provider.dart';
 import '../providers/ai_provider_factory.dart';
 import '../settings/ai_settings_provider.dart';
+import '../tools/ai_creative_studio_service.dart';
 import '../tools/editor_state_serializer.dart';
 import '../tools/tool_registry.dart';
 import 'ai_system_prompt.dart';
@@ -92,7 +93,7 @@ class AgentState {
   }
 }
 
-typedef ProviderBuilder = Future<({AiProvider provider, AiProviderConfig config})>
+typedef ProviderBuilder = Future<({AiProvider provider, AiProviderConfig config, String apiKey})>
     Function();
 
 typedef FallbackProviderBuilder = Future<AiProvider?> Function(
@@ -289,16 +290,18 @@ class AgentController extends StateNotifier<AgentState> {
     return (steps: steps, cleanedText: cleaned);
   }
 
-  /// Executes a complete user prompt through the autonomous tool-calling loop.
+  /// Executes a complete user prompt (plus optional reference/asset image attachments)
+  /// through the autonomous tool-calling loop.
   Future<void> sendMessage(
     String userText, {
+    List<AiChatAttachment> attachments = const [],
     GlobalKey? canvasBoundaryKey,
     EditorToolHooks hooks = const EditorToolHooks(),
     bool isAr = false,
     DestructiveConfirmCallback? confirmOverride,
   }) async {
     final trimmed = userText.trim();
-    if (trimmed.isEmpty || state.isRunning) return;
+    if ((trimmed.isEmpty && attachments.isEmpty) || state.isRunning) return;
 
     final pid = _editor.currentState.projectId;
     if (pid != state.projectId) {
@@ -310,10 +313,12 @@ class AgentController extends StateNotifier<AgentState> {
 
     AiProvider provider;
     AiProviderConfig config;
+    String apiKey;
     try {
       final built = await _providerBuilder();
       provider = built.provider;
       config = built.config;
+      apiKey = built.apiKey;
     } on AiProviderException catch (e) {
       state = state.copyWith(
         lastErrorKind: e.kind,
@@ -322,7 +327,8 @@ class AgentController extends StateNotifier<AgentState> {
       return;
     }
 
-    // Capture downscaled preview (max 1024px) off-main-thread if permitted
+    // Build vision images: current canvas preview (if permitted) + all newly attached images
+    final visionImages = <AiVisionImage>[];
     String? previewB64;
     if (config.allowImagePreview && canvasBoundaryKey != null) {
       previewB64 = await EditorStateSerializer.captureCanvasPreviewBase64(
@@ -330,16 +336,41 @@ class AgentController extends StateNotifier<AgentState> {
         maxDim: 1024,
       );
     }
+    for (final att in attachments) {
+      final b64 = await AiCreativeStudioService.encodeImageForVision(
+        att.localPath,
+        maxDim: 1024,
+      );
+      if (b64 != null && b64.isNotEmpty) {
+        final caption = att.role == AiAttachmentRole.reference
+            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): Study its exact layout, colors, typography & ornaments — recreate this style on the canvas!]'
+            : '[User Asset Photo (${att.id}, ${att.width}x${att.height}): Place this photo into the design using place_attached_image(attachmentId: "${att.id}", ...)]';
+        visionImages.add(AiVisionImage(base64Jpeg: b64, caption: caption));
+      }
+    }
+
+    final effectiveText = trimmed.isNotEmpty
+        ? trimmed
+        : (isAr
+            ? 'استخدم الصور المرفقة لتصميم عمل احترافي.'
+            : 'Use the attached images to create a professional design.');
 
     final userMsg = AiChatMessage(
       id: const Uuid().v4(),
       role: AiMessageRole.user,
-      content: trimmed,
+      content: effectiveText,
       timestamp: DateTime.now(),
-      hasAttachedImage: previewB64 != null,
+      attachments: attachments,
+      hasAttachedImage: previewB64 != null || visionImages.isNotEmpty,
     );
 
     final runMessages = [...state.messages, userMsg];
+
+    // Collect every attachment from the conversation so follow-up messages can reuse earlier photos too!
+    final allSessionAttachments = <AiChatAttachment>[
+      for (final m in runMessages) ...m.attachments,
+    ];
+
     state = state.copyWith(
       messages: runMessages,
       isRunning: true,
@@ -357,6 +388,9 @@ class AgentController extends StateNotifier<AgentState> {
       editor: _editor,
       hooks: hooks,
       isAr: isAr,
+      attachments: allSessionAttachments,
+      providerConfig: config,
+      providerApiKey: apiKey,
     );
 
     bool anyMutation = false;
@@ -376,7 +410,9 @@ class AgentController extends StateNotifier<AgentState> {
         final systemPrompt = AiSystemPrompt.build(
           editorStateJson: stateJson,
           isAr: isAr,
-          hasImageAttached: step == 1 && previewB64 != null,
+          hasImageAttached:
+              step == 1 && (previewB64 != null || visionImages.isNotEmpty),
+          sessionAttachments: allSessionAttachments,
         );
 
         final turnResult = await _streamTurnWithFreeFallback(
@@ -386,6 +422,7 @@ class AgentController extends StateNotifier<AgentState> {
           tools: _registry.specs,
           systemPrompt: systemPrompt,
           imageBase64Jpeg: step == 1 ? previewB64 : null,
+          visionImages: step == 1 ? visionImages : const [],
         );
         provider = turnResult.provider;
         config = turnResult.config;
@@ -526,6 +563,9 @@ class AgentController extends StateNotifier<AgentState> {
           if (res.success &&
               tc.name != 'list_layers' &&
               tc.name != 'list_filters' &&
+              tc.name != 'search_pinterest' &&
+              tc.name != 'search_picsart' &&
+              tc.name != 'search_pixabay' &&
               tc.name != 'open_screen' &&
               tc.name != 'open_tool_panel') {
             anyMutation = true;
@@ -659,6 +699,7 @@ class AgentController extends StateNotifier<AgentState> {
     required List<AiToolSpec> tools,
     required String systemPrompt,
     required String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
   }) async {
     try {
       final turn = await _streamTurnWithRetry(
@@ -667,6 +708,7 @@ class AgentController extends StateNotifier<AgentState> {
         tools: tools,
         systemPrompt: systemPrompt,
         imageBase64Jpeg: imageBase64Jpeg,
+        visionImages: visionImages,
       );
       return (turn: turn, provider: provider, config: config);
     } on AiProviderException catch (firstError) {
@@ -699,6 +741,7 @@ class AgentController extends StateNotifier<AgentState> {
             tools: tools,
             systemPrompt: systemPrompt,
             imageBase64Jpeg: imageBase64Jpeg,
+            visionImages: visionImages,
           );
           return (
             turn: turn,
@@ -724,6 +767,7 @@ class AgentController extends StateNotifier<AgentState> {
     required List<AiToolSpec> tools,
     required String systemPrompt,
     required String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
   }) async {
     int attempt = 0;
     while (true) {
@@ -735,6 +779,7 @@ class AgentController extends StateNotifier<AgentState> {
           tools: tools,
           systemPrompt: systemPrompt,
           imageBase64Jpeg: imageBase64Jpeg,
+          visionImages: visionImages,
           cancelToken: _cancelToken,
         )) {
           if (_stoppedByUser || !mounted) {
@@ -804,7 +849,7 @@ final agentControllerProvider =
         config: config,
         apiKey: apiKey,
       );
-      return (provider: provider, config: config);
+      return (provider: provider, config: config, apiKey: apiKey);
     },
     fallbackProviderBuilder: (fallbackConfig) async {
       final settingsNotifier = ref.read(aiSettingsProvider.notifier);

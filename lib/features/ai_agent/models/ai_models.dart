@@ -43,6 +43,31 @@ enum AiErrorKind {
   serverError,
 }
 
+/// Role of a user-attached image inside an AI Copilot chat message.
+@JsonEnum()
+enum AiAttachmentRole {
+  /// Photo or asset to insert directly into the user's design.
+  asset,
+
+  /// Reference design image whose layout, colors, and style the AI should recreate.
+  reference,
+}
+
+@freezed
+class AiChatAttachment with _$AiChatAttachment {
+  const factory AiChatAttachment({
+    required String id,
+    required String localPath,
+    @Default(AiAttachmentRole.asset) AiAttachmentRole role,
+    @Default('') String label,
+    @Default(0) int width,
+    @Default(0) int height,
+  }) = _AiChatAttachment;
+
+  factory AiChatAttachment.fromJson(Map<String, dynamic> json) =>
+      _$AiChatAttachmentFromJson(json);
+}
+
 /// Non-secret user configuration stored in local Hive settings.
 /// API keys are NEVER stored here — they live exclusively in FlutterSecureStorage.
 @freezed
@@ -115,6 +140,7 @@ class AiChatMessage with _$AiChatMessage {
     @Default(<AiToolCall>[]) List<AiToolCall> toolCalls,
     @Default(<AiToolResult>[]) List<AiToolResult> toolResults,
     @Default(<AiPlanStep>[]) List<AiPlanStep> planSteps,
+    @Default(<AiChatAttachment>[]) List<AiChatAttachment> attachments,
     @Default(false) bool hasAttachedImage,
     @Default(false) bool isError,
     @Default(AiErrorKind.none) AiErrorKind errorKind,

@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/l10n/app_strings.dart';
@@ -13,6 +14,7 @@ import '../agent/agent_controller.dart';
 import '../models/ai_models.dart';
 import '../settings/ai_settings_provider.dart';
 import '../settings/ai_settings_screen.dart';
+import '../tools/ai_creative_studio_service.dart';
 import '../tools/tool_registry.dart';
 import 'ai_model_picker_sheet.dart';
 
@@ -53,6 +55,11 @@ class AiCopilotSheet extends ConsumerStatefulWidget {
 class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
+  final ImagePicker _picker = ImagePicker();
+
+  final List<AiChatAttachment> _pendingAttachments = [];
+  bool _isPreparingAttachments = false;
+  int _attCounter = 0;
 
   SpeechToText? _speech;
   bool _isListening = false;
@@ -141,17 +148,172 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     );
   }
 
+  Future<void> _showAttachMenu(bool isAr, bool isDark) async {
+    final choice = await showModalBottomSheet<AiAttachmentRole>(
+      context: context,
+      backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.borderSubtle(isDark),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isAr ? 'إرفاق صور للمساعد الذكي' : 'Attach Images for AI Copilot',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.textPrimary(isDark),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                leading: Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryViolet.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.photo_library_rounded,
+                    color: AppColors.primaryViolet,
+                  ),
+                ),
+                title: Text(
+                  isAr ? 'صور للاستخدام داخل التصميم 🖼️' : 'Photos to Place in Design 🖼️',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                ),
+                subtitle: Text(
+                  isAr
+                      ? 'اختر صورة أو أكثر ليضعها المساعد داخل التصميم أو يفرّغ خلفيتها'
+                      : 'Pick one or more photos for AI to place, frame, or cut out on canvas',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onTap: () => Navigator.of(ctx).pop(AiAttachmentRole.asset),
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                leading: Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryPink.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.auto_awesome_mosaic_rounded,
+                    color: AppColors.primaryPink,
+                  ),
+                ),
+                title: Text(
+                  isAr ? 'تصميم مرجعي للمحاكاة 🎨 (عايز زيه)' : 'Reference Design to Recreate 🎨',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                ),
+                subtitle: Text(
+                  isAr
+                      ? 'ارفع صورة تصميم يعجبك ليحاكي المساعد شكله وألوانه وترتيبه مع صورك'
+                      : 'Upload a design inspiration for AI to recreate its layout, colors & typography',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onTap: () => Navigator.of(ctx).pop(AiAttachmentRole.reference),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    await _pickImagesWithRole(choice, isAr: isAr);
+  }
+
+  Future<void> _pickImagesWithRole(
+    AiAttachmentRole role, {
+    required bool isAr,
+  }) async {
+    try {
+      final List<XFile> picked;
+      if (role == AiAttachmentRole.reference) {
+        final one = await _picker.pickImage(source: ImageSource.gallery);
+        picked = one != null ? [one] : const [];
+      } else {
+        picked = await _picker.pickMultiImage();
+      }
+      if (picked.isEmpty || !mounted) return;
+
+      setState(() => _isPreparingAttachments = true);
+      final existingCount = ref
+          .read(agentControllerProvider)
+          .messages
+          .fold<int>(0, (acc, m) => acc + m.attachments.length);
+
+      for (final xf in picked) {
+        if (_pendingAttachments.length >= 6) break;
+        _attCounter++;
+        final nextIdx = existingCount + _attCounter;
+        final att = await AiCreativeStudioService.prepareAttachment(
+          sourcePath: xf.path,
+          id: 'att_$nextIdx',
+          role: role,
+          label: role == AiAttachmentRole.reference
+              ? (isAr ? 'تصميم مرجعي' : 'Reference Design')
+              : (isAr ? 'صورة $nextIdx' : 'Photo $nextIdx'),
+        );
+        if (mounted) {
+          setState(() => _pendingAttachments.add(att));
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isPreparingAttachments = false);
+    }
+  }
+
+  void _toggleAttachmentRole(int idx, bool isAr) {
+    if (idx < 0 || idx >= _pendingAttachments.length) return;
+    final cur = _pendingAttachments[idx];
+    final nextRole = cur.role == AiAttachmentRole.reference
+        ? AiAttachmentRole.asset
+        : AiAttachmentRole.reference;
+    setState(() {
+      _pendingAttachments[idx] = cur.copyWith(
+        role: nextRole,
+        label: nextRole == AiAttachmentRole.reference
+            ? (isAr ? 'تصميم مرجعي' : 'Reference Design')
+            : (isAr ? 'صورة للتصميم' : 'Design Photo'),
+      );
+    });
+  }
+
   Future<void> _send(String text, {required bool isAr}) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty && _pendingAttachments.isEmpty) return;
     if (_isListening) {
       await _speech?.stop();
       if (mounted) setState(() => _isListening = false);
     }
+    final toSendAttachments = List<AiChatAttachment>.from(_pendingAttachments);
     _inputCtrl.clear();
+    setState(() => _pendingAttachments.clear());
     _scrollToBottom();
     await ref.read(agentControllerProvider.notifier).sendMessage(
           trimmed,
+          attachments: toSendAttachments,
           canvasBoundaryKey: widget.canvasBoundaryKey,
           hooks: widget.hooks,
           isAr: isAr,
@@ -460,11 +622,15 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                             ),
                     ),
 
-                    // Input Bar + Voice + Send/Stop
+                    // Pending Attachments Strip (with 1-tap Reference vs Asset toggle!)
+                    if (_pendingAttachments.isNotEmpty || _isPreparingAttachments)
+                      _buildPendingAttachmentsStrip(isAr, isDark),
+
+                    // Input Bar + Attach + Voice + Send/Stop
                     SafeArea(
                       top: false,
                       child: Container(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
                         decoration: BoxDecoration(
                           color: isDark
                               ? AppColors.darkBackground.withValues(alpha: 0.72)
@@ -476,8 +642,34 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                         ),
                         child: Row(
                           children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: isAr
+                                  ? 'إرفاق صورة أو تصميم مرجعي'
+                                  : 'Attach photo or reference design',
+                              onPressed: agent.isRunning
+                                  ? null
+                                  : () => _showAttachMenu(isAr, isDark),
+                              icon: Container(
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(
+                                  color: _pendingAttachments.isNotEmpty
+                                      ? AppColors.primaryViolet
+                                      : AppColors.chipFill(isDark),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  Icons.add_photo_alternate_rounded,
+                                  size: 19,
+                                  color: _pendingAttachments.isNotEmpty
+                                      ? Colors.white
+                                      : AppColors.primaryViolet,
+                                ),
+                              ),
+                            ),
                             if (_speechSupported)
                               IconButton(
+                                visualDensity: VisualDensity.compact,
                                 tooltip: isAr ? 'إدخال صوتي' : 'Voice input',
                                 onPressed: agent.isRunning
                                     ? null
@@ -590,16 +782,18 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
   }) {
     final chips = isAr
         ? const [
+            ('أضف عبارة عربية وملصقات جميلة من بيكس ارت', Icons.auto_awesome_rounded),
+            ('اصنع لي ملصق خصم ذهبي احترافي', Icons.local_offer_rounded),
             ('حسّن صورتي واجعلها سينمائية', Icons.movie_filter_rounded),
             ('صمّم بوستر عرض خصم احترافي', Icons.campaign_rounded),
             ('أزل خلفية الصورة', Icons.auto_fix_high_rounded),
-            ('اقترح لوحة ألوان متناسقة للتصميم', Icons.palette_outlined),
           ]
         : const [
+            ('Add Arabic calligraphy & stickers from Picsart', Icons.auto_awesome_rounded),
+            ('Create a custom gold promo badge sticker', Icons.local_offer_rounded),
             ('Enhance my photo cinematically', Icons.movie_filter_rounded),
             ('Make a bold poster', Icons.campaign_rounded),
             ('Remove background', Icons.auto_fix_high_rounded),
-            ('Suggest a color palette', Icons.palette_outlined),
           ];
 
     return SingleChildScrollView(
@@ -1075,6 +1269,68 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (msg.attachments.isNotEmpty) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: msg.attachments.map((att) {
+                  final isRef = att.role == AiAttachmentRole.reference;
+                  final exists = File(att.localPath).existsSync();
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Stack(
+                      children: [
+                        if (exists)
+                          Image.file(
+                            File(att.localPath),
+                            width: 68,
+                            height: 68,
+                            fit: BoxFit.cover,
+                          )
+                        else
+                          Container(
+                            width: 68,
+                            height: 68,
+                            color: Colors.black26,
+                            child: const Icon(Icons.image_outlined,
+                                color: Colors.white70),
+                          ),
+                        Positioned(
+                          left: 3,
+                          right: 3,
+                          bottom: 3,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 4, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: (isRef
+                                      ? AppColors.primaryPink
+                                      : Colors.black87)
+                                  .withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              isRef
+                                  ? (isAr ? 'مرجع 🎨' : 'Ref 🎨')
+                                  : att.id,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+              if (msg.content.isNotEmpty) const SizedBox(height: 8),
+            ],
             if (msg.content.isNotEmpty)
               SelectableText(
                 msg.content,
@@ -1090,7 +1346,69 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                 ),
               ),
             if (msg.toolCalls.isNotEmpty) ...[
+              if (msg.attachments.isNotEmpty) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: msg.attachments.map((att) {
+                  final isRef = att.role == AiAttachmentRole.reference;
+                  final exists = File(att.localPath).existsSync();
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Stack(
+                      children: [
+                        if (exists)
+                          Image.file(
+                            File(att.localPath),
+                            width: 68,
+                            height: 68,
+                            fit: BoxFit.cover,
+                          )
+                        else
+                          Container(
+                            width: 68,
+                            height: 68,
+                            color: Colors.black26,
+                            child: const Icon(Icons.image_outlined,
+                                color: Colors.white70),
+                          ),
+                        Positioned(
+                          left: 3,
+                          right: 3,
+                          bottom: 3,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 4, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: (isRef
+                                      ? AppColors.primaryPink
+                                      : Colors.black87)
+                                  .withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              isRef
+                                  ? (isAr ? 'مرجع 🎨' : 'Ref 🎨')
+                                  : att.id,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
               if (msg.content.isNotEmpty) const SizedBox(height: 8),
+            ],
+            if (msg.content.isNotEmpty) const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -1129,6 +1447,138 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildPendingAttachmentsStrip(bool isAr, bool isDark) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+      decoration: BoxDecoration(
+        color: isDark
+            ? AppColors.darkSurface.withValues(alpha: 0.92)
+            : const Color(0xFFFAF8FF),
+        border: Border(
+          top: BorderSide(color: AppColors.borderSubtle(isDark)),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            isAr
+                ? 'اضغط على شارة أي صورة للتبديل بين «صورة للتصميم» و«مرجع للمحاكاة»:'
+                : 'Tap any badge to toggle between "Design Photo" & "Reference Design":',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textMuted(isDark),
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 76,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount:
+                  _pendingAttachments.length + (_isPreparingAttachments ? 1 : 0),
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                if (idx == _pendingAttachments.length) {
+                  return Container(
+                    width: 68,
+                    decoration: BoxDecoration(
+                      color: AppColors.chipFill(isDark),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Center(
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                }
+                final att = _pendingAttachments[idx];
+                final isRef = att.role == AiAttachmentRole.reference;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Stack(
+                        children: [
+                          Image.file(
+                            File(att.localPath),
+                            width: 72,
+                            height: 72,
+                            fit: BoxFit.cover,
+                          ),
+                          Positioned(
+                            left: 2,
+                            right: 2,
+                            bottom: 2,
+                            child: GestureDetector(
+                              onTap: () => _toggleAttachmentRole(idx, isAr),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (isRef
+                                          ? AppColors.primaryPink
+                                          : AppColors.primaryViolet)
+                                      .withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  isRef
+                                      ? (isAr ? 'مرجع 🎨' : 'Ref 🎨')
+                                      : (isAr ? 'صورة 🖼️' : 'Asset 🖼️'),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      top: -5,
+                      right: -5,
+                      child: GestureDetector(
+                        onTap: () => setState(
+                          () => _pendingAttachments.removeAt(idx),
+                        ),
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          decoration: const BoxDecoration(
+                            color: AppColors.danger,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

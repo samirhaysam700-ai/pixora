@@ -15,9 +15,14 @@ import '../../editor/providers/editor_provider.dart';
 import '../../editor/services/background_removal_service.dart';
 import '../../editor/services/export_service.dart';
 import '../../filters/data/filter_presets.dart';
+import '../../pinterest/models/pinterest_pin.dart';
+import '../../pinterest/services/picsart_service.dart';
+import '../../pinterest/services/pinterest_service.dart';
+import '../../pinterest/services/pixabay_service.dart';
 import '../../templates/data/sample_templates.dart';
 import '../models/ai_models.dart';
 import '../providers/ai_provider.dart';
+import 'ai_creative_studio_service.dart';
 import 'editor_state_serializer.dart';
 import 'tool_validator.dart';
 
@@ -47,11 +52,17 @@ class ToolExecutionContext {
   final EditorNotifier editor;
   final EditorToolHooks hooks;
   final bool isAr;
+  final List<AiChatAttachment> attachments;
+  final AiProviderConfig? providerConfig;
+  final String? providerApiKey;
 
   const ToolExecutionContext({
     required this.editor,
     this.hooks = const EditorToolHooks(),
     this.isAr = false,
+    this.attachments = const [],
+    this.providerConfig,
+    this.providerApiKey,
   });
 
   EditorState get state => editor.currentState;
@@ -89,9 +100,87 @@ class RegisteredTool {
 /// the single undo group when running inside an Agent session).
 class ToolRegistry {
   final Map<String, RegisteredTool> _tools = {};
+  final Map<String, ({String source, PinterestPin pin})> _webPinCache = {};
 
   ToolRegistry() {
     _registerAll();
+  }
+
+  /// Helper that optionally strips background, probes aspect ratio, places an image
+  /// file on the canvas, and applies requested position/size/rotation/opacity/corners.
+  Future<EditorLayer> _placeLocalImageFile(
+    ToolExecutionContext ctx, {
+    required String filePath,
+    required String name,
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    double? rotation,
+    double? cornerRadius,
+    double? opacity,
+    bool removeBackground = false,
+  }) async {
+    String finalPath = filePath;
+    if (removeBackground && File(filePath).existsSync()) {
+      try {
+        final norm = await BackgroundRemovalService.loadNormalizedPhoto(filePath);
+        final seg = await BackgroundRemovalService.segmentWithAi(
+          imagePath: norm.normalizedPngPath,
+          mode: 'subject',
+        );
+        final mask = BackgroundRemovalService.resizeMask(
+          seg.mask,
+          seg.width,
+          seg.height,
+          norm.width,
+          norm.height,
+        );
+        final composed = await BackgroundRemovalService.composePreviewImage(
+          sourceRgba: norm.rgba,
+          mask: mask,
+          width: norm.width,
+          height: norm.height,
+          bgMode: CutoutBgMode.transparent,
+        );
+        finalPath = await BackgroundRemovalService.saveFinalCutoutPng(composed);
+        composed.dispose();
+      } catch (_) {
+        // Keep original file if AI cutout fails on headless/desktop test env
+      }
+    }
+
+    final dims = await AiCreativeStudioService.probeDimensions(finalPath);
+    final ar = (dims.width > 0 && dims.height > 0)
+        ? (dims.width / dims.height).clamp(0.15, 6.0)
+        : 1.0;
+
+    final added = ctx.editor.addImageLayer(
+      finalPath,
+      fullResPath: finalPath,
+      pixelW: dims.width,
+      pixelH: dims.height,
+      aspectRatio: ar,
+    );
+
+    ctx.editor.updateLayer(
+      added.id,
+      (l) => l.copyWith(
+        name: name.isNotEmpty ? name : l.name,
+        x: x ?? l.x,
+        y: y ?? l.y,
+        width: width ?? l.width,
+        height: height ?? (width != null ? (width / ar).clamp(0.05, 1.4) : l.height),
+        rotation: rotation != null ? rotation * math.pi / 180.0 : l.rotation,
+        cornerRadius: cornerRadius ?? l.cornerRadius,
+        opacity: opacity ?? l.opacity,
+      ),
+      commit: true,
+    );
+    return ctx.editor.currentState.layers.firstWhere(
+      (l) => l.id == added.id,
+      orElse: () => added,
+    );
   }
 
   List<AiToolSpec> get specs => _tools.values.map((t) => t.spec).toList();
@@ -2003,6 +2092,562 @@ class ToolRegistry {
           ctx.editor.setTool(tool);
           ctx.hooks.onOpenToolPanel?.call(tool);
           return _ok(id, 'open_tool_panel', 'Opened panel "$p".');
+        },
+      ),
+    );
+
+    // ==================== 12. ATTACHED PHOTOS, PINTEREST, PICSART, PIXABAY & AI CREATION ====================
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'place_attached_image',
+          description:
+              'Places a user-attached image from the chat (referenced by attachmentId, e.g. "att_1") directly onto the canvas with exact position, size, rotation, corner radius, and optional AI background removal.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'attachmentId': {
+                'type': 'string',
+                'description': 'Attachment ID from the user message (e.g. "att_1").',
+              },
+              'name': {'type': 'string'},
+              'x': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'y': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'width': {'type': 'number', 'minimum': 0.05, 'maximum': 1.5},
+              'height': {'type': 'number', 'minimum': 0.05, 'maximum': 1.5},
+              'rotation': {'type': 'number', 'minimum': -360.0, 'maximum': 360.0},
+              'cornerRadius': {'type': 'number', 'minimum': 0.0, 'maximum': 200.0},
+              'opacity': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'removeBackground': {
+                'type': 'boolean',
+                'description': 'If true, removes the photo background with on-device AI before placing.',
+              },
+            },
+            'required': ['attachmentId'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'إدراج الصورة المرفقة (${a['attachmentId']})'
+            : 'Placing attached image (${a['attachmentId']})',
+        executor: (ctx, id, args) async {
+          final attId = (args['attachmentId'] as String).trim();
+          final matches = ctx.attachments.where((a) => a.id == attId).toList();
+          final att = matches.isNotEmpty ? matches.first : null;
+          if (att == null) {
+            final ids = ctx.attachments.map((a) => a.id).join(', ');
+            return _err(
+              id,
+              'place_attached_image',
+              'Attachment "$attId" not found. Available attachment IDs: [$ids].',
+            );
+          }
+          if (!File(att.localPath).existsSync()) {
+            return _err(
+              id,
+              'place_attached_image',
+              'Local file for attachment "$attId" no longer exists.',
+            );
+          }
+          final layer = await _placeLocalImageFile(
+            ctx,
+            filePath: att.localPath,
+            name: (args['name'] as String?) ??
+                (att.label.isNotEmpty ? att.label : 'Photo $attId'),
+            x: (args['x'] as num?)?.toDouble(),
+            y: (args['y'] as num?)?.toDouble(),
+            width: (args['width'] as num?)?.toDouble(),
+            height: (args['height'] as num?)?.toDouble(),
+            rotation: (args['rotation'] as num?)?.toDouble(),
+            cornerRadius: (args['cornerRadius'] as num?)?.toDouble(),
+            opacity: (args['opacity'] as num?)?.toDouble(),
+            removeBackground: args['removeBackground'] == true,
+          );
+          return _ok(
+            id,
+            'place_attached_image',
+            'Placed attached image "$attId" onto canvas as layer "${layer.id}".',
+            createdLayerIds: [layer.id],
+            data: {'layerId': layer.id, 'attachmentId': attId},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'search_picsart',
+          description:
+              'Searches Picsart for transparent PNG stickers, Arabic calligraphy phrases (عبارات عربية، مخطوطات), ornaments, sparkles, badges, icons, and decorative elements. Returns pinIds you can immediately place using add_web_image.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'query': {
+                'type': 'string',
+                'description': 'Search query in Arabic or English (e.g. "عبارات حب عربية", "gold floral frame", "ramadan calligraphy").',
+              },
+              'limit': {'type': 'integer', 'minimum': 1, 'maximum': 12},
+            },
+            'required': ['query'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'بحث في ملصقات وعبارات بيكس ارت: "${a['query']}"'
+            : 'Searching Picsart stickers: "${a['query']}"',
+        executor: (ctx, id, args) async {
+          final query = (args['query'] as String).trim();
+          final limit = ((args['limit'] as num?)?.toInt() ?? 8).clamp(1, 12);
+          final res = await PicsartService.search(query, limit: limit * 2);
+          if (res.pins.isEmpty) {
+            return _err(
+              id,
+              'search_picsart',
+              res.error ?? 'No Picsart stickers found for "$query". Try another keyword or create_custom_sticker.',
+            );
+          }
+          final items = <Map<String, dynamic>>[];
+          for (final pin in res.pins.take(limit)) {
+            final cacheId = 'picsart_${pin.id}';
+            _webPinCache[cacheId] = (source: 'picsart', pin: pin);
+            items.add({
+              'pinId': cacheId,
+              'title': pin.title.isNotEmpty ? pin.title : query,
+              'aspectRatio': double.parse(pin.aspectRatio.toStringAsFixed(2)),
+              'url': pin.origUrl,
+            });
+          }
+          return _ok(
+            id,
+            'search_picsart',
+            'Found ${items.length} Picsart stickers for "$query".',
+            data: {'results': items},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'search_pinterest',
+          description:
+              'Searches Pinterest for design assets, Arabic quotes, aesthetic backgrounds, frames, patterns, and visual elements. Returns pinIds you can immediately place on the canvas using add_web_image.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'query': {
+                'type': 'string',
+                'description': 'Search query in Arabic or English (e.g. "خلفية ورد فخمة", "عبارات تخرج png", "gold luxury texture").',
+              },
+              'limit': {'type': 'integer', 'minimum': 1, 'maximum': 12},
+            },
+            'required': ['query'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'بحث في بنترست: "${a['query']}"'
+            : 'Searching Pinterest: "${a['query']}"',
+        executor: (ctx, id, args) async {
+          final query = (args['query'] as String).trim();
+          final limit = ((args['limit'] as num?)?.toInt() ?? 8).clamp(1, 12);
+          final res = await PinterestService.search(query);
+          if (res.pins.isEmpty) {
+            return _err(
+              id,
+              'search_pinterest',
+              res.error ?? 'No Pinterest results found for "$query". Try search_picsart or search_pixabay.',
+            );
+          }
+          final items = <Map<String, dynamic>>[];
+          for (final pin in res.pins.take(limit)) {
+            final cacheId = 'pinterest_${pin.id}';
+            _webPinCache[cacheId] = (source: 'pinterest', pin: pin);
+            items.add({
+              'pinId': cacheId,
+              'title': pin.title.isNotEmpty ? pin.title : query,
+              'aspectRatio': double.parse(pin.aspectRatio.toStringAsFixed(2)),
+              'url': pin.origUrl,
+            });
+          }
+          return _ok(
+            id,
+            'search_pinterest',
+            'Found ${items.length} Pinterest items for "$query".',
+            data: {'results': items},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'search_pixabay',
+          description:
+              'Searches Pixabay for high-res stock photos, illustrations, and transparent vector icons (auto-translates Arabic queries to English). Returns pinIds you can place using add_web_image.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'query': {'type': 'string'},
+              'imageType': {
+                'type': 'string',
+                'enum': ['all', 'photo', 'illustration', 'vector'],
+              },
+              'limit': {'type': 'integer', 'minimum': 1, 'maximum': 12},
+            },
+            'required': ['query'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'بحث في عناصر Pixabay: "${a['query']}"'
+            : 'Searching Pixabay elements: "${a['query']}"',
+        executor: (ctx, id, args) async {
+          final query = (args['query'] as String).trim();
+          final imageType = (args['imageType'] as String?) ?? 'all';
+          final limit = ((args['limit'] as num?)?.toInt() ?? 8).clamp(1, 12);
+          final res = await PixabayService.search(query, imageType: imageType);
+          if (res.pins.isEmpty) {
+            return _err(
+              id,
+              'search_pixabay',
+              res.error ?? 'No Pixabay results found for "$query".',
+            );
+          }
+          final items = <Map<String, dynamic>>[];
+          for (final pin in res.pins.take(limit)) {
+            final cacheId = 'pixabay_${pin.id}';
+            _webPinCache[cacheId] = (source: 'pixabay', pin: pin);
+            items.add({
+              'pinId': cacheId,
+              'title': pin.title.isNotEmpty ? pin.title : query,
+              'aspectRatio': double.parse(pin.aspectRatio.toStringAsFixed(2)),
+              'url': pin.origUrl,
+            });
+          }
+          return _ok(
+            id,
+            'search_pixabay',
+            'Found ${items.length} Pixabay elements for "$query".',
+            data: {'results': items},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'add_web_image',
+          description:
+              'Downloads a sticker, Arabic phrase, element, or photo returned by search_picsart / search_pinterest / search_pixabay (via pinId or url) and places it directly on the canvas. Optionally removes background or sets as canvas background.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'pinId': {
+                'type': 'string',
+                'description': 'pinId returned from search_picsart, search_pinterest, or search_pixabay.',
+              },
+              'url': {
+                'type': 'string',
+                'description': 'Direct HTTPS image URL (if pinId is not provided).',
+              },
+              'name': {'type': 'string'},
+              'x': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'y': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'width': {'type': 'number', 'minimum': 0.05, 'maximum': 1.5},
+              'height': {'type': 'number', 'minimum': 0.05, 'maximum': 1.5},
+              'rotation': {'type': 'number', 'minimum': -360.0, 'maximum': 360.0},
+              'cornerRadius': {'type': 'number', 'minimum': 0.0, 'maximum': 200.0},
+              'opacity': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'removeBackground': {'type': 'boolean'},
+              'asBackground': {
+                'type': 'boolean',
+                'description': 'If true, applies this image as the full canvas background instead of a floating layer.',
+              },
+            },
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'تنزيل وإضافة العنصر إلى التصميم'
+            : 'Downloading & placing web element',
+        executor: (ctx, id, args) async {
+          final pinId = (args['pinId'] as String?)?.trim();
+          final url = (args['url'] as String?)?.trim();
+          String? localPath;
+          String defaultName = 'Web Asset';
+
+          if (pinId != null && pinId.isNotEmpty && _webPinCache.containsKey(pinId)) {
+            final entry = _webPinCache[pinId]!;
+            defaultName = entry.pin.title.isNotEmpty ? entry.pin.title : pinId;
+            try {
+              if (entry.source == 'picsart') {
+                localPath = await PicsartService.downloadPinToLocalFile(entry.pin);
+              } else if (entry.source == 'pinterest') {
+                localPath = await PinterestService.downloadPinToLocalFile(entry.pin);
+              } else {
+                localPath = await PixabayService.downloadPinToLocalFile(entry.pin);
+              }
+            } catch (_) {
+              localPath = await AiCreativeStudioService.downloadWebImage(entry.pin.origUrl);
+            }
+          } else if (url != null && url.startsWith('http')) {
+            localPath = await AiCreativeStudioService.downloadWebImage(url);
+          } else {
+            return _err(
+              id,
+              'add_web_image',
+              'Provide a valid pinId from search_picsart/search_pinterest/search_pixabay or an HTTPS url.',
+            );
+          }
+
+          if (localPath == null || !File(localPath).existsSync()) {
+            return _err(
+              id,
+              'add_web_image',
+              'Could not download the requested image. Try another result from the search list.',
+            );
+          }
+
+          if (args['asBackground'] == true) {
+            ctx.editor.setBackground(
+              ctx.state.background.copyWith(
+                type: BackgroundType.image,
+                imagePath: localPath,
+              ),
+            );
+            return _ok(
+              id,
+              'add_web_image',
+              'Applied downloaded image as canvas background.',
+              data: {'path': localPath},
+            );
+          }
+
+          final layer = await _placeLocalImageFile(
+            ctx,
+            filePath: localPath,
+            name: (args['name'] as String?) ?? defaultName,
+            x: (args['x'] as num?)?.toDouble(),
+            y: (args['y'] as num?)?.toDouble(),
+            width: (args['width'] as num?)?.toDouble(),
+            height: (args['height'] as num?)?.toDouble(),
+            rotation: (args['rotation'] as num?)?.toDouble(),
+            cornerRadius: (args['cornerRadius'] as num?)?.toDouble(),
+            opacity: (args['opacity'] as num?)?.toDouble(),
+            removeBackground: args['removeBackground'] == true,
+          );
+          return _ok(
+            id,
+            'add_web_image',
+            'Downloaded and placed "${layer.name}" onto canvas.',
+            createdLayerIds: [layer.id],
+            data: {'layerId': layer.id},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'create_custom_sticker',
+          description:
+              'Directly draws a crisp custom transparent PNG sticker, promo badge, ribbon, crown, heart, arch frame, floral ring, Arabic/English stamp, or custom SVG path graphic offline and places it on the canvas! Coordinates inside elements use 0..100 space.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'name': {'type': 'string'},
+              'elements': {
+                'type': 'array',
+                'description':
+                    'Ordered list of vector elements drawn bottom-to-top in 0..100 coordinates.',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'type': {
+                      'type': 'string',
+                      'enum': [
+                        'circle',
+                        'oval',
+                        'rect',
+                        'rrect',
+                        'star',
+                        'burst',
+                        'badge',
+                        'heart',
+                        'crown',
+                        'ribbon',
+                        'shield',
+                        'hexagon',
+                        'diamond',
+                        'arrow',
+                        'speech_bubble',
+                        'arch_frame',
+                        'floral_ring',
+                        'path',
+                        'text',
+                      ],
+                    },
+                    'x': {'type': 'number', 'minimum': 0.0, 'maximum': 100.0},
+                    'y': {'type': 'number', 'minimum': 0.0, 'maximum': 100.0},
+                    'w': {'type': 'number', 'minimum': 2.0, 'maximum': 100.0},
+                    'h': {'type': 'number', 'minimum': 2.0, 'maximum': 100.0},
+                    'fillColor': {'type': 'string'},
+                    'gradientColors': {
+                      'type': 'array',
+                      'items': {'type': 'string'},
+                    },
+                    'strokeColor': {'type': 'string'},
+                    'strokeWidth': {'type': 'number', 'minimum': 0.0, 'maximum': 12.0},
+                    'rotation': {'type': 'number', 'minimum': -360.0, 'maximum': 360.0},
+                    'opacity': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+                    'shadow': {'type': 'boolean'},
+                    'radius': {'type': 'number', 'minimum': 0.0, 'maximum': 50.0},
+                    'points': {'type': 'integer', 'minimum': 3, 'maximum': 32},
+                    'd': {
+                      'type': 'string',
+                      'description': 'SVG path string (M/L/H/V/C/Q/Z) in 0..100 coordinates when type="path".',
+                    },
+                    'text': {'type': 'string'},
+                    'fontSize': {'type': 'number', 'minimum': 4.0, 'maximum': 48.0},
+                    'bold': {'type': 'boolean'},
+                  },
+                  'required': ['type'],
+                },
+              },
+              'x': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'y': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'width': {'type': 'number', 'minimum': 0.05, 'maximum': 1.2},
+              'height': {'type': 'number', 'minimum': 0.05, 'maximum': 1.2},
+              'rotation': {'type': 'number', 'minimum': -360.0, 'maximum': 360.0},
+            },
+            'required': ['elements'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'تصميم ملصق مخصّص: ${a['name'] ?? 'ملصق'}'
+            : 'Creating custom sticker: ${a['name'] ?? 'sticker'}',
+        executor: (ctx, id, args) async {
+          final rawEls = args['elements'];
+          if (rawEls is! List || rawEls.isEmpty) {
+            return _err(
+              id,
+              'create_custom_sticker',
+              'Provide at least 1 vector element in "elements".',
+            );
+          }
+          final elements = rawEls
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList();
+          final pngPath = await AiCreativeStudioService.renderCustomStickerPng(
+            elements: elements,
+          );
+          final w = (args['width'] as num?)?.toDouble() ?? 0.34;
+          final layer = await _placeLocalImageFile(
+            ctx,
+            filePath: pngPath,
+            name: (args['name'] as String?) ?? 'Custom Sticker',
+            x: (args['x'] as num?)?.toDouble() ?? 0.5,
+            y: (args['y'] as num?)?.toDouble() ?? 0.5,
+            width: w,
+            height: (args['height'] as num?)?.toDouble() ?? w,
+            rotation: (args['rotation'] as num?)?.toDouble(),
+          );
+          return _ok(
+            id,
+            'create_custom_sticker',
+            'Created and placed custom transparent sticker "${layer.name}".',
+            createdLayerIds: [layer.id],
+            data: {'layerId': layer.id},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'generate_ai_image',
+          description:
+              'Generates a brand-new AI image, illustration, background, or sticker from a detailed English prompt and places it on the canvas (or as canvas background). Set removeBackground: true to turn the generated image into a transparent sticker cutout!',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'prompt': {
+                'type': 'string',
+                'description': 'Detailed English prompt describing the image, style, colors, and lighting (for stickers include "isolated on pure white background, clean edges").',
+              },
+              'name': {'type': 'string'},
+              'imageWidth': {'type': 'integer', 'minimum': 256, 'maximum': 1536},
+              'imageHeight': {'type': 'integer', 'minimum': 256, 'maximum': 1536},
+              'x': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'y': {'type': 'number', 'minimum': 0.0, 'maximum': 1.0},
+              'width': {'type': 'number', 'minimum': 0.05, 'maximum': 1.5},
+              'height': {'type': 'number', 'minimum': 0.05, 'maximum': 1.5},
+              'rotation': {'type': 'number', 'minimum': -360.0, 'maximum': 360.0},
+              'cornerRadius': {'type': 'number', 'minimum': 0.0, 'maximum': 200.0},
+              'removeBackground': {'type': 'boolean'},
+              'asBackground': {'type': 'boolean'},
+            },
+            'required': ['prompt'],
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'توليد صورة بالذكاء الاصطناعي ✨'
+            : 'Generating AI image ✨',
+        executor: (ctx, id, args) async {
+          final prompt = (args['prompt'] as String).trim();
+          final gen = await AiCreativeStudioService.generateAiImage(
+            prompt: prompt,
+            width: (args['imageWidth'] as num?)?.toInt() ?? 1024,
+            height: (args['imageHeight'] as num?)?.toInt() ?? 1024,
+            apiKey: ctx.providerApiKey,
+            providerKind: ctx.providerConfig?.providerKind,
+            baseUrl: ctx.providerConfig?.baseUrl,
+          );
+          if (gen.path == null || !File(gen.path!).existsSync()) {
+            return _err(
+              id,
+              'generate_ai_image',
+              gen.error ?? 'Failed to generate AI image. Try search_pixabay or create_custom_sticker.',
+            );
+          }
+
+          if (args['asBackground'] == true) {
+            ctx.editor.setBackground(
+              ctx.state.background.copyWith(
+                type: BackgroundType.image,
+                imagePath: gen.path!,
+              ),
+            );
+            return _ok(
+              id,
+              'generate_ai_image',
+              'Generated AI image and applied it as the canvas background.',
+              data: {'path': gen.path!},
+            );
+          }
+
+          final layer = await _placeLocalImageFile(
+            ctx,
+            filePath: gen.path!,
+            name: (args['name'] as String?) ?? 'AI Graphic',
+            x: (args['x'] as num?)?.toDouble() ?? 0.5,
+            y: (args['y'] as num?)?.toDouble() ?? 0.5,
+            width: (args['width'] as num?)?.toDouble() ?? 0.65,
+            height: (args['height'] as num?)?.toDouble(),
+            rotation: (args['rotation'] as num?)?.toDouble(),
+            cornerRadius: (args['cornerRadius'] as num?)?.toDouble(),
+            removeBackground: args['removeBackground'] == true,
+          );
+          return _ok(
+            id,
+            'generate_ai_image',
+            'Generated AI image and placed it on canvas as "${layer.name}".',
+            createdLayerIds: [layer.id],
+            data: {'layerId': layer.id},
+          );
         },
       ),
     );

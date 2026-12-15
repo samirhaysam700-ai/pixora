@@ -83,7 +83,7 @@ class GeminiProvider implements AiProvider {
 
   List<Map<String, dynamic>> _encodeContents(
     List<AiChatMessage> messages,
-    String? imageBase64Jpeg,
+    List<AiVisionImage> allImages,
   ) {
     final out = <Map<String, dynamic>>[];
 
@@ -103,15 +103,18 @@ class GeminiProvider implements AiProvider {
         final parts = <Map<String, dynamic>>[
           {'text': m.content},
         ];
-        if (i == lastUserIdx &&
-            imageBase64Jpeg != null &&
-            imageBase64Jpeg.isNotEmpty) {
-          parts.add({
-            'inlineData': {
-              'mimeType': 'image/jpeg',
-              'data': imageBase64Jpeg,
-            },
-          });
+        if (i == lastUserIdx && allImages.isNotEmpty) {
+          for (final img in allImages) {
+            if (img.caption.isNotEmpty) {
+              parts.add({'text': img.caption});
+            }
+            parts.add({
+              'inlineData': {
+                'mimeType': 'image/jpeg',
+                'data': img.base64Jpeg,
+              },
+            });
+          }
         }
         out.add({'role': 'user', 'parts': parts});
       } else if (m.role == AiMessageRole.assistant) {
@@ -164,10 +167,19 @@ class GeminiProvider implements AiProvider {
     required List<AiToolSpec> tools,
     String? systemPrompt,
     String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
     CancelToken? cancelToken,
   }) async* {
+    final allImages = <AiVisionImage>[
+      if (imageBase64Jpeg != null && imageBase64Jpeg.isNotEmpty)
+        AiVisionImage(
+          base64Jpeg: imageBase64Jpeg,
+          caption: '[Current Canvas Preview]',
+        ),
+      ...visionImages,
+    ];
     final payload = <String, dynamic>{
-      'contents': _encodeContents(messages, imageBase64Jpeg),
+      'contents': _encodeContents(messages, allImages),
     };
     if (systemPrompt != null && systemPrompt.trim().isNotEmpty) {
       payload['systemInstruction'] = {

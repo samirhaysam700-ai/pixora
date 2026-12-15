@@ -44,7 +44,7 @@ class AnthropicProvider implements AiProvider {
 
   List<Map<String, dynamic>> _encodeMessages(
     List<AiChatMessage> messages,
-    String? imageBase64Jpeg,
+    List<AiVisionImage> allImages,
   ) {
     final out = <Map<String, dynamic>>[];
 
@@ -61,23 +61,23 @@ class AnthropicProvider implements AiProvider {
       if (m.role == AiMessageRole.system) continue;
 
       if (m.role == AiMessageRole.user) {
-        if (i == lastUserIdx &&
-            imageBase64Jpeg != null &&
-            imageBase64Jpeg.isNotEmpty) {
-          out.add({
-            'role': 'user',
-            'content': [
-              {
-                'type': 'image',
-                'source': {
-                  'type': 'base64',
-                  'media_type': 'image/jpeg',
-                  'data': imageBase64Jpeg,
-                },
+        if (i == lastUserIdx && allImages.isNotEmpty) {
+          final blocks = <Map<String, dynamic>>[];
+          for (final img in allImages) {
+            if (img.caption.isNotEmpty) {
+              blocks.add({'type': 'text', 'text': img.caption});
+            }
+            blocks.add({
+              'type': 'image',
+              'source': {
+                'type': 'base64',
+                'media_type': 'image/jpeg',
+                'data': img.base64Jpeg,
               },
-              {'type': 'text', 'text': m.content},
-            ],
-          });
+            });
+          }
+          blocks.add({'type': 'text', 'text': m.content});
+          out.add({'role': 'user', 'content': blocks});
         } else {
           out.add({'role': 'user', 'content': m.content});
         }
@@ -126,13 +126,22 @@ class AnthropicProvider implements AiProvider {
     required List<AiToolSpec> tools,
     String? systemPrompt,
     String? imageBase64Jpeg,
+    List<AiVisionImage> visionImages = const [],
     CancelToken? cancelToken,
   }) async* {
+    final allImages = <AiVisionImage>[
+      if (imageBase64Jpeg != null && imageBase64Jpeg.isNotEmpty)
+        AiVisionImage(
+          base64Jpeg: imageBase64Jpeg,
+          caption: '[Current Canvas Preview]',
+        ),
+      ...visionImages,
+    ];
     final payload = <String, dynamic>{
       'model': modelName.trim(),
       'max_tokens': 4096,
       'stream': true,
-      'messages': _encodeMessages(messages, imageBase64Jpeg),
+      'messages': _encodeMessages(messages, allImages),
     };
     if (systemPrompt != null && systemPrompt.trim().isNotEmpty) {
       payload['system'] = systemPrompt;
