@@ -1,16 +1,16 @@
 ### بالعربية
-- **ترقية ذكاء وفهم المساعد الذكي (`AI Copilot`) — تعديل دقيق بدون مسح أو تخريب التصميم!**:
-  - **وضع التعديل الجراحي الدقيق (`Surgical Edit Mode`)**: عندما تطلب تعديلاً بسيطاً أو محدداً على تصميم قائم (تغيير لون نص، تحريك/تكبير عنصر، إضافة إطار لصورة، تغيير الخلفية...) ينفّذ المساعد **طلبك بالضبط فقط** ويحافظ 100% على باقي صورك ونصوصك وتصميمك بدون لمسها أو مسحها!
-  - **حماية التصميم من المسح أو إعادة البناء العشوائي**: تم جعل `build_pro_design` لا يمسح الطبقات الموجودة افتراضياً (`clearExisting: false`) ويطلب **إذنك الصريح** قبل أي إعادة بناء لتصميم فيه عناصر بالفعل.
-  - **مراجعة بصرية ذكية حسب نوع الطلب**: التعديلات البسيطة لم تعد تدفع المساعد لمسح التصميم أو إعادة ترتيبه، وتعمل بشكل أسرع وأدق.
-  - **رؤية أدق للعنصر المحدد وإطارات الصور**: المساعد يرى الآن بوضوح العنصر المحدد حالياً وإطار وظل وحواف كل صورة، مع تنظيف أي رموز داخلية زائدة (`sylthought`) من ردود نماذج Gemini.
-- **يشمل كل مميزات `v2.45.4`**: التصاق الصور بإطاراتها بدون فراغات في الزوايا، بطاقة طلب الإذن العائمة عند تنزيل شات الـ AI، زر `AI` الزجاجي شبه الشفاف، وتثبيت الشات على آخر رسالة دائماً.
-- **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~1.5 ميجا فقط!
+- **محرك محاكاة التصاميم 1:1 الاحترافي بالذكاء الاصطناعي (`Exact 1:1 Reference Cloning 🎨✨`)**:
+  - **تحليل دقيق للتصميم المرجعي (`analyze_reference_image`)**: يستخرج تلقائياً نفس مقاس ونسبة التصميم، وألوان الخلفية الحقيقية بالدرجة الدقيقة (`HEX`)، ويكتشف فوراً إن كانت الخلفية سادة أم تدرجاً أم منقوشة/مزخرفة!
+  - **استنساخ نفس خلفية التصميم بالظبط**: يدعم سماء النجوم والخلفية السادة والمتدرجة، وإذا كانت الخلفية منقوشة أو ورقية أو رخامية أو مزخرفة يبحث تلقائياً في **بنترست** ويطبّقها كخلفية، أو **يولّد خلفية مطابقة تماماً بالذكاء الاصطناعي** (عبر Gemini Image Gen أو Pollinations)!
+  - **نفس العبارات المكتوبة + نفس الخط المستخدم بالظبط (`search_fonts` + تحميل تلقائي للخطوط!)**: ينقل المساعد كل العبارات العربية والإنجليزية المكتوبة في التصميم المرجعي حرفياً، ويطابق نوع الخط (رقعة `Aref Ruqaa`، كوفي `Reem Kufi`، نسخ/ثلث `Amiri`، فارسي/ديواني `Gulzar`، خطوط إنجليزية مخطوطة `Great Vibes / Playfair`... أو بالبحث داخل مكتبة **+1900 خط Google Fonts**) ويحمّل الخط ويطبّقه فوراً تلقائياً!
+  - **نظام البحث والتصميم الذاتي بـ 4 مستويات لأي عنصر غير موجود**: أي ملصق أو شريط لاصق أو وردة أو مخطوطة أو زخرفة في التصميم المرجعي يبحث عنها المساعد تلقائياً في **بيكس ارت** ← ثم **بنترست/بيكساباي مع تفريغ الخلفية تلقائياً** ← أو **يصمّمها بنفسه كملصق فيكتور شفاف 1024px** ← أو **يولّدها بالذكاء الاصطناعي مفرّغة الخلفية** ويضعها في مكانها الدقيق، مع مراجعة بصرية متقابلة حتى 3 جولات!
+- **مع الحفاظ الكامل على وضع التعديل الجراحي الدقيق (`v2.45.5`)** لعدم مسح أو تغيير أي تصميم قائم عند طلب تعديل بسيط!
+- **تحديث جزئي ذكي فائق الصغر (`Smart Delta Patch ⚡`)**: ~1 ميجا فقط!
 
 ### English
-- **Smarter, Surgical-First AI Copilot — No More Unwanted Wipes or Redesigns!**:
-  - **Strict Surgical Edit Mode**: When your canvas already has layers and you ask for a targeted change (recoloring text, moving/resizing a layer, adding a border, changing background, etc.), AI Copilot now edits **ONLY** what you asked for while keeping 100% of all other layers untouched.
-  - **Context-Aware Protection on `build_pro_design`**: Changed `clearExisting` default to `false` and gated full rebuilds on populated canvases behind explicit user confirmation.
-  - **Scoped Visual Self-Check**: Targeted edits run a strict non-destructive verification instead of triggering full-canvas redesigns.
-  - **Richer Layer Awareness + Clean Replies**: Exposed `isSelected`, image border/radius/shadow details to the model, and stripped leaked `sylthought`/`<thought>` preview tokens.
-- Includes all `v2.45.4` fixes & ~1.5 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!
+- **Exact 1:1 Reference Design Cloning Engine (`AI Copilot v2.46.0 🎨✨`)**:
+  - **Precision Reference Inspector (`analyze_reference_image`)**: Automatically extracts exact dimensions, matching canvas aspect ratio, sampled hex background colors, dominant palette, and gradient vs. texture/pattern detection.
+  - **Exact Background Cloning**: Supports solid, gradient, starry night, Pinterest texture backgrounds (`asBackground: true`), and bespoke AI-generated backgrounds (with native Gemini image generation + Pollinations fallback).
+  - **Verbatim Phrases + Exact Font Matching & Auto-Download (`search_fonts`)**: Transcribes every Arabic/English phrase verbatim, matches the exact calligraphy/script/serif/modern typeface from the 1,900+ Google Fonts catalog, and automatically downloads & loads the true `.ttf` font live!
+  - **4-Tier Missing Element Pipeline + 3-Pass Reference Self-Check**: Automatically hunts or synthesizes every sticker, washi tape, floral, calligraphy, or ornament via Picsart -> Pinterest/Pixabay (with auto background cutout) -> 1024px offline vector sticker synthesis -> AI sticker generation (with auto cutout), followed by side-by-side visual verification.
+- Preserves Surgical Edit Mode (`v2.45.5`) for targeted edits + ~1 MB **Smart Delta Patch (`WDP1 ⚡`)** updates!

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:image/image.dart' as img;
 import 'package:pixora/features/ai_agent/agent/agent_controller.dart';
 import 'package:pixora/features/ai_agent/models/ai_models.dart';
 import 'package:pixora/features/ai_agent/providers/ai_provider.dart';
@@ -680,5 +681,65 @@ void main() {
         'تم الحفظ',
       );
     });
+
+    test(
+      'analyze_reference_image samples exact dimensions, hex background color, and search_fonts matches Arabic Ruqaa/Kufi styles',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'RefTest', width: 1080, height: 1080);
+        final registry = ToolRegistry();
+
+        // Create a synthetic warm-cream portrait reference PNG (#F4E8D1)
+        final refImg = img.Image(width: 120, height: 160);
+        img.fill(refImg, color: img.ColorRgb8(0xF4, 0xE8, 0xD1));
+        final refFile = File('${tempDir.path}/ref_cream.png');
+        await refFile.writeAsBytes(img.encodePng(refImg));
+
+        final ctx = ToolExecutionContext(
+          editor: editor,
+          attachments: [
+            AiChatAttachment(
+              id: 'ref_1',
+              localPath: refFile.path,
+              role: AiAttachmentRole.reference,
+              width: 120,
+              height: 160,
+            ),
+          ],
+        );
+
+        final analyzeRes = await registry.execute(
+          const AiToolCall(
+            id: 'a1',
+            name: 'analyze_reference_image',
+            arguments: {},
+          ),
+          ctx,
+        );
+        expect(analyzeRes.success, isTrue);
+        expect(analyzeRes.data['width'], 120);
+        expect(analyzeRes.data['height'], 160);
+        expect(analyzeRes.data['edgeBackgroundHex'], '#F4E8D1');
+        expect(analyzeRes.data['recommendedBackgroundType'], 'solid');
+
+        final fontRes = await registry.execute(
+          const AiToolCall(
+            id: 'f1',
+            name: 'search_fonts',
+            arguments: {'style': 'ruqaa', 'arabicOnly': true},
+          ),
+          ctx,
+        );
+        expect(fontRes.success, isTrue);
+        final fonts = fontRes.data['fonts'] as List;
+        expect(
+          fonts.any((f) => (f as Map)['fontFamily'] == 'Aref Ruqaa'),
+          isTrue,
+        );
+      },
+    );
   });
 }

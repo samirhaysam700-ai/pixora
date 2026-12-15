@@ -14,6 +14,7 @@ import '../../editor/models/effect_state.dart';
 import '../../editor/providers/editor_provider.dart';
 import '../../editor/services/background_removal_service.dart';
 import '../../editor/services/export_service.dart';
+import '../../editor/services/google_fonts_library_service.dart';
 import '../../filters/data/filter_presets.dart';
 import '../../pinterest/models/pinterest_pin.dart';
 import '../../pinterest/services/picsart_service.dart';
@@ -112,6 +113,20 @@ class ToolRegistry {
 
   ToolRegistry() {
     _registerAll();
+  }
+
+  /// Safely downloads & loads any Google Font into Flutter's engine so cloned
+  /// Arabic calligraphy / Ruqaa / Kufi / Naskh / English script fonts render
+  /// with their TRUE typeface immediately instead of falling back to system font.
+  Future<void> _ensureFontLoaded(String fontFamily) async {
+    final clean = fontFamily.trim();
+    if (clean.isEmpty) return;
+    try {
+      await GoogleFontsLibraryService.downloadAndLoadFont(clean)
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Never block or fail edits if offline or in headless unit tests.
+    }
   }
 
   /// Helper that optionally strips background, probes aspect ratio, places an image
@@ -530,6 +545,7 @@ class ToolRegistry {
         executor: (ctx, id, args) async {
           final text = args['text'] as String;
           final font = (args['fontFamily'] as String?) ?? 'Cairo';
+          await _ensureFontLoaded(font);
           final color = ToolValidator.parseHexColor(args['color']) ?? 0xFFFFFFFF;
           final layer = ctx.editor.addTextLayer(
             text: text,
@@ -1181,17 +1197,19 @@ class ToolRegistry {
         executor: (ctx, id, args) async {
           final target = _resolveTargetLayer(ctx, args, requiredType: LayerType.text);
           if (target == null) return _err(id, 'set_font', 'Target text layer not found.');
+          final font = args['fontFamily'] as String;
+          await _ensureFontLoaded(font);
           ctx.editor.updateLayer(
             target.id,
             (l) => l.copyWith(
-              fontFamily: args['fontFamily'] as String,
+              fontFamily: font,
               fontWeight: (args['fontWeight'] as num?)?.toInt() ?? l.fontWeight,
               italic: (args['italic'] as bool?) ?? l.italic,
               underline: (args['underline'] as bool?) ?? l.underline,
             ),
             commit: true,
           );
-          return _ok(id, 'set_font', 'Set font to ${args['fontFamily']}.');
+          return _ok(id, 'set_font', 'Set font to $font.');
         },
       ),
     );
@@ -3028,13 +3046,24 @@ class ToolRegistry {
               'background': {
                 'type': 'object',
                 'properties': {
-                  'type': {'type': 'string', 'enum': ['solid', 'gradient']},
+                  'type': {
+                    'type': 'string',
+                    'enum': ['solid', 'gradient', 'starryNight', 'image'],
+                  },
                   'color': {'type': 'string', 'format': 'hex-color'},
                   'colors': {
                     'type': 'array',
                     'items': {'type': 'string'},
                   },
                   'angle': {'type': 'number', 'minimum': 0, 'maximum': 360},
+                  'pinId': {
+                    'type': 'string',
+                    'description': 'pinId from search_pinterest/search_picsart/search_pixabay when type="image".',
+                  },
+                  'imagePath': {
+                    'type': 'string',
+                    'description': 'Local image file path when type="image".',
+                  },
                 },
               },
               'photoLayout': {
@@ -3096,7 +3125,9 @@ class ToolRegistry {
                       'enum': ['hero', 'title', 'subtitle', 'quote', 'caption', 'badge'],
                     },
                     'fontFamily': {'type': 'string'},
+                    'fontSize': {'type': 'number', 'minimum': 10, 'maximum': 120},
                     'fontWeight': {'type': 'integer', 'minimum': 300, 'maximum': 900},
+                    'rotationDeg': {'type': 'number', 'minimum': -45, 'maximum': 45},
                     'color': {'type': 'string', 'format': 'hex-color'},
                     'strokeColor': {'type': 'string', 'format': 'hex-color'},
                     'strokeWidth': {'type': 'number', 'minimum': 0, 'maximum': 8},
@@ -3162,11 +3193,40 @@ class ToolRegistry {
             }
           }
 
-          // 3. Background styling
+          // 3. Background styling (solid, gradient, starryNight, or web/local image!)
           final bgArg = args['background'];
           if (bgArg is Map) {
             final bgType = (bgArg['type'] ?? 'solid').toString().toLowerCase();
-            if (bgType == 'gradient' && bgArg['colors'] is List) {
+            if (bgType == 'starrynight') {
+              ctx.editor.setBackground(
+                ctx.state.background.copyWith(type: BackgroundType.starryNight),
+              );
+            } else if (bgType == 'image') {
+              String? bgPath = (bgArg['imagePath'] as String?)?.trim();
+              final bgPinId = (bgArg['pinId'] as String?)?.trim();
+              if ((bgPath == null || bgPath.isEmpty || !File(bgPath).existsSync()) &&
+                  bgPinId != null &&
+                  _webPinCache.containsKey(bgPinId)) {
+                final entry = _webPinCache[bgPinId]!;
+                try {
+                  if (entry.source == 'picsart') {
+                    bgPath = await PicsartService.downloadPinToLocalFile(entry.pin);
+                  } else if (entry.source == 'pinterest') {
+                    bgPath = await PinterestService.downloadPinToLocalFile(entry.pin);
+                  } else {
+                    bgPath = await PixabayService.downloadPinToLocalFile(entry.pin);
+                  }
+                } catch (_) {}
+              }
+              if (bgPath != null && bgPath.isNotEmpty && File(bgPath).existsSync()) {
+                ctx.editor.setBackground(
+                  ctx.state.background.copyWith(
+                    type: BackgroundType.image,
+                    imagePath: bgPath,
+                  ),
+                );
+              }
+            } else if (bgType == 'gradient' && bgArg['colors'] is List) {
               final cols = (bgArg['colors'] as List)
                   .map((c) => ToolValidator.parseHexColor(c.toString()))
                   .whereType<int>()
@@ -3365,6 +3425,7 @@ class ToolRegistry {
               if (textStr.isEmpty) continue;
               final role = (rawT['role'] ?? 'title').toString();
               final font = (rawT['fontFamily'] as String?) ?? 'Cairo';
+              await _ensureFontLoaded(font);
               final color = ToolValidator.parseHexColor(rawT['color']?.toString()) ??
                   0xFF2B1B17;
               final strokeCol = rawT['strokeColor'] != null
@@ -3373,7 +3434,10 @@ class ToolRegistry {
               final alignStr = (rawT['alignment'] ?? 'center').toString();
               final alignInt =
                   alignStr == 'left' ? 0 : (alignStr == 'right' ? 2 : 1);
-              final fontSize = ProLayoutEngine.fontSizeForRole(role, textStr);
+              final fontSize = (rawT['fontSize'] as num?)?.toDouble() ??
+                  ProLayoutEngine.fontSizeForRole(role, textStr);
+              final rotDeg = ((rawT['rotationDeg'] as num?)?.toDouble() ?? 0.0)
+                  .clamp(-45.0, 45.0);
 
               final added = ctx.editor.addTextLayer(
                 text: textStr,
@@ -3385,9 +3449,10 @@ class ToolRegistry {
                   x: ((rawT['x'] as num?)?.toDouble() ?? 0.5).clamp(0.08, 0.92),
                   y: ((rawT['y'] as num?)?.toDouble() ?? 0.10).clamp(0.04, 0.96),
                   width: 318.0,
-                  fontSize: fontSize,
+                  fontSize: fontSize.clamp(10.0, 120.0),
                   fontWeight: (rawT['fontWeight'] as num?)?.toInt() ??
                       (role == 'hero' || role == 'title' ? 900 : 700),
+                  rotation: rotDeg * math.pi / 180.0,
                   color: color,
                   strokeColor: strokeCol,
                   strokeWidth: (rawT['strokeWidth'] as num?)?.toDouble() ?? 0.0,
@@ -3406,6 +3471,202 @@ class ToolRegistry {
             'Built complete cohesive pro design (${createdIds.length} new layers, zero overlaps).',
             createdLayerIds: createdIds,
             data: {'createdCount': createdIds.length},
+          );
+        },
+      ),
+    );
+
+    // ==================== 14. EXACT 1:1 REFERENCE INSPECTOR & GOOGLE FONTS MATCHER ====================
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'analyze_reference_image',
+          description:
+              'Measures exact pixel dimensions, recommended matching canvas size, exact sampled background hex colors (edge/top/bottom), gradient vs texture detection, and top dominant color palette from the attached Reference Design image! ALWAYS call this FIRST when cloning a reference design.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'attachmentId': {
+                'type': 'string',
+                'description': 'Optional attachmentId; defaults to the attached Reference Design image.',
+              },
+            },
+          },
+        ),
+        labelBuilder: (_, {required isAr}) => isAr
+            ? 'تحليل أبعاد وألوان وخلفية التصميم المرجعي 🎯'
+            : 'Analyzing reference dimensions, colors & background 🎯',
+        executor: (ctx, id, args) async {
+          final attId = (args['attachmentId'] as String?)?.trim();
+          AiChatAttachment? target;
+          if (attId != null && attId.isNotEmpty) {
+            final matches = ctx.attachments.where((a) => a.id == attId).toList();
+            if (matches.isNotEmpty) target = matches.first;
+          }
+          if (target == null) {
+            final refMatches = ctx.attachments
+                .where((a) => a.role == AiAttachmentRole.reference)
+                .toList();
+            if (refMatches.isNotEmpty) target = refMatches.first;
+          }
+          target ??= ctx.attachments.isNotEmpty ? ctx.attachments.first : null;
+
+          if (target == null || !File(target.localPath).existsSync()) {
+            return _err(
+              id,
+              'analyze_reference_image',
+              'No attached reference image found to analyze.',
+            );
+          }
+
+          final analysis =
+              await AiCreativeStudioService.analyzeReferenceImage(target.localPath);
+          if (analysis == null) {
+            return _err(
+              id,
+              'analyze_reference_image',
+              'Could not decode reference image pixels.',
+            );
+          }
+
+          return _ok(
+            id,
+            'analyze_reference_image',
+            'Reference is ${analysis['width']}x${analysis['height']} (rec canvas ${analysis['recommendedCanvasWidth']}x${analysis['recommendedCanvasHeight']}), bg=${analysis['recommendedBackgroundType']} (${analysis['edgeBackgroundHex']}).',
+            data: analysis,
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'search_fonts',
+          description:
+              'Searches the 1,900+ Google Fonts library (Arabic styles: رقعة/ruqaa, كوفي/kufi, نسخ/naskh, إعلان/display, حديث/modern, فارسي/nastaliq; English: handwriting/script, serif, display, sans-serif) to find the EXACT matching font for a reference design. Any font you pick is auto-downloaded when applied!',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'query': {
+                'type': 'string',
+                'description': 'Optional font name or keyword (e.g. "ruqaa", "kufi", "script", "serif", "amiri").',
+              },
+              'arabicOnly': {
+                'type': 'boolean',
+                'description': 'If true, returns only Arabic-supporting fonts.',
+              },
+              'style': {
+                'type': 'string',
+                'description': 'Optional style filter: ruqaa/رقعة, kufi/كوفي, naskh/نسخ, nastaliq/فارسي, display/إعلان, modern/حديث, handwriting, serif, sans-serif.',
+              },
+            },
+          },
+        ),
+        labelBuilder: (a, {required isAr}) => isAr
+            ? 'البحث عن الخط المطابق (${a['style'] ?? a['query'] ?? 'الكل'})'
+            : 'Searching matching font (${a['style'] ?? a['query'] ?? 'all'})',
+        executor: (ctx, id, args) async {
+          final q = (args['query'] as String?)?.trim().toLowerCase() ?? '';
+          final arabicOnly = args['arabicOnly'] == true;
+          final rawStyle = (args['style'] as String?)?.trim().toLowerCase() ?? '';
+
+          final styleAliasMap = <String, String>{
+            'ruqaa': 'رقعة',
+            'رقعة': 'رقعة',
+            'رقعه': 'رقعة',
+            'kufi': 'كوفي',
+            'كوفي': 'كوفي',
+            'naskh': 'نسخ',
+            'نسخ': 'نسخ',
+            'thuluth': 'نسخ',
+            'ثلث': 'نسخ',
+            'nastaliq': 'فارسي/أوردو',
+            'diwani': 'فارسي/أوردو',
+            'ديواني': 'فارسي/أوردو',
+            'فارسي': 'فارسي/أوردو',
+            'display': 'إعلان',
+            'calligraphy': 'رقعة',
+            'إعلان': 'إعلان',
+            'اعلان': 'إعلان',
+            'modern': 'حديث',
+            'حديث': 'حديث',
+          };
+
+          final matchedArabicStyle = styleAliasMap[rawStyle] ?? styleAliasMap[q];
+          final results = <Map<String, dynamic>>[];
+          final seen = <String>{};
+
+          // 1) Instant curated Arabic style matches (zero latency, works offline!)
+          if (matchedArabicStyle != null &&
+              GoogleFontsLibraryService.arabicStylesMap
+                  .containsKey(matchedArabicStyle)) {
+            for (final fam
+                in GoogleFontsLibraryService.arabicStylesMap[matchedArabicStyle]!) {
+              if (seen.add(fam.toLowerCase())) {
+                results.add({
+                  'fontFamily': fam,
+                  'arabic': true,
+                  'style': matchedArabicStyle,
+                });
+              }
+            }
+          }
+
+          // 2) Full 1,900+ Google Fonts catalog search (cached locally)
+          try {
+            final catalog = await GoogleFontsLibraryService.fetchCatalog()
+                .timeout(const Duration(seconds: 5));
+            for (final entry in catalog) {
+              if (results.length >= 18) break;
+              if (arabicOnly && !entry.isArabic) continue;
+              final famLower = entry.family.toLowerCase();
+              if (seen.contains(famLower)) continue;
+
+              final styleMatch = rawStyle.isEmpty ||
+                  entry.category.toLowerCase().contains(rawStyle) ||
+                  (rawStyle == 'script' &&
+                      entry.category.toLowerCase() == 'handwriting') ||
+                  (matchedArabicStyle != null &&
+                      entry.arabicStyle == matchedArabicStyle);
+              final queryMatch = q.isEmpty ||
+                  famLower.contains(q) ||
+                  entry.category.toLowerCase().contains(q) ||
+                  (entry.arabicStyle?.toLowerCase().contains(q) ?? false);
+
+              if (styleMatch && queryMatch) {
+                seen.add(famLower);
+                results.add({
+                  'fontFamily': entry.family,
+                  'arabic': entry.isArabic,
+                  'style': entry.arabicStyle ?? entry.category,
+                });
+              }
+            }
+          } catch (_) {
+            // Fallback to curatedFonts offline
+            for (final fam in EditorStateSerializer.curatedFonts) {
+              if (results.length >= 18) break;
+              final famLower = fam.toLowerCase();
+              if (seen.contains(famLower)) continue;
+              if (q.isEmpty || famLower.contains(q)) {
+                seen.add(famLower);
+                results.add({'fontFamily': fam, 'style': 'curated'});
+              }
+            }
+          }
+
+          if (results.isEmpty) {
+            for (final fam in EditorStateSerializer.curatedFonts.take(12)) {
+              results.add({'fontFamily': fam, 'style': 'curated'});
+            }
+          }
+
+          return _ok(
+            id,
+            'search_fonts',
+            'Found ${results.length} matching font(s). Pass any fontFamily to build_pro_design/add_text/set_font to auto-download & apply.',
+            data: {'fonts': results},
           );
         },
       ),

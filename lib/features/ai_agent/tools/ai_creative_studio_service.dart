@@ -13,6 +13,174 @@ import 'package:uuid/uuid.dart';
 import '../models/ai_models.dart';
 import 'tool_validator.dart';
 
+Map<String, dynamic>? _analyzeReferenceIsolate(String path) {
+  try {
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final bytes = file.readAsBytesSync();
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      return null;
+    }
+
+    final origW = decoded.width;
+    final origH = decoded.height;
+    final aspect = origW / origH;
+
+    // Recommend high-res canvas matching the exact reference aspect ratio
+    int recW;
+    int recH;
+    if (aspect >= 1.0) {
+      recW = 1440;
+      recH = (1440 / aspect).round().clamp(480, 2400);
+    } else {
+      recH = 1920;
+      recW = (1920 * aspect).round().clamp(480, 2400);
+    }
+
+    // Downscale to max 160px for ultra-fast color & texture sampling
+    final small = math.max(origW, origH) > 160
+        ? (origW >= origH
+            ? img.copyResize(decoded, width: 160, interpolation: img.Interpolation.average)
+            : img.copyResize(decoded, height: 160, interpolation: img.Interpolation.average))
+        : decoded;
+    final sw = small.width;
+    final sh = small.height;
+
+    String rgbToHex(int r, int g, int b) {
+      final rr = r.clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+      final gg = g.clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+      final bb = b.clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+      return '#$rr$gg$bb';
+    }
+
+    ({int r, int g, int b, double std}) sampleRegion(int x0, int y0, int x1, int y1) {
+      final lx0 = x0.clamp(0, sw - 1);
+      final lx1 = x1.clamp(lx0 + 1, sw);
+      final ly0 = y0.clamp(0, sh - 1);
+      final ly1 = y1.clamp(ly0 + 1, sh);
+      double sr = 0, sg = 0, sb = 0;
+      int n = 0;
+      final samples = <List<int>>[];
+      for (int y = ly0; y < ly1; y++) {
+        for (int x = lx0; x < lx1; x++) {
+          final p = small.getPixel(x, y);
+          final r = p.r.toInt();
+          final g = p.g.toInt();
+          final b = p.b.toInt();
+          sr += r;
+          sg += g;
+          sb += b;
+          n++;
+          samples.add([r, g, b]);
+        }
+      }
+      if (n == 0) return (r: 255, g: 255, b: 255, std: 0.0);
+      final mr = sr / n;
+      final mg = sg / n;
+      final mb = sb / n;
+      double varSum = 0;
+      for (final s in samples) {
+        final dr = s[0] - mr;
+        final dg = s[1] - mg;
+        final db = s[2] - mb;
+        varSum += (dr * dr + dg * dg + db * db) / 3.0;
+      }
+      return (
+        r: mr.round(),
+        g: mg.round(),
+        b: mb.round(),
+        std: math.sqrt(varSum / n),
+      );
+    }
+
+    final bandH = math.max(3, (sh * 0.06).round());
+    final bandW = math.max(3, (sw * 0.06).round());
+
+    final topBand = sampleRegion(0, 0, sw, bandH);
+    final bottomBand = sampleRegion(0, sh - bandH, sw, sh);
+    final leftBand = sampleRegion(0, 0, bandW, sh);
+    final rightBand = sampleRegion(sw - bandW, 0, sw, sh);
+
+    final edgeR = ((topBand.r + bottomBand.r + leftBand.r + rightBand.r) / 4).round();
+    final edgeG = ((topBand.g + bottomBand.g + leftBand.g + rightBand.g) / 4).round();
+    final edgeB = ((topBand.b + bottomBand.b + leftBand.b + rightBand.b) / 4).round();
+
+    final topBotDiff = math.sqrt(
+      math.pow(topBand.r - bottomBand.r, 2) +
+          math.pow(topBand.g - bottomBand.g, 2) +
+          math.pow(topBand.b - bottomBand.b, 2),
+    );
+    final avgEdgeStd = (topBand.std + bottomBand.std + leftBand.std + rightBand.std) / 4.0;
+    final isGradient = topBotDiff > 24 && topBand.std < 26 && bottomBand.std < 26;
+    final isTextured = avgEdgeStd > 24.0;
+
+    // Quantized dominant color palette across the whole design (4-bit bins)
+    final bins = <int, List<int>>{}; // key -> [count, sumR, sumG, sumB]
+    for (int y = 0; y < sh; y += 2) {
+      for (int x = 0; x < sw; x += 2) {
+        final p = small.getPixel(x, y);
+        final r = p.r.toInt();
+        final g = p.g.toInt();
+        final b = p.b.toInt();
+        final key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+        final acc = bins.putIfAbsent(key, () => [0, 0, 0, 0]);
+        acc[0]++;
+        acc[1] += r;
+        acc[2] += g;
+        acc[3] += b;
+      }
+    }
+    final sortedBins = bins.values.toList()..sort((a, b) => b[0].compareTo(a[0]));
+    final palette = <String>[];
+    final paletteRgb = <List<int>>[];
+    for (final b in sortedBins) {
+      if (palette.length >= 6) break;
+      final mr = (b[1] / b[0]).round();
+      final mg = (b[2] / b[0]).round();
+      final mb = (b[3] / b[0]).round();
+      bool tooClose = false;
+      for (final prev in paletteRgb) {
+        final d = math.sqrt(
+          math.pow(mr - prev[0], 2) +
+              math.pow(mg - prev[1], 2) +
+              math.pow(mb - prev[2], 2),
+        );
+        if (d < 36) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) {
+        paletteRgb.add([mr, mg, mb]);
+        palette.add(rgbToHex(mr, mg, mb));
+      }
+    }
+
+    final recBgType = isTextured
+        ? 'image_or_texture'
+        : (isGradient ? 'gradient' : 'solid');
+
+    return {
+      'width': origW,
+      'height': origH,
+      'aspectRatio': double.parse(aspect.toStringAsFixed(3)),
+      'recommendedCanvasWidth': recW,
+      'recommendedCanvasHeight': recH,
+      'edgeBackgroundHex': rgbToHex(edgeR, edgeG, edgeB),
+      'topBgHex': rgbToHex(topBand.r, topBand.g, topBand.b),
+      'bottomBgHex': rgbToHex(bottomBand.r, bottomBand.g, bottomBand.b),
+      'isGradient': isGradient,
+      'isTexturedOrPatterned': isTextured,
+      'edgeTextureScore': double.parse(avgEdgeStd.toStringAsFixed(1)),
+      'recommendedBackgroundType': recBgType,
+      'dominantPalette': palette,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 class _VisionEncodeInput {
   final String path;
   final int maxDim;
@@ -244,6 +412,69 @@ class AiCreativeStudioService {
       }
     }
 
+    // 1.5) Try Google Gemini native image generation if user is on Google AI Studio
+    if (providerKind == AiProviderKind.gemini &&
+        (apiKey ?? '').trim().isNotEmpty) {
+      try {
+        final dio = Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 25),
+            receiveTimeout: const Duration(seconds: 60),
+            validateStatus: (_) => true,
+          ),
+        );
+        final geminiEndpoint =
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${Uri.encodeQueryComponent(apiKey!.trim())}';
+        final resp = await dio.post<dynamic>(
+          geminiEndpoint,
+          data: jsonEncode({
+            'contents': [
+              {
+                'role': 'user',
+                'parts': [
+                  {'text': prompt.trim()},
+                ],
+              },
+            ],
+            'generationConfig': {
+              'responseModalities': ['IMAGE'],
+            },
+          }),
+          options: Options(
+            headers: const {'Content-Type': 'application/json'},
+          ),
+        );
+        if (resp.statusCode == 200 && resp.data is Map) {
+          final candidates = (resp.data as Map)['candidates'];
+          if (candidates is List && candidates.isNotEmpty) {
+            final content = (candidates.first as Map)['content'];
+            final parts = content is Map ? content['parts'] : null;
+            if (parts is List) {
+              for (final part in parts) {
+                if (part is Map && part['inlineData'] is Map) {
+                  final inline = part['inlineData'] as Map;
+                  final b64 = inline['data']?.toString() ?? '';
+                  final mime = inline['mimeType']?.toString() ?? 'image/png';
+                  if (b64.isNotEmpty) {
+                    final bytes = base64Decode(b64);
+                    final ext = mime.contains('jpeg') || mime.contains('jpg')
+                        ? '.jpg'
+                        : '.png';
+                    final file =
+                        File('${dir.path}/ai_${const Uuid().v4()}$ext');
+                    await file.writeAsBytes(bytes, flush: true);
+                    return (path: file.path, error: null);
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Fall through seamlessly to free Pollinations generator
+      }
+    }
+
     // 2) Free zero-key Pollinations AI image generation (works for Gemini / OpenRouter / Groq / all users!)
     try {
       final seed = math.Random().nextInt(999999);
@@ -289,6 +520,15 @@ class AiCreativeStudioService {
     } catch (e) {
       return (path: null, error: 'Image generation failed: $e');
     }
+  }
+
+  /// Analyzes a local reference design image in a background isolate to extract
+  /// exact pixel dimensions, recommended matching canvas size, sampled edge/top/bottom
+  /// background hex colors, texture/gradient detection, and dominant color palette.
+  static Future<Map<String, dynamic>?> analyzeReferenceImage(
+    String imagePath,
+  ) async {
+    return compute(_analyzeReferenceIsolate, imagePath);
   }
 
   /// Renders a custom vector sticker / badge / ribbon / decorative frame / SVG-path graphic

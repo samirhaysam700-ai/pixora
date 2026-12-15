@@ -20,24 +20,61 @@ class EditorStateSerializer {
   EditorStateSerializer._();
 
   static const List<String> curatedFonts = [
+    // Arabic Ruqaa & Calligraphy
+    'Aref Ruqaa',
+    'Aref Ruqaa Ink',
+    'Rakkas',
+    // Arabic Kufi
+    'Reem Kufi',
+    'Reem Kufi Ink',
+    'Noto Kufi Arabic',
+    'Kufam',
+    'Qahiri',
+    // Arabic Naskh / Classic / Literary
+    'Amiri',
+    'Amiri Quran',
+    'Scheherazade New',
+    'Lateef',
+    'Katibeh',
+    // Arabic Nastaliq / Persian / Diwani feel
+    'Gulzar',
+    'Noto Nastaliq Urdu',
+    // Arabic Display / Handwritten / Promo
+    'El Messiri',
+    'Marhey',
+    'Lemonada',
+    'Lalezar',
+    'Vibes',
+    'Changa',
+    'Baloo Bhaijaan 2',
+    'Jomhuria',
+    // Arabic Modern Sans
     'Cairo',
     'Tajawal',
     'Almarai',
-    'Amiri',
-    'Changa',
     'Readex Pro',
-    'Noto Kufi Arabic',
-    'El Messiri',
+    'Alexandria',
     'IBM Plex Sans Arabic',
-    'Lalezar',
-    'Inter',
-    'Poppins',
-    'Montserrat',
+    // English Script / Calligraphy / Handwriting
+    'Great Vibes',
+    'Dancing Script',
+    'Alex Brush',
+    'Allura',
+    'Sacramento',
+    'Pacifico',
+    'Caveat',
+    'Lobster',
+    // English Luxury Serif / Display / Modern
     'Playfair Display',
+    'Cinzel',
+    'Cormorant Garamond',
+    'Abril Fatface',
     'Bebas Neue',
     'Oswald',
+    'Montserrat',
+    'Poppins',
     'Lora',
-    'Pacifico',
+    'Inter',
     'Roboto',
   ];
 

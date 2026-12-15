@@ -359,7 +359,7 @@ class AgentController extends StateNotifier<AgentState> {
       if (b64 != null && b64.isNotEmpty) {
         final isRef = att.role == AiAttachmentRole.reference;
         final caption = isRef
-            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): Study its exact layout, colors, frames, typography & spacing — recreate this faithfully using build_pro_design!]'
+            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): CLONE THIS 1:1! Step 1: call analyze_reference_image to get exact canvas aspect ratio, hex colors & background texture. Step 2: match exact background (solid/gradient/starryNight OR search_pinterest / generate_ai_image(asBackground: true) for textured/illustrated backgrounds). Step 3: copy EVERY photo slot position/tilt/frame, transcribe EVERY Arabic/English phrase VERBATIM in the closest matching Google Font (use search_fonts if needed — auto-downloaded live!). Step 4: hunt/create EVERY missing decoration/tape/floral/sticker via search_picsart -> search_pinterest(removeBackground:true) -> create_custom_sticker -> generate_ai_image(removeBackground:true)!]'
             : '[User Asset Photo (${att.id}, ${att.width}x${att.height}): Place this photo cleanly inside a framed slot via build_pro_design / arrange_photos_layout / place_attached_image(attachmentId: "${att.id}", ...)]';
         final imgObj = AiVisionImage(base64Jpeg: b64, caption: caption);
         visionImages.add(imgObj);
@@ -654,8 +654,9 @@ class AgentController extends StateNotifier<AgentState> {
         final didTargetedVisual = results.any(
           (r) => r.success && targetedVisualTools.contains(r.toolName),
         );
-        final isFullMode = didFullLayout || referenceVisionImages.isNotEmpty;
-        final maxChecksForMode = isFullMode ? 2 : 1;
+        final isReferenceMode = referenceVisionImages.isNotEmpty;
+        final isFullMode = didFullLayout || isReferenceMode;
+        final maxChecksForMode = isReferenceMode ? 3 : (didFullLayout ? 2 : 1);
 
         if ((didFullLayout || didTargetedVisual) &&
             config.allowImagePreview &&
@@ -669,9 +670,11 @@ class AgentController extends StateNotifier<AgentState> {
           );
           if (afterB64 != null && afterB64.isNotEmpty) {
             visualSelfChecks++;
-            final checkCaption = isFullMode
-                ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Self-Check #$visualSelfChecks: Inspect your full rendered design critically! Verify ZERO overlapping photos, ZERO text over faces, clean margins, balanced framing, and faithful match to any Reference Design. Fix any defect before replying.]'
-                : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT: Verify ONLY that the specific edit the user asked for succeeded cleanly (visible, readable, not clipped). STRICTLY DO NOT move, recolor, delete, clear, or rebuild any other existing layers that the user did not ask to change! If the requested edit looks right, reply concisely right now.]';
+            final checkCaption = isReferenceMode
+                ? '[UPDATED CANVAS AFTER YOUR EDITS — Reference Match Check #$visualSelfChecks: Compare your rendered canvas side-by-side against the Reference Design Image! Check: (1) background texture/color match, (2) exact photo count, positions, tilts & frame borders, (3) exact verbatim phrases & matching font style/color/size, (4) missing stickers/tape/florals/ornaments (fetch via search_picsart/search_pinterest or create via create_custom_sticker/generate_ai_image!). Fix ANY mismatch before finishing.]'
+                : isFullMode
+                    ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Self-Check #$visualSelfChecks: Inspect your full rendered design critically! Verify ZERO overlapping photos, ZERO text over faces, clean margins, and balanced framing. Fix any defect before replying.]'
+                    : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT: Verify ONLY that the specific edit the user asked for succeeded cleanly (visible, readable, not clipped). STRICTLY DO NOT move, recolor, delete, clear, or rebuild any other existing layers that the user did not ask to change! If the requested edit looks right, reply concisely right now.]';
             pendingTurnVision = [
               AiVisionImage(
                 base64Jpeg: afterB64,

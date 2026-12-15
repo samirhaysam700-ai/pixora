@@ -344,8 +344,8 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     if (!mounted) return;
     if (_inputCtrl.text.trim().isEmpty) {
       _inputCtrl.text = isAr
-          ? 'حاكِ التصميم المرجعي المرفق بدقة احترافية باستخدام build_pro_design: نفس روح الألوان والإطارات وترتيب الصور، وضع صوري داخل الإطارات بدون أي تداخل، واترك مساحة نظيفة للعنوان والخطوط.'
-          : 'Faithfully recreate the attached reference design using build_pro_design: match its color palette, photo frames, and layout grid, place my photos inside with zero overlap, and keep clean typography margins.';
+          ? 'حاكِ التصميم المرجعي المرفق 1:1 بنفس الشكل بالظبط: ابدأ بتحليل أبعاده وألوانه وخلفيته، وطبّق نفس الخلفية بالظبط (من بنترست أو بالذكاء الاصطناعي لو منقوشة/مزخرفة)، ونفس العبارات المكتوبة بالظبط وبأقرب خط مطابق، ونفس أماكن وميل وإطارات الصور مع صوري، وأي زخارف أو ملصقات أو شريط لاصق أو ورود غير موجودة ابحث عنها في بيكس ارت أو بنترست أو صمّمها وأضفها بدقة.'
+          : 'Clone the attached reference design 1:1 faithfully: first analyze its exact aspect ratio, colors & background, recreate the exact background (via Pinterest or AI generation if textured/illustrated), keep every written phrase verbatim in the closest matching font, match exact photo slots/tilts/frames with my photos, and fetch or design every missing sticker, tape, floral, or ornament via Picsart/Pinterest/custom sticker/AI.';
       setState(() {});
     }
   }
