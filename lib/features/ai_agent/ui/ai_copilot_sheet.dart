@@ -14,6 +14,7 @@ import '../models/ai_models.dart';
 import '../settings/ai_settings_provider.dart';
 import '../settings/ai_settings_screen.dart';
 import '../tools/tool_registry.dart';
+import 'ai_model_picker_sheet.dart';
 
 /// Draggable glassmorphism AI Copilot bottom sheet (half & full height)
 /// with live streaming responses, ticking plan checklist, tool-call cards,
@@ -158,6 +159,21 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     _scrollToBottom();
   }
 
+  Future<void> _switchModelInChat() async {
+    final settingsNotifier = ref.read(aiSettingsProvider.notifier);
+    final cfg = ref.read(aiSettingsProvider).config;
+    final key = await settingsNotifier.readCurrentApiKey();
+    if (!mounted) return;
+    final picked = await AiModelPickerSheet.show(
+      context,
+      config: cfg,
+      apiKey: key,
+    );
+    if (picked != null && mounted) {
+      await settingsNotifier.updateConfig(modelName: picked);
+    }
+  }
+
   String _friendlyErrorText(AiErrorKind kind, String? raw, bool isAr) {
     switch (kind) {
       case AiErrorKind.noApiKey:
@@ -282,15 +298,38 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                                         color: AppColors.textPrimary(isDark),
                                       ),
                                     ),
-                                    Text(
-                                      settings.config.modelName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textDirection: TextDirection.ltr,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.primaryViolet,
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: agent.isRunning
+                                          ? null
+                                          : _switchModelInChat,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              agent.isRunning &&
+                                                      agent.activeModelName !=
+                                                          null
+                                                  ? agent.activeModelName!
+                                                  : settings.config.modelName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              textDirection: TextDirection.ltr,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.primaryViolet,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          const Icon(
+                                            Icons.keyboard_arrow_down_rounded,
+                                            size: 14,
+                                            color: AppColors.primaryViolet,
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ],
@@ -392,7 +431,12 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
                     // Chat Messages or Quick Suggestions
                     Expanded(
                       child: agent.messages.isEmpty && !agent.isRunning
-                          ? _buildWelcomeSuggestions(isAr, isDark)
+                          ? _buildWelcomeSuggestions(
+                              isAr,
+                              isDark,
+                              hasApiKey: settings.hasApiKey,
+                              isOAuthBusy: settings.isOAuthInProgress,
+                            )
                           : ListView.builder(
                               controller: _scrollCtrl,
                               padding:
@@ -538,7 +582,12 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     );
   }
 
-  Widget _buildWelcomeSuggestions(bool isAr, bool isDark) {
+  Widget _buildWelcomeSuggestions(
+    bool isAr,
+    bool isDark, {
+    required bool hasApiKey,
+    required bool isOAuthBusy,
+  }) {
     final chips = isAr
         ? const [
             ('حسّن صورتي واجعلها سينمائية', Icons.movie_filter_rounded),
@@ -554,7 +603,7 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
           ];
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(18, 22, 18, 16),
+      padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
       child: Column(
         children: [
           Container(
@@ -592,7 +641,113 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 18),
+          if (!hasApiKey) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    AppColors.primaryViolet.withValues(alpha: 0.16),
+                    AppColors.primaryPink.withValues(alpha: 0.12),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: AppColors.primaryViolet.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    isAr
+                        ? 'فعّل المساعد والنماذج المجانية (بما فيها OpenAI مجاني) بضغطة واحدة!'
+                        : 'Activate AI Copilot & Free OpenAI Models in 1 tap!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary(isDark),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: isOAuthBusy
+                              ? null
+                              : () async {
+                                  final res = await ref
+                                      .read(aiSettingsProvider.notifier)
+                                      .signInWithOpenRouter(isAr: isAr);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      backgroundColor: res.ok
+                                          ? AppColors.success
+                                          : AppColors.danger,
+                                      content: Text(res.message),
+                                    ),
+                                  );
+                                },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.primaryViolet,
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: isOAuthBusy
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.login_rounded, size: 17),
+                          label: Text(
+                            isAr
+                                ? 'دخول مباشر OpenRouter'
+                                : '1-Click OpenRouter',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const AiSettingsScreen(),
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(
+                          isAr ? 'المزيد' : 'More',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
           Wrap(
             spacing: 8,
             runSpacing: 8,

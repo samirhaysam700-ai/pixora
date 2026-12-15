@@ -54,6 +54,32 @@ class FakeAiProvider implements AiProvider {
       const AiConnectionTestResult(ok: true, message: 'OK', latencyMs: 1);
 }
 
+class _RateLimitAiProvider implements AiProvider {
+  @override
+  String get id => 'rate_limited_provider';
+
+  @override
+  Stream<AiStreamChunk> chat({
+    required List<AiChatMessage> messages,
+    required List<AiToolSpec> tools,
+    String? systemPrompt,
+    String? imageBase64Jpeg,
+    CancelToken? cancelToken,
+  }) async* {
+    throw const AiProviderException(
+      kind: AiErrorKind.rateLimit,
+      message: 'HTTP 429 rate limit',
+      statusCode: 429,
+    );
+  }
+
+  @override
+  Future<AiConnectionTestResult> testConnection({
+    CancelToken? cancelToken,
+  }) async =>
+      const AiConnectionTestResult(ok: false, message: '429');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -351,6 +377,57 @@ void main() {
       expect(fakeProvider.receivedHistories.length, 3);
       expect(agent.state.isRunning, isFalse);
       expect(agent.state.messages.last.content, contains('3'));
+    });
+
+    test('automatically falls back to next free model on HTTP 429 rate limit', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final editor = container.read(editorProvider.notifier);
+      editor.startBlank();
+
+      final fallbackModelsTried = <String>[];
+      final healthyFallback = FakeAiProvider([
+        [
+          const AiStreamChunk(
+            textDelta: 'Completed seamlessly via fallback free model!',
+            isDone: true,
+          ),
+        ],
+      ]);
+
+      final agent = AgentController(
+        editor: editor,
+        registry: ToolRegistry(),
+        persistHistory: false,
+        stepVisualDelay: Duration.zero,
+        retryDelays: const [],
+        providerBuilder: () async => (
+          provider: _RateLimitAiProvider(),
+          config: const AiProviderConfig(
+            providerKind: AiProviderKind.openaiCompatible,
+            baseUrl: 'https://openrouter.ai/api/v1',
+            modelName: 'openai/gpt-oss-120b:free',
+            allowImagePreview: false,
+          ),
+        ),
+        fallbackProviderBuilder: (fallbackConfig) async {
+          fallbackModelsTried.add(fallbackConfig.modelName);
+          return healthyFallback;
+        },
+      );
+      addTearDown(agent.dispose);
+
+      await agent.sendMessage('Say hello');
+
+      expect(fallbackModelsTried, isNotEmpty);
+      expect(fallbackModelsTried.first, 'openai/gpt-oss-20b:free');
+      expect(agent.state.activeModelName, 'openai/gpt-oss-20b:free');
+      expect(agent.state.lastErrorKind, AiErrorKind.none);
+      expect(
+        agent.state.messages.last.content,
+        contains('fallback free model'),
+      );
     });
   });
 }

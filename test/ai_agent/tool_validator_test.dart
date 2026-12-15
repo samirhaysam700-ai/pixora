@@ -149,6 +149,17 @@ void main() {
       expect(res.error, contains('Invalid JSON'));
     });
 
+    test('validates zero-argument tools like list_layers safely', () {
+      final spec = registry.find('list_layers')!.spec;
+      final res = ToolValidator.validate(
+        spec: spec,
+        args: const {},
+        editorState: baseState,
+      );
+      expect(res.isValid, isTrue);
+      expect(res.error, isNull);
+    });
+
     test('parseHexColor handles 3, 6, and 8 digit hex strings', () {
       expect(ToolValidator.parseHexColor('#FFF'), 0xFFFFFFFF);
       expect(ToolValidator.parseHexColor('#FFD700'), 0xFFFFD700);

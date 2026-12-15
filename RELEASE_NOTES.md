@@ -1,14 +1,16 @@
 ### بالعربية
-- **المساعد الذكي المدمج داخل المحرر (`AI Copilot ✨`)**:
-  - زر ذكاء اصطناعي عائم ومضيء داخل صفحة التصميم يفتح نافذة محادثة زجاجية قابلة للسحب (نصف شاشة أو ملء الشاشة) يدعم الكتابة و**الأوامر الصوتية بالعربية والإنجليزية** (`speech_to_text`).
-  - **يتحكّم في المحرر بالكامل تلقائياً عبر 49 أداة حقيقية**: الفلاتر، تعديل الألوان، التأثيرات البصرية، النصوص والخطوط والتدرجات والظل والتقويس، الأشكال والملصقات، الخلفيات، إزالة الخلفية، الرسم بالفرشاة، القوالب والكولاج، مقاسات اللوحة والقص والتدوير، والتصدير!
-  - **خطة تنفيذ حيّة + تراجع بضغطة واحدة**: يعرض خطة الخطوات ويُعلّم عليها مباشرةً مع تحديث اللوحة أمامك، وكل تعديلات الذكاء الاصطناعي تُجمع في **خطوة Undo واحدة** للتراجع عنها بالكامل بضغطة زر!
-  - **مفتاحك الخاص بأمان (BYOM)**: يدعم **OpenAI-Compatible** (OpenAI / OpenRouter / Groq / DeepSeek / خوادم محلية)، و**Google Gemini**، و**Anthropic Claude**، ومزوّد **Custom** مع حفظ المفتاح مشفّراً على جهازك فقط (`flutter_secure_storage`) وزر اختبار الاتصال وخيار السماح برؤية معاينة مصغّرة من الصورة والتأكيد قبل الإجراءات الحساسة.
-- **متاح للأندرويد (APK) والكمبيوتر ويندوز (`.exe` ونسخة محمولة ZIP)**!
+- **دخول مباشر بنقرة واحدة ونماذج OpenAI المجانية (`AI Copilot ✨`)**:
+  - **تسجيل دخول مباشر عبر المتصفح بضغطة واحدة (OpenRouter OAuth 2.0 PKCE)** بنفس سلاسة Buddy بدون نسخ مفاتيح، يفعّل فوراً النماذج المجانية مثل **`openai/gpt-oss-120b:free`** و**`Llama 3.3 70B`** و**`Google Gemma 3 Vision`** و**`Qwen3`**.
+  - **دعم نماذج OpenAI الحقيقية مجاناً عبر GitHub Models**: تشغيل **`openai/gpt-4o-mini`** و**`openai/gpt-4.1-mini`** و**`openai/gpt-4o`** بالرؤية والأدوات مجاناً بحساب GitHub، بالإضافة لقسم مخصّص لـ **Google Gemini المجاني** (`gemini-2.5-flash`) و**Groq المجاني فائق السرعة**.
+  - **متصفح نماذج حيّ + تبديل فوري من المحادثة**: زر «تصفح» ومبدّل سريع في أعلى شاشة المحادثة مع فلتر **«مجاني فقط»**، و**تبديل تلقائي ذكي (Auto-Fallback)** للنموذج المجاني التالي عند حدوث ضغط أو حد طلبات (429).
+- **المساعد الذكي المدمج داخل المحرر (`49 أداة حقيقية`)**:
+  - نافذة محادثة زجاجية قابلة للسحب، أوامر صوتية بالعربية والإنجليزية، خطة تنفيذ حيّة، وتجميع كل تعديلات الذكاء الاصطناعي في خطوة Undo واحدة مع حفظ المفاتيح مشفّرةً على جهازك فقط.
+- **متاح للأندرويد (`.apk`) والكمبيوتر ويندوز (`.exe` ونسخة محمولة ZIP)**!
 
 ### English
-- **In-App Autonomous AI Agent (`AI Copilot ✨`)**:
-  - Glowing floating AI button on the editor canvas opening a draggable glassmorphism bottom sheet with streaming responses, live ticking plan checklist, tool-call status cards, quick suggestion chips, per-project chat history, and Arabic/English voice input (`speech_to_text`).
-  - **49 validated Editor Tools**: canvas sizing, backgrounds, layers, rich typography, tonal adjustments, curated filters, creative effects, crop/flip/rotate, AI background removal, brush strokes, templates, collage, project actions, and export — all wrapped in **ONE atomic Undo step**.
-  - **Bring-Your-Own-Model (BYOM) AI Settings**: streaming SSE providers (`dio`) for OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, local servers), Google Gemini, Anthropic Claude, and Custom endpoints, with encrypted on-device key storage (`flutter_secure_storage`), Test Connection, optional 1024px preview vision toggle, and destructive action confirmation.
+- **1-Click Browser Sign-In & Free OpenAI Models (`AI Copilot ✨`)**:
+  - **Buddy-style 1-Click OpenRouter OAuth 2.0 PKCE Sign-In** (loopback browser login, zero manual key copy/paste) unlocking free models including **`openai/gpt-oss-120b:free`**, `openai/gpt-oss-20b:free`, `Llama 3.3 70B`, `Gemma 3 27B Vision`, and `Qwen3`.
+  - **Real Free OpenAI Models via GitHub Models**: run **`openai/gpt-4o-mini`**, **`openai/gpt-4.1-mini`**, and **`openai/gpt-4o`** (Vision + Tools) for free with a GitHub account, plus dedicated quick-connect cards for **Google Gemini Free Tier** (`gemini-2.5-flash`) and **Groq Free Tier**.
+  - **Live Model Picker & In-Chat Switcher**: searchable live `/models` browser with a **"Free only"** filter toggle, 1-tap model switching inside the chat header, and **automatic free-model fallback** on HTTP 429/503 rate limits.
+- **Full Autonomous AI Copilot (49 Editor Tools)**: draggable glassmorphism chat, AR/EN voice input, live ticking plan checklist, single atomic Undo group, encrypted on-device key storage, and 100% passing unit tests.
 - **Built for both Android (`.apk`) and Windows Desktop (`.exe` installer & portable `.zip`)**.

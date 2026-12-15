@@ -54,8 +54,12 @@ class ToolValidator {
     }
 
     final schema = spec.parameters;
-    final props = (schema['properties'] as Map<String, dynamic>?) ?? const {};
-    final requiredFields = (schema['required'] as List?)?.cast<String>() ?? const [];
+    final rawProps = schema['properties'];
+    final props = rawProps is Map ? rawProps : const <String, dynamic>{};
+    final rawReq = schema['required'];
+    final requiredFields = rawReq is List
+        ? rawReq.map((e) => e.toString()).toList()
+        : const <String>[];
 
     // 1. Check required keys
     for (final req in requiredFields) {
@@ -73,7 +77,7 @@ class ToolValidator {
       if (val == null) continue;
 
       final propSchema = props[key];
-      if (propSchema is! Map<String, dynamic>) {
+      if (propSchema is! Map) {
         // Ignore harmless unknown optional keys rather than crashing, unless strict
         continue;
       }
@@ -160,7 +164,7 @@ class ToolValidator {
   static String? _validateValue(
     String key,
     dynamic val,
-    Map<String, dynamic> schema,
+    Map<dynamic, dynamic> schema,
   ) {
     final type = schema['type'] as String?;
 
@@ -196,7 +200,7 @@ class ToolValidator {
         return 'must have at most $maxItems items.';
       }
       final itemSchema = schema['items'];
-      if (itemSchema is Map<String, dynamic>) {
+      if (itemSchema is Map) {
         for (int i = 0; i < val.length; i++) {
           final itemErr = _validateValue('$key[$i]', val[i], itemSchema);
           if (itemErr != null) return 'item $i: $itemErr';

@@ -2,7 +2,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/ai_models.dart';
+import '../providers/ai_model_catalog_service.dart';
 import '../providers/ai_provider_factory.dart';
+import '../providers/openrouter_oauth_service.dart';
 import 'ai_settings_repository.dart';
 
 class AiSettingsState {
@@ -10,6 +12,7 @@ class AiSettingsState {
   final bool hasApiKey;
   final bool isLoading;
   final bool isTesting;
+  final bool isOAuthInProgress;
   final AiConnectionTestResult? lastTestResult;
 
   const AiSettingsState({
@@ -17,6 +20,7 @@ class AiSettingsState {
     this.hasApiKey = false,
     this.isLoading = false,
     this.isTesting = false,
+    this.isOAuthInProgress = false,
     this.lastTestResult,
   });
 
@@ -25,6 +29,7 @@ class AiSettingsState {
     bool? hasApiKey,
     bool? isLoading,
     bool? isTesting,
+    bool? isOAuthInProgress,
     AiConnectionTestResult? lastTestResult,
     bool clearTestResult = false,
   }) {
@@ -33,6 +38,7 @@ class AiSettingsState {
       hasApiKey: hasApiKey ?? this.hasApiKey,
       isLoading: isLoading ?? this.isLoading,
       isTesting: isTesting ?? this.isTesting,
+      isOAuthInProgress: isOAuthInProgress ?? this.isOAuthInProgress,
       lastTestResult:
           clearTestResult ? null : (lastTestResult ?? this.lastTestResult),
     );
@@ -157,6 +163,81 @@ class AiSettingsNotifier extends StateNotifier<AiSettingsState> {
     state = state.copyWith(hasApiKey: false, clearTestResult: true);
   }
 
+  /// Applies a provider preset AND saves its key securely in one action.
+  Future<void> savePresetWithKey({
+    required AiProviderKind kind,
+    required String baseUrl,
+    required String modelName,
+    required String apiKey,
+  }) async {
+    final next = state.config.copyWith(
+      providerKind: kind,
+      baseUrl: baseUrl,
+      modelName: modelName,
+    );
+    await _repo.saveConfig(next);
+    await _repo.saveApiKey(kind, apiKey.trim());
+    if (!mounted) return;
+    state = state.copyWith(
+      config: next,
+      hasApiKey: apiKey.trim().isNotEmpty,
+      clearTestResult: true,
+    );
+  }
+
+  /// 1-click official OpenRouter OAuth 2.0 PKCE browser sign-in.
+  /// Unlocks free models including `openai/gpt-oss-120b:free` with zero copy/paste!
+  Future<OpenRouterOAuthResult> signInWithOpenRouter({
+    required bool isAr,
+    String preferredModel = 'openai/gpt-oss-120b:free',
+  }) async {
+    if (state.isOAuthInProgress) {
+      return OpenRouterOAuthResult(
+        ok: false,
+        message: isAr ? 'عملية تسجيل الدخول جارية بالفعل...' : 'Sign-in already in progress...',
+      );
+    }
+    state = state.copyWith(isOAuthInProgress: true, clearTestResult: true);
+    final res = await OpenRouterOAuthService.signInWithBrowser(isAr: isAr);
+    if (!mounted) return res;
+
+    if (res.ok && res.apiKey != null && res.apiKey!.isNotEmpty) {
+      final next = state.config.copyWith(
+        providerKind: AiProviderKind.openaiCompatible,
+        baseUrl: AiModelCatalogService.openRouterBaseUrl,
+        modelName: preferredModel,
+      );
+      await _repo.saveConfig(next);
+      await _repo.saveApiKey(AiProviderKind.openaiCompatible, res.apiKey!);
+      if (!mounted) return res;
+      state = state.copyWith(
+        config: next,
+        hasApiKey: true,
+        isOAuthInProgress: false,
+        lastTestResult: AiConnectionTestResult(
+          ok: true,
+          message: res.message,
+        ),
+      );
+    } else {
+      state = state.copyWith(
+        isOAuthInProgress: false,
+        lastTestResult: AiConnectionTestResult(
+          ok: false,
+          message: res.message,
+        ),
+      );
+    }
+    return res;
+  }
+
+  void cancelOpenRouterSignIn() {
+    OpenRouterOAuthService.cancelPendingSignIn();
+    if (mounted && state.isOAuthInProgress) {
+      state = state.copyWith(isOAuthInProgress: false);
+    }
+  }
+
   Future<AiConnectionTestResult> testConnection({String? overrideApiKey}) async {
     _testCancel?.cancel();
     _testCancel = CancelToken();
@@ -191,6 +272,7 @@ class AiSettingsNotifier extends StateNotifier<AiSettingsState> {
   @override
   void dispose() {
     _testCancel?.cancel();
+    OpenRouterOAuthService.cancelPendingSignIn();
     super.dispose();
   }
 }

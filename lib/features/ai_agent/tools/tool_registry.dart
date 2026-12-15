@@ -312,7 +312,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'zoom_to_fit',
           description: 'Resets canvas zoom to 100% fit view.',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) =>
             isAr ? 'ملاءمة اللوحة للشاشة' : 'Zoom canvas to fit',
@@ -330,7 +330,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'list_layers',
           description: 'Returns all layers currently on the canvas with IDs, types, positions, and styles.',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) =>
             isAr ? 'قراءة طبقات التصميم' : 'Inspecting layers',
@@ -1326,7 +1326,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'reset_adjustments',
           description: 'Resets all tonal adjustments back to neutral defaults (destructive).',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         isDestructive: true,
         labelBuilder: (_, {required isAr}) =>
@@ -1344,7 +1344,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'list_filters',
           description: 'Lists all available curated color filters by ID, name, and category.',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) =>
             isAr ? 'استعراض الفلاتر المتاحة' : 'Listing filters',
@@ -1406,7 +1406,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'remove_filter',
           description: 'Removes the active filter (restores original colors).',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) =>
             isAr ? 'إزالة الفلتر' : 'Remove filter',
@@ -1800,7 +1800,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'undo',
           description: 'Undoes the last editor action.',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) => isAr ? 'تراجع (Undo)' : 'Undo',
         executor: (ctx, id, args) async {
@@ -1816,7 +1816,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'redo',
           description: 'Redoes the last undone editor action.',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) => isAr ? 'إعادة (Redo)' : 'Redo',
         executor: (ctx, id, args) async {
@@ -1832,7 +1832,7 @@ class ToolRegistry {
         spec: const AiToolSpec(
           name: 'save_project',
           description: 'Saves the current project immediately to local storage and cloud.',
-          parameters: {'type': 'object', 'properties': {}},
+          parameters: {'type': 'object', 'properties': <String, dynamic>{}},
         ),
         labelBuilder: (_, {required isAr}) =>
             isAr ? 'حفظ المشروع' : 'Save project',

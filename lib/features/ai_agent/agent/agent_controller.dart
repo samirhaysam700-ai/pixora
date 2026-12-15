@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import '../../editor/providers/custom_fonts_provider.dart';
 import '../../editor/providers/editor_provider.dart';
 import '../models/ai_models.dart';
+import '../providers/ai_model_catalog_service.dart';
 import '../providers/ai_provider.dart';
 import '../providers/ai_provider_factory.dart';
 import '../settings/ai_settings_provider.dart';
@@ -40,6 +41,7 @@ class AgentState {
   final String? lastErrorMessage;
   final bool lastRunCanUndo;
   final int currentStep;
+  final String? activeModelName;
 
   const AgentState({
     this.projectId = '',
@@ -52,6 +54,7 @@ class AgentState {
     this.lastErrorMessage,
     this.lastRunCanUndo = false,
     this.currentStep = 0,
+    this.activeModelName,
   });
 
   AgentState copyWith({
@@ -67,6 +70,7 @@ class AgentState {
     bool clearError = false,
     bool? lastRunCanUndo,
     int? currentStep,
+    String? activeModelName,
   }) {
     return AgentState(
       projectId: projectId ?? this.projectId,
@@ -83,12 +87,17 @@ class AgentState {
           clearError ? null : (lastErrorMessage ?? this.lastErrorMessage),
       lastRunCanUndo: lastRunCanUndo ?? this.lastRunCanUndo,
       currentStep: currentStep ?? this.currentStep,
+      activeModelName: activeModelName ?? this.activeModelName,
     );
   }
 }
 
 typedef ProviderBuilder = Future<({AiProvider provider, AiProviderConfig config})>
     Function();
+
+typedef FallbackProviderBuilder = Future<AiProvider?> Function(
+  AiProviderConfig fallbackConfig,
+);
 
 typedef DestructiveConfirmCallback = Future<bool> Function(
   AiToolCall call,
@@ -108,6 +117,7 @@ class AgentController extends StateNotifier<AgentState> {
   final EditorNotifier _editor;
   final ToolRegistry _registry;
   final ProviderBuilder _providerBuilder;
+  final FallbackProviderBuilder? _fallbackProviderBuilder;
   final List<String> Function()? _extraFontsBuilder;
   final bool _persistHistory;
   final Duration _stepVisualDelay;
@@ -120,6 +130,7 @@ class AgentController extends StateNotifier<AgentState> {
     required EditorNotifier editor,
     required ToolRegistry registry,
     required ProviderBuilder providerBuilder,
+    FallbackProviderBuilder? fallbackProviderBuilder,
     List<String> Function()? extraFontsBuilder,
     bool persistHistory = true,
     Duration stepVisualDelay = const Duration(milliseconds: 110),
@@ -130,6 +141,7 @@ class AgentController extends StateNotifier<AgentState> {
   })  : _editor = editor,
         _registry = registry,
         _providerBuilder = providerBuilder,
+        _fallbackProviderBuilder = fallbackProviderBuilder,
         _extraFontsBuilder = extraFontsBuilder,
         _persistHistory = persistHistory,
         _stepVisualDelay = stepVisualDelay,
@@ -336,6 +348,7 @@ class AgentController extends StateNotifier<AgentState> {
       clearError: true,
       clearConfirmation: true,
       currentStep: 0,
+      activeModelName: config.modelName,
     );
     await _saveHistory();
 
@@ -366,13 +379,17 @@ class AgentController extends StateNotifier<AgentState> {
           hasImageAttached: step == 1 && previewB64 != null,
         );
 
-        final turn = await _streamTurnWithRetry(
+        final turnResult = await _streamTurnWithFreeFallback(
           provider: provider,
+          config: config,
           messages: state.messages,
           tools: _registry.specs,
           systemPrompt: systemPrompt,
           imageBase64Jpeg: step == 1 ? previewB64 : null,
         );
+        provider = turnResult.provider;
+        config = turnResult.config;
+        final turn = turnResult.turn;
 
         if (_stoppedByUser || !mounted) break;
 
@@ -628,6 +645,78 @@ class AgentController extends StateNotifier<AgentState> {
     }
   }
 
+  /// Runs `_streamTurnWithRetry` and, if an OpenRouter `:free` or GitHub Models
+  /// free model hits rate-limit (429) or temporary overload (503), automatically
+  /// fails over through `AiModelCatalogService.freeFallbackChainFor(config)`.
+  Future<({
+    ({String text, List<AiToolCall> toolCalls}) turn,
+    AiProvider provider,
+    AiProviderConfig config,
+  })> _streamTurnWithFreeFallback({
+    required AiProvider provider,
+    required AiProviderConfig config,
+    required List<AiChatMessage> messages,
+    required List<AiToolSpec> tools,
+    required String systemPrompt,
+    required String? imageBase64Jpeg,
+  }) async {
+    try {
+      final turn = await _streamTurnWithRetry(
+        provider: provider,
+        messages: messages,
+        tools: tools,
+        systemPrompt: systemPrompt,
+        imageBase64Jpeg: imageBase64Jpeg,
+      );
+      return (turn: turn, provider: provider, config: config);
+    } on AiProviderException catch (firstError) {
+      final canFallback = !_stoppedByUser &&
+          _fallbackProviderBuilder != null &&
+          (firstError.kind == AiErrorKind.rateLimit ||
+              firstError.kind == AiErrorKind.serverError);
+      if (!canFallback) rethrow;
+
+      final candidates =
+          AiModelCatalogService.freeFallbackChainFor(config).take(3).toList();
+      if (candidates.isEmpty) rethrow;
+
+      AiProviderException lastError = firstError;
+      for (final nextModel in candidates) {
+        if (_stoppedByUser || !mounted) break;
+        final fallbackConfig = config.copyWith(modelName: nextModel);
+        final fallbackProvider = await _fallbackProviderBuilder(fallbackConfig);
+        if (fallbackProvider == null) continue;
+        if (mounted) {
+          state = state.copyWith(
+            activeModelName: nextModel,
+            streamingText: '',
+          );
+        }
+        try {
+          final turn = await _streamTurnWithRetry(
+            provider: fallbackProvider,
+            messages: messages,
+            tools: tools,
+            systemPrompt: systemPrompt,
+            imageBase64Jpeg: imageBase64Jpeg,
+          );
+          return (
+            turn: turn,
+            provider: fallbackProvider,
+            config: fallbackConfig,
+          );
+        } on AiProviderException catch (e) {
+          lastError = e;
+          if (e.kind != AiErrorKind.rateLimit &&
+              e.kind != AiErrorKind.serverError) {
+            rethrow;
+          }
+        }
+      }
+      throw lastError;
+    }
+  }
+
   /// Calls `provider.chat` with exponential backoff retry on transient errors.
   Future<({String text, List<AiToolCall> toolCalls})> _streamTurnWithRetry({
     required AiProvider provider,
@@ -716,6 +805,14 @@ final agentControllerProvider =
         apiKey: apiKey,
       );
       return (provider: provider, config: config);
+    },
+    fallbackProviderBuilder: (fallbackConfig) async {
+      final settingsNotifier = ref.read(aiSettingsProvider.notifier);
+      final apiKey = (await settingsNotifier.readCurrentApiKey()).trim();
+      return AiProviderFactory.create(
+        config: fallbackConfig,
+        apiKey: apiKey,
+      );
     },
   );
 });
