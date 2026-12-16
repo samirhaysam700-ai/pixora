@@ -13,7 +13,6 @@ import '../../editor/screens/photo_enhancer_studio_screen.dart';
 import '../../editor/screens/tableau_clone_screen.dart';
 import '../../pdf/screens/pdf_reader_screen.dart';
 import '../../projects/services/project_share_service.dart';
-import '../../templates/models/template_model.dart';
 import 'file_converter_screen.dart';
 import 'id_card_scanner_screen.dart';
 import 'image_ocr_screen.dart';
