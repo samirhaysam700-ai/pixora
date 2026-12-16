@@ -1635,6 +1635,34 @@ class EditorNotifier extends StateNotifier<EditorState> {
     _commit('Background', state.copyWith(background: bg));
   }
 
+  /// Promotes an image layer to become the full canvas background in ONE atomic
+  /// undoable step (Canva-style): sets the image as `BackgroundType.image` and
+  /// removes the duplicate foreground layer cleanly.
+  void setLayerAsBackground(String layerId) {
+    final idx = state.layers.indexWhere((l) => l.id == layerId);
+    if (idx < 0) return;
+    final layer = state.layers[idx];
+    final path = layer.imagePath?.trim();
+    if (layer.type != LayerType.image || path == null || path.isEmpty) return;
+
+    final nextLayers = state.layers.where((l) => l.id != layerId).toList();
+    final nextBg = state.background.copyWith(
+      type: BackgroundType.image,
+      imagePath: path,
+    );
+    _commit(
+      'Set as Background',
+      state.copyWith(
+        background: nextBg,
+        layers: nextLayers,
+        clearSelection: true,
+        selectedLayerIds: const {},
+        multiSelectMode: false,
+        clearInnerCrop: true,
+      ),
+    );
+  }
+
   // ---- Layers ----
 
   EditorLayer addTextLayer({

@@ -23,25 +23,29 @@ Future<void> showPinterestEditorSheet(
   BuildContext context, {
   required Future<void> Function(String localPath, PinterestPin pin)
       onInsertLocalFile,
+  bool forBackground = false,
 }) =>
     _showMediaSearchEditorSheet(
       context,
       source: MediaSearchSource.pinterest,
       onInsertLocalFile: onInsertLocalFile,
+      forBackground: forBackground,
     );
 
-/// Opens the in-app Picsart Stickers Search bottom sheet directly inside the Editor
-/// with the exact same features as Pinterest Search (infinite scroll, similar stickers,
+/// Opens the in-app Picsart Stickers/Backgrounds Search bottom sheet directly inside the Editor
+/// with the exact same features as Pinterest Search (infinite scroll, similar items,
 /// search history, link-only used history, offline favorites & 1-tap canvas insert).
 Future<void> showPicsartEditorSheet(
   BuildContext context, {
   required Future<void> Function(String localPath, PinterestPin pin)
       onInsertLocalFile,
+  bool forBackground = false,
 }) =>
     _showMediaSearchEditorSheet(
       context,
       source: MediaSearchSource.picsart,
       onInsertLocalFile: onInsertLocalFile,
+      forBackground: forBackground,
     );
 
 /// Opens the Pixabay-powered Elements bottom sheet directly inside the Editor:
@@ -67,6 +71,7 @@ Future<void> _showMediaSearchEditorSheet(
   required Future<void> Function(String localPath, PinterestPin pin)
       onInsertLocalFile,
   VoidCallback? onOpenLocalShapes,
+  bool forBackground = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -85,6 +90,7 @@ Future<void> _showMediaSearchEditorSheet(
         child: PinterestSearchView(
           source: source,
           inEditorSheet: true,
+          forBackground: forBackground,
           onInsertLocalFile: (path, pin) async {
             Navigator.of(ctx).pop();
             await onInsertLocalFile(path, pin);
@@ -101,12 +107,13 @@ Future<void> _showMediaSearchEditorSheet(
   );
 }
 
-/// Reusable Native In-App Masonry Search (Pinterest Photos, Picsart Stickers & Pixabay Elements),
+/// Reusable Native In-App Masonry Search (Pinterest Photos, Picsart Stickers/Backgrounds & Pixabay Elements),
 /// Similar Items, Infinite Scroll Pagination, Offline Favorites, Used History,
 /// Search History, Save-to-Gallery & Insert-to-Canvas View!
 class PinterestSearchView extends ConsumerStatefulWidget {
   final MediaSearchSource source;
   final bool inEditorSheet;
+  final bool forBackground;
   final Future<void> Function(String localPath, PinterestPin pin)?
       onInsertLocalFile;
   final VoidCallback? onOpenLocalShapes;
@@ -115,6 +122,7 @@ class PinterestSearchView extends ConsumerStatefulWidget {
     super.key,
     this.source = MediaSearchSource.pinterest,
     this.inEditorSheet = false,
+    this.forBackground = false,
     this.onInsertLocalFile,
     this.onOpenLocalShapes,
   });
@@ -190,8 +198,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     String? bookmark,
   }) =>
       switch (widget.source) {
-        MediaSearchSource.picsart =>
-          PicsartService.search(query, bookmark: bookmark),
+        MediaSearchSource.picsart => PicsartService.search(
+            query,
+            bookmark: bookmark,
+            backgroundsOnly: widget.forBackground,
+          ),
         MediaSearchSource.pixabay => PixabayService.search(
             query,
             imageType: _pixabayType,
@@ -206,8 +217,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     String? backQuery,
   }) =>
       switch (widget.source) {
-        MediaSearchSource.picsart =>
-          PicsartService.getSimilarPins(pin, backQuery: backQuery),
+        MediaSearchSource.picsart => PicsartService.getSimilarPins(
+            pin,
+            backQuery: backQuery,
+            backgroundsOnly: widget.forBackground,
+          ),
         MediaSearchSource.pixabay => PixabayService.getSimilarPins(
             pin,
             backQuery: backQuery,
@@ -339,13 +353,49 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     'abstract',
   ];
 
+  static const _bgTagsAr = [
+    'خلفيات فخمة',
+    'خلفيات ناعمة',
+    'رخام وذهبي',
+    'خلفيات سادة جمالية',
+    'سماء ونجوم',
+    'خلفية ورقية',
+    'خلفيات نيون',
+    'ورود ناعمة',
+    'خلفيات إسلامية',
+    'طبيعة جمالية',
+  ];
+
+  static const _bgTagsEn = [
+    'aesthetic background',
+    'luxury dark background',
+    'pastel gradient wallpaper',
+    'marble gold texture',
+    'minimal paper texture',
+    'starry night sky',
+    'neon abstract background',
+    'floral aesthetic wallpaper',
+    'nature bokeh background',
+    'studio backdrop',
+  ];
+
   @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    // Load smart suggestions ONLY when the user opens this sheet (zero pre-loading!)
+    // Load smart suggestions (or curated backgrounds when opened from Background Panel)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadSmartSuggestions();
+      if (!mounted) return;
+      if (widget.forBackground) {
+        final isArUi = AppStrings.of(context).isAr;
+        _runSearch(
+          isArUi ? 'خلفيات فخمة للتصميم' : 'aesthetic background wallpaper',
+          saveToHistory: false,
+          fillSearchBox: false,
+        );
+      } else {
+        _loadSmartSuggestions();
+      }
     });
   }
 
@@ -480,7 +530,11 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     }
   }
 
-  Future<void> _runSearch(String query) async {
+  Future<void> _runSearch(
+    String query, {
+    bool saveToHistory = true,
+    bool fillSearchBox = true,
+  }) async {
     final q = query.trim();
     if (q.isEmpty) {
       await _loadSmartSuggestions();
@@ -489,14 +543,18 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     FocusScope.of(context).unfocus();
     final gen = ++_requestGen;
     _serviceCancelActiveRequests();
-    ref.read(_historyProvider.notifier).addQuery(q);
+    if (saveToHistory) {
+      ref.read(_historyProvider.notifier).addQuery(q);
+    }
     setState(() {
       _viewMode = _PinViewMode.search;
       _similarStack.clear();
       _activeQuery = q;
       _activeSuggestion = null;
       _translatedQuery = null;
-      _searchCtrl.text = q;
+      if (fillSearchBox) {
+        _searchCtrl.text = q;
+      }
       _loading = true;
       _errorMsg = null;
       _pins = const [];
@@ -896,17 +954,27 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          widget.inEditorSheet
-                              ? Icons.add_photo_alternate_rounded
-                              : Icons.edit_rounded,
+                          widget.forBackground
+                              ? Icons.wallpaper_rounded
+                              : widget.inEditorSheet
+                                  ? Icons.add_photo_alternate_rounded
+                                  : Icons.edit_rounded,
                           color: Colors.white,
                           size: 20,
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          widget.inEditorSheet
-                              ? (s.isAr ? 'إضافة لسبورة التصميم' : 'Add to Canvas')
-                              : (s.isAr ? 'استخدام في التصميم' : 'Use in Design'),
+                          widget.forBackground
+                              ? (s.isAr
+                                  ? 'تعيين كخلفية للتصميم'
+                                  : 'Set as Background')
+                              : widget.inEditorSheet
+                                  ? (s.isAr
+                                      ? 'إضافة لسبورة التصميم'
+                                      : 'Add to Canvas')
+                                  : (s.isAr
+                                      ? 'استخدام في التصميم'
+                                      : 'Use in Design'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 14,
@@ -998,11 +1066,13 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
     final favorites = ref.watch(_favProvider);
     final usedPins = ref.watch(_usedProvider);
     final searchHistory = ref.watch(_historyProvider);
-    final quickTags = _isPicsart
-        ? (s.isAr ? _picsartTagsAr : _picsartTagsEn)
-        : _isPixabay
-            ? (s.isAr ? _pixabayTagsAr : _pixabayTagsEn)
-            : (s.isAr ? _quickTagsAr : _quickTagsEn);
+    final quickTags = widget.forBackground
+        ? (s.isAr ? _bgTagsAr : _bgTagsEn)
+        : _isPicsart
+            ? (s.isAr ? _picsartTagsAr : _picsartTagsEn)
+            : _isPixabay
+                ? (s.isAr ? _pixabayTagsAr : _pixabayTagsEn)
+                : (s.isAr ? _quickTagsAr : _quickTagsEn);
 
     final bool inSimilarMode = _similarStack.isNotEmpty;
     final List<PinterestPin> displayPins = _viewMode == _PinViewMode.favorites
@@ -1081,16 +1151,24 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                                         ? 'المستخدمة (${usedPins.length})'
                                         : 'Used (${usedPins.length})')
                                     : _isPicsart
-                                        ? (s.isAr
-                                            ? 'بحث ستيكرات Picsart'
-                                            : 'Picsart Stickers')
+                                        ? (widget.forBackground
+                                            ? (s.isAr
+                                                ? 'خلفيات بيكس ارت Picsart'
+                                                : 'Picsart Backgrounds')
+                                            : (s.isAr
+                                                ? 'بحث ستيكرات Picsart'
+                                                : 'Picsart Stickers'))
                                         : _isPixabay
                                             ? (s.isAr
                                                 ? 'العناصر'
                                                 : 'Elements')
-                                            : (s.isAr
-                                                ? 'بحث صور Pinterest'
-                                                : 'Pinterest Search'),
+                                            : (widget.forBackground
+                                                ? (s.isAr
+                                                    ? 'خلفيات بنترست Pinterest'
+                                                    : 'Pinterest Backgrounds')
+                                                : (s.isAr
+                                                    ? 'بحث صور Pinterest'
+                                                    : 'Pinterest Search')),
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 15.5,
@@ -1235,17 +1313,21 @@ class _PinterestSearchViewState extends ConsumerState<PinterestSearchView> {
                           textInputAction: TextInputAction.search,
                           onSubmitted: _runSearch,
                           decoration: InputDecoration(
-                            hintText: _isPicsart
+                            hintText: widget.forBackground
                                 ? (s.isAr
-                                    ? 'ابحث عن ستيكرات، ملصقات، زخارف...'
-                                    : 'Search transparent stickers, icons...')
-                                : _isPixabay
+                                    ? 'ابحث عن خلفية للتصميم...'
+                                    : 'Search backgrounds & wallpapers...')
+                                : _isPicsart
                                     ? (s.isAr
-                                        ? 'ابحث بالعربي أو الإنجليزي عن عناصر، رسومات، أيقونات...'
-                                        : 'Search elements, illustrations, icons, photos...')
-                                    : (s.isAr
-                                        ? 'ابحث عن صور، خلفيات، عناصر...'
-                                        : 'Search photos, backgrounds, ideas...'),
+                                        ? 'ابحث عن ستيكرات، ملصقات، زخارف...'
+                                        : 'Search transparent stickers, icons...')
+                                    : _isPixabay
+                                        ? (s.isAr
+                                            ? 'ابحث بالعربي أو الإنجليزي عن عناصر، رسومات، أيقونات...'
+                                            : 'Search elements, illustrations, icons, photos...')
+                                        : (s.isAr
+                                            ? 'ابحث عن صور، خلفيات، عناصر...'
+                                            : 'Search photos, backgrounds, ideas...'),
                             hintStyle: TextStyle(
                               fontSize: 13,
                               color: AppColors.textMuted(isDark),

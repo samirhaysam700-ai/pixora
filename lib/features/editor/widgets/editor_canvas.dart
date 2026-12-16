@@ -4908,6 +4908,25 @@ class _EditorCanvasState extends ConsumerState<EditorCanvas> {
                             },
                           ),
                         if (!isMulti && layer.type == LayerType.image) ...[
+                          if (layer.imagePath != null &&
+                              layer.imagePath!.trim().isNotEmpty)
+                            _moreListTile(
+                              icon: Icons.wallpaper_rounded,
+                              label: s.isAr
+                                  ? 'تعيين كخلفية للتصميم'
+                                  : 'Set as Design Background',
+                              color: AppColors.primaryViolet,
+                              isDark: isDark,
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                notifier.setLayerAsBackground(layer.id);
+                                showToast(
+                                  s.isAr
+                                      ? 'تم تعيين الصورة كخلفية للتصميم ✓'
+                                      : 'Image set as design background ✓',
+                                );
+                              },
+                            ),
                           if (layer.imagePath != null)
                             _moreListTile(
                               icon: Icons.crop_rounded,

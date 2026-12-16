@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/color_picker_sheet.dart';
+import '../../../pinterest/widgets/pinterest_search_view.dart';
 import '../../models/background_state.dart';
 import '../../providers/editor_provider.dart';
 
@@ -28,6 +29,38 @@ class BackgroundPanel extends ConsumerWidget {
             bg.copyWith(type: BackgroundType.image, imagePath: picked.path),
           );
     } catch (_) {}
+  }
+
+  Future<void> _searchPinterestBackground(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    await showPinterestEditorSheet(
+      context,
+      forBackground: true,
+      onInsertLocalFile: (localPath, _) async {
+        final bg = ref.read(editorProvider).background;
+        ref.read(editorProvider.notifier).setBackground(
+              bg.copyWith(type: BackgroundType.image, imagePath: localPath),
+            );
+      },
+    );
+  }
+
+  Future<void> _searchPicsartBackground(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    await showPicsartEditorSheet(
+      context,
+      forBackground: true,
+      onInsertLocalFile: (localPath, _) async {
+        final bg = ref.read(editorProvider).background;
+        ref.read(editorProvider.notifier).setBackground(
+              bg.copyWith(type: BackgroundType.image, imagePath: localPath),
+            );
+      },
+    );
   }
 
   @override
@@ -64,6 +97,22 @@ class BackgroundPanel extends ConsumerWidget {
               const SizedBox(width: 6),
               _chip(s.bgImage, bg.type == BackgroundType.image, isDark,
                   () => _pickBgImage(ref)),
+              const SizedBox(width: 6),
+              _iconChip(
+                label: s.isAr ? 'بنترست' : 'Pinterest',
+                icon: Icons.push_pin_rounded,
+                iconColor: const Color(0xFFE60023),
+                isDark: isDark,
+                onTap: () => _searchPinterestBackground(context, ref),
+              ),
+              const SizedBox(width: 6),
+              _iconChip(
+                label: s.isAr ? 'بيكس ارت' : 'Picsart',
+                icon: Icons.auto_awesome_rounded,
+                iconColor: const Color(0xFFC81D9C),
+                isDark: isDark,
+                onTap: () => _searchPicsartBackground(context, ref),
+              ),
               const SizedBox(width: 6),
               _chip(s.transparent, bg.type == BackgroundType.transparent, isDark, () {
                 notifier.setBackground(bg.copyWith(type: BackgroundType.transparent));
@@ -197,6 +246,43 @@ class BackgroundPanel extends ConsumerWidget {
             fontWeight: active ? FontWeight.w700 : FontWeight.w600,
             color: active ? Colors.white : AppColors.textPrimary(isDark),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _iconChip({
+    required String label,
+    required IconData icon,
+    required Color iconColor,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: iconColor.withValues(alpha: isDark ? 0.18 : 0.10),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: iconColor.withValues(alpha: 0.40),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: iconColor),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary(isDark),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -93,12 +93,14 @@ class PicsartService {
     }
   }
 
-  /// Searches Picsart stickers. Uses Picsart's `metadata.next_page` cursor as [bookmark]
-  /// so infinite scrolling always fetches genuinely new pages without duplicates.
+  /// Searches Picsart stickers (or HD photo/background images when [backgroundsOnly] is true).
+  /// Uses Picsart's `metadata.next_page` cursor as [bookmark] so infinite scrolling always
+  /// fetches genuinely new pages without duplicates.
   static Future<PinterestSearchResult> search(
     String query, {
     String? bookmark,
     int limit = 60,
+    bool backgroundsOnly = false,
   }) async {
     final q = query.trim();
     if (q.isEmpty) {
@@ -107,11 +109,13 @@ class PicsartService {
 
     await _ensureSession();
 
+    final endpointPath =
+        backgroundsOnly ? '/web-search/image' : '/web-search/sticker';
     final Uri uri = (bookmark != null && bookmark.startsWith('https://'))
         ? Uri.parse(bookmark)
         : Uri.https(
             'api.picsart.com',
-            '/web-search/sticker',
+            endpointPath,
             <String, String>{
               'q': q,
               'limit': '$limit',
@@ -121,7 +125,9 @@ class PicsartService {
           );
 
     final encodedQ = Uri.encodeComponent(q);
-    final referer = 'https://picsart.com/search?category=stickers&keyword=$encodedQ';
+    final category = backgroundsOnly ? 'images' : 'stickers';
+    final referer =
+        'https://picsart.com/search?category=$category&keyword=$encodedQ';
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 18);
@@ -174,23 +180,32 @@ class PicsartService {
     }
   }
 
-  /// Fetches similar stickers based on the sticker's title (cleaned) or [backQuery].
+  /// Fetches similar items based on the item's title (cleaned) or [backQuery].
   static Future<List<PinterestPin>> getSimilarPins(
     PinterestPin pin, {
     String? backQuery,
+    bool backgroundsOnly = false,
   }) async {
     try {
       final cleaned = cleanTitleForSearch(pin.title);
       final primaryQuery = cleaned ?? (backQuery?.trim() ?? '');
       if (primaryQuery.isEmpty) return const [];
 
-      final res = await search(primaryQuery, limit: 60);
+      final res = await search(
+        primaryQuery,
+        limit: 60,
+        backgroundsOnly: backgroundsOnly,
+      );
       final filtered = res.pins.where((p) => p.id != pin.id).toList();
       if (filtered.isNotEmpty) return filtered;
 
       final fallback = backQuery?.trim() ?? '';
       if (fallback.isNotEmpty && fallback != primaryQuery) {
-        final res2 = await search(fallback, limit: 60);
+        final res2 = await search(
+          fallback,
+          limit: 60,
+          backgroundsOnly: backgroundsOnly,
+        );
         return res2.pins.where((p) => p.id != pin.id).toList();
       }
       return const [];
