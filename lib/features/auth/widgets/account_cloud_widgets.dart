@@ -361,6 +361,48 @@ class AccountCloudCard extends ConsumerWidget {
                 ),
               ],
             ),
+            if (totalProjects > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.success.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.success.withValues(alpha: 0.30),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.cloud_upload_rounded,
+                      size: 16,
+                      color: AppColors.success,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.isAr
+                            ? (totalProjects == 1
+                                ? 'سيتم نقل وحفظ تصميمك الموجود على الجهاز تلقائياً إلى حسابك بدون مسح أي شيء ☁️'
+                                : 'سيتم نقل وحفظ $totalProjects تصاميم موجودة على الجهاز تلقائياً إلى حسابك بدون مسح أي شيء ☁️')
+                            : 'Your $totalProjects device design${totalProjects == 1 ? '' : 's'} will automatically transfer & upload to your account.',
+                        style: TextStyle(
+                          fontSize: 11.4,
+                          color: isDark
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFF15803D),
+                          fontWeight: FontWeight.w700,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (auth.error != null) ...[
               const SizedBox(height: 10),
               Container(
@@ -412,15 +454,22 @@ class AccountCloudCard extends ConsumerWidget {
                   onPressed: auth.isLoading
                       ? null
                       : () async {
+                          final guestCount = ref.read(projectsProvider).length;
                           final ok =
                               await authNotifier.signInWithGoogle(isAr: s.isAr);
                           if (ok && context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  s.isAr
-                                      ? 'أهلاً بك! جاري مزامنة مشاريعك سحابياً ☁️'
-                                      : 'Welcome! Syncing your projects to the cloud ☁️',
+                                  guestCount > 0
+                                      ? (s.isAr
+                                          ? (guestCount == 1
+                                              ? 'أهلاً بك! تم نقل تصميمك من الجهاز إلى حسابك وجاري رفعه سحابياً ☁️✓'
+                                              : 'أهلاً بك! تم نقل $guestCount تصاميم من الجهاز إلى حسابك وجاري رفعها سحابياً ☁️✓')
+                                          : 'Welcome! Migrating $guestCount device design${guestCount == 1 ? '' : 's'} & uploading to your account ☁️✓')
+                                      : (s.isAr
+                                          ? 'أهلاً بك! جاري مزامنة مشاريعك سحابياً ☁️'
+                                          : 'Welcome! Syncing your projects to the cloud ☁️'),
                                 ),
                               ),
                             );
@@ -831,6 +880,8 @@ class _EmailAuthBottomSheetState extends ConsumerState<_EmailAuthBottomSheet> {
       _localMessageIsSuccess = false;
     });
 
+    final guestCount =
+        ref.read(authProvider).isSignedIn ? 0 : ref.read(projectsProvider).length;
     final notifier = ref.read(authProvider.notifier);
     final bool ok;
     if (_isSignUp) {
@@ -854,13 +905,19 @@ class _EmailAuthBottomSheetState extends ConsumerState<_EmailAuthBottomSheet> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _isSignUp
+            guestCount > 0
                 ? (s.isAr
-                    ? 'تم إنشاء حسابك بنجاح! جاري مزامنة مشاريعك سحابياً ☁️'
-                    : 'Account created! Syncing your projects to the cloud ☁️')
-                : (s.isAr
-                    ? 'أهلاً بعودتك! جاري مزامنة مشاريعك سحابياً ☁️'
-                    : 'Welcome back! Syncing your projects to the cloud ☁️'),
+                    ? (guestCount == 1
+                        ? 'تم حفظ ونقل تصميمك من الجهاز إلى حسابك وجاري رفعه سحابياً ☁️✓'
+                        : 'تم حفظ ونقل $guestCount تصاميم من الجهاز إلى حسابك وجاري رفعها سحابياً ☁️✓')
+                    : 'Migrated $guestCount device design${guestCount == 1 ? '' : 's'} to your account — uploading to cloud ☁️✓')
+                : (_isSignUp
+                    ? (s.isAr
+                        ? 'تم إنشاء حسابك بنجاح! جاري مزامنة مشاريعك سحابياً ☁️'
+                        : 'Account created! Syncing your projects to the cloud ☁️')
+                    : (s.isAr
+                        ? 'أهلاً بعودتك! جاري مزامنة مشاريعك سحابياً ☁️'
+                        : 'Welcome back! Syncing your projects to the cloud ☁️')),
           ),
         ),
       );

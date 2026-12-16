@@ -39,19 +39,35 @@ class ProjectsNotifier extends StateNotifier<List<ProjectModel>> {
   String get currentScope => _currentScope;
 
   /// Switches the active workspace scope immediately if [uid] differs from current scope.
-  /// Always clears previous account's projects from memory before loading the target account.
-  Future<void> ensureAccountScope(String? uid) async {
+  /// - Signing into an account (`uid != null`) automatically migrates any guest
+  ///   designs created while signed out into the account so nothing is ever lost
+  ///   or erased, and `CloudSyncNotifier.syncAllNow()` uploads them right away.
+  /// - Signing out / switching between accounts strictly clears the previous
+  ///   signed-in account's projects from memory (Canva-style account isolation).
+  Future<int> ensureAccountScope(String? uid) async {
     final targetScope = AtomicProjectStorage.scopeForUid(uid);
-    if (_currentScope != targetScope) {
+    final prevScope = _currentScope;
+    if (prevScope != targetScope) {
       _currentScope = targetScope;
       _repo.setActiveScope(targetScope);
-      // Immediately clear previous account's projects & load ONLY target account's cached list
-      state = _repo.loadAll(scope: targetScope);
+      // Immediately clear previous signed-in account's projects (strict isolation),
+      // while keeping guest projects smoothly visible as they migrate into the account.
+      if (prevScope != AtomicProjectStorage.guestScope) {
+        state = _repo.loadAll(scope: targetScope);
+      }
     }
+
+    int migratedCount = 0;
+    if (uid != null && targetScope != AtomicProjectStorage.guestScope) {
+      migratedCount = await _repo.migrateGuestProjectsToScope(targetScope);
+      if (!mounted || _currentScope != targetScope) return migratedCount;
+    }
+
     final merged = await _repo.loadAllMerged(scope: targetScope);
     if (mounted && _currentScope == targetScope) {
       state = merged;
     }
+    return migratedCount;
   }
 
   void refresh() {

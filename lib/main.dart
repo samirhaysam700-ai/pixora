@@ -53,6 +53,9 @@ Future<void> main() async {
   final initialScope = AtomicProjectStorage.scopeForUid(initialUid);
   await AtomicProjectStorage.initialize(initialScope: initialScope);
   await ProjectRepository.migrateLegacyIfNeeded(initialScope);
+  if (initialUid != null) {
+    await ProjectRepository().migrateGuestProjectsToScope(initialScope);
+  }
 
   runApp(const ProviderScope(child: PixoraApp()));
 

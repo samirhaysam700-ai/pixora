@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/services/account_data_cloud_sync.dart';
 import '../../projects/data/atomic_project_storage.dart';
+import '../../projects/data/project_repository.dart';
 import '../models/pixora_filter.dart';
 
 class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
@@ -20,8 +21,17 @@ class CustomFiltersNotifier extends StateNotifier<List<PixoraFilter>> {
       authProvider.select((a) => a.uid),
       (prevUid, nextUid) {
         if (prevUid != nextUid) {
-          _scope = AtomicProjectStorage.scopeForUid(nextUid);
-          state = _load(_scope);
+          final nextScope = AtomicProjectStorage.scopeForUid(nextUid);
+          _scope = nextScope;
+          if (nextUid != null) {
+            ProjectRepository.migrateGuestBoxKeysToScope(_boxName, nextScope)
+                .then((_) {
+              if (mounted && _scope == nextScope) {
+                state = _load(nextScope);
+              }
+            });
+          }
+          state = _load(nextScope);
         }
       },
     );

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 import '../models/project_model.dart';
 
@@ -83,6 +84,15 @@ class AtomicProjectStorage {
       setActiveScope(initialScope);
     }
     await _ensureDir();
+  }
+
+  /// Overrides the root storage directory in unit tests without needing platform channels.
+  @visibleForTesting
+  static void setTestRootDir(Directory? dir) {
+    _cachedRootDir = dir;
+    _cachedScopeDir = null;
+    _activeScope = guestScope;
+    _writeQueue = Future<void>.value();
   }
 
   /// One-time migration for legacy projects stored directly in `warda_projects/`
@@ -228,6 +238,70 @@ class AtomicProjectStorage {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Copies a project's thumbnail file from [fromScope] (or [existingThumbPath])
+  /// into [targetScope]'s `thumbs/` directory using an atomic `.tmp` -> rename.
+  /// Returns the new destination path on success, or falls back safely if absent.
+  static Future<String?> copyThumbnailToScope({
+    required String projectId,
+    required String? existingThumbPath,
+    required String fromScope,
+    required String targetScope,
+  }) async {
+    try {
+      final fromDir = await _ensureDir(fromScope);
+      final targetDir = await _ensureDir(targetScope);
+      final safe = _safeId(projectId);
+
+      File? source;
+      if (existingThumbPath != null && existingThumbPath.trim().isNotEmpty) {
+        final candidate = File(existingThumbPath);
+        if (await candidate.exists()) {
+          source = candidate;
+        }
+      }
+      if (source == null) {
+        final fallback = File('${fromDir.path}/thumbs/$safe.png');
+        if (await fallback.exists()) {
+          source = fallback;
+        }
+      }
+      if (source == null) {
+        // Avoid leaving a dangling pointer inside the deleted guest directory
+        if (existingThumbPath != null &&
+            existingThumbPath.startsWith(fromDir.path)) {
+          return null;
+        }
+        return existingThumbPath;
+      }
+
+      final thumbsDir = Directory('${targetDir.path}/thumbs');
+      if (!await thumbsDir.exists()) {
+        await thumbsDir.create(recursive: true);
+      }
+      final dest = File('${thumbsDir.path}/$safe.png');
+      if (source.path == dest.path) return dest.path;
+
+      final bytes = await source.readAsBytes();
+      final tmp = File('${dest.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(dest.path);
+      return dest.path;
+    } catch (_) {
+      return existingThumbPath;
+    }
+  }
+
+  /// Deletes `_last_active_session.json` for [scope] (used after guest migration).
+  static Future<void> clearLastSession({String? scope}) async {
+    try {
+      final dir = await _ensureDir(scope);
+      final f = File('${dir.path}/_last_active_session.json');
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
   }
 
   /// Loads all atomically saved projects from the active (or specified) account scope.

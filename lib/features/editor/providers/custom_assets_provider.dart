@@ -9,6 +9,7 @@ import '../../../core/utils/image_helper.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/services/account_data_cloud_sync.dart';
 import '../../projects/data/atomic_project_storage.dart';
+import '../../projects/data/project_repository.dart';
 import '../../templates/models/template_model.dart';
 import '../models/editor_layer.dart';
 
@@ -244,7 +245,16 @@ class CustomAssetsNotifier extends StateNotifier<CustomAssetsState> {
       authProvider.select((a) => a.uid),
       (prevUid, nextUid) {
         if (prevUid != nextUid) {
-          _scope = AtomicProjectStorage.scopeForUid(nextUid);
+          final nextScope = AtomicProjectStorage.scopeForUid(nextUid);
+          _scope = nextScope;
+          if (nextUid != null) {
+            ProjectRepository.migrateGuestBoxKeysToScope(_boxName, nextScope)
+                .then((_) {
+              if (mounted && _scope == nextScope) {
+                _load();
+              }
+            });
+          }
           _load();
         }
       },
