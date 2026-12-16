@@ -2682,14 +2682,16 @@ class ToolRegistry {
             );
           }
 
+          final requestedW = (args['width'] as num?)?.toDouble();
+          final requestedH = (args['height'] as num?)?.toDouble();
           final layer = await _placeLocalImageFile(
             ctx,
             filePath: localPath,
             name: (args['name'] as String?) ?? defaultName,
             x: (args['x'] as num?)?.toDouble(),
             y: (args['y'] as num?)?.toDouble(),
-            width: (args['width'] as num?)?.toDouble(),
-            height: (args['height'] as num?)?.toDouble(),
+            width: (requestedW == null && requestedH == null) ? 0.30 : requestedW,
+            height: requestedH,
             rotation: (args['rotation'] as num?)?.toDouble(),
             cornerRadius: (args['cornerRadius'] as num?)?.toDouble(),
             opacity: (args['opacity'] as num?)?.toDouble(),
@@ -3827,7 +3829,183 @@ class ToolRegistry {
       ),
     );
 
-    // ==================== 14. EXACT 1:1 REFERENCE INSPECTOR & GOOGLE FONTS MATCHER ====================
+    // ==================== 14. EXACT 1:1 REFERENCE CLONER, INSPECTOR & GOOGLE FONTS MATCHER ====================
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
+          name: 'clone_reference_design_1to1',
+          description:
+              'INSTANT 1:1 pixel-accurate design cloner & deconstructor! ALWAYS call this FIRST when the user attaches a Reference Design image and wants to recreate/clone/deconstruct it! Extracts the exact clean original background, ALL exact interactive empty photo frames (auto-filling any attached user personal photos!), and crisp HD transparent PNG cutouts of EVERY quote card, Arabic calligraphy badge, moon, heart, and sticker at their EXACT 1:1 positions on the canvas in under 1 second! After calling this, ONLY touch specific layers if the user explicitly requested changing a specific phrase, sticker, color, or background.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'attachmentId': {
+                'type': 'string',
+                'description':
+                    'Optional attachmentId of the reference image; defaults automatically to the attached Reference Design image.',
+              },
+              'keepOriginalPhotos': {
+                'type': 'boolean',
+                'description':
+                    'Default false = creates clean EMPTY interactive photo frames (or auto-fills them with any attached user photos!). Set true ONLY if the user wants to keep the original photos from the reference image as editable layers.',
+              },
+              'useOriginalBackground': {
+                'type': 'boolean',
+                'description':
+                    'Default true = reconstructs and preserves the exact clean original background from the reference design.',
+              },
+              'includeCutouts': {
+                'type': 'boolean',
+                'description':
+                    'Default true = extracts crisp HD transparent PNG cutouts for every quote card, calligraphy, moon, heart, and sticker at exact 1:1 positions.',
+              },
+              'sensitivity': {
+                'type': 'number',
+                'minimum': 0.15,
+                'maximum': 0.85,
+                'description': 'Optional CV detection sensitivity (default 0.50).',
+              },
+            },
+          },
+        ),
+        destructivePredicate: (state, _) => state.layers.isNotEmpty,
+        labelBuilder: (_, {required isAr}) => isAr
+            ? 'محاكاة وتفكيك التصميم المرجعي 1:1 بدقة HD ✨'
+            : 'Cloning & deconstructing reference design 1:1 in HD ✨',
+        executor: (ctx, id, args) async {
+          final attId = (args['attachmentId'] as String?)?.trim();
+          AiChatAttachment? target;
+          if (attId != null && attId.isNotEmpty) {
+            final matches = ctx.attachments.where((a) => a.id == attId).toList();
+            if (matches.isNotEmpty) target = matches.first;
+          }
+          if (target == null) {
+            final refMatches = ctx.attachments
+                .where((a) => a.role == AiAttachmentRole.reference)
+                .toList();
+            if (refMatches.isNotEmpty) target = refMatches.first;
+          }
+          target ??= ctx.attachments.isNotEmpty ? ctx.attachments.first : null;
+
+          if (target == null || !File(target.localPath).existsSync()) {
+            return _err(
+              id,
+              'clone_reference_design_1to1',
+              'No attached reference image found to clone.',
+            );
+          }
+          final targetAtt = target;
+
+          final keepOriginalPhotos = args['keepOriginalPhotos'] == true;
+          final useOriginalBackground = args['useOriginalBackground'] != false;
+          final includeCutouts = args['includeCutouts'] != false;
+          final sensitivity =
+              ((args['sensitivity'] as num?)?.toDouble() ?? 0.50)
+                  .clamp(0.15, 0.85);
+
+          try {
+            final analysis = await TableauCloneService.analyzeReferenceImage(
+              imagePath: targetAtt.localPath,
+              sensitivity: sensitivity,
+            );
+            final deconstructed =
+                await TableauCloneService.deconstructDesignAssets(
+              imagePath: targetAtt.localPath,
+              regions: analysis.regions,
+              sensitivity: sensitivity,
+              includePhotoCrops: keepOriginalPhotos,
+              reconstructBackground: useOriginalBackground,
+            );
+
+            final tpl = TableauCloneService.buildEmptyTemplate(
+              analysis: analysis,
+              regions: analysis.regions,
+              titleAr: 'محاكاة 1:1',
+              includePhotos: true,
+              includeTexts: false,
+              includeDecor: includeCutouts,
+              forceWhiteBorders: true,
+              backgroundTypeOverride: analysis.backgroundType,
+              cleanBgPath: deconstructed.cleanBgPath,
+              cutoutPaths: deconstructed.cutoutPaths,
+              keepOriginalPhotos: keepOriginalPhotos,
+              useOriginalBackground: useOriginalBackground,
+            );
+
+            ctx.editor.replaceCanvasWithTemplate(tpl);
+
+            // Auto-fill cloned photo frames if the user ALSO attached their own asset photos!
+            final userAssetPaths = ctx.attachments
+                .where((a) =>
+                    a.id != targetAtt.id &&
+                    a.role == AiAttachmentRole.asset &&
+                    File(a.localPath).existsSync())
+                .map((a) => a.localPath)
+                .toList();
+            int filledUserPhotos = 0;
+            if (userAssetPaths.isNotEmpty && !keepOriginalPhotos) {
+              ctx.editor.fillCollageCells(userAssetPaths);
+              filledUserPhotos = userAssetPaths.length;
+            }
+
+            final st = ctx.editor.currentState;
+            const double logicalW = 360.0;
+            final double logicalH =
+                logicalW / st.effectiveAspectRatio.clamp(0.25, 4.0);
+
+            final photoFrames = <Map<String, dynamic>>[];
+            final cutouts = <Map<String, dynamic>>[];
+            for (final l in st.layers) {
+              final info = {
+                'layerId': l.id,
+                'name': l.name,
+                'x': double.parse(l.x.toStringAsFixed(3)),
+                'y': double.parse(l.y.toStringAsFixed(3)),
+                'wPct': double.parse((l.width / logicalW).toStringAsFixed(3)),
+                'hPct': double.parse((l.height / logicalH).toStringAsFixed(3)),
+                if (l.isCollageCell) 'filled': l.imagePath != null,
+              };
+              if (l.isCollageCell) {
+                photoFrames.add(info);
+              } else {
+                cutouts.add(info);
+              }
+            }
+
+            final cleanBgPath = deconstructed.cleanBgPath;
+            final hasRealBg = cleanBgPath != null &&
+                cleanBgPath.isNotEmpty &&
+                File(cleanBgPath).existsSync();
+
+            return _ok(
+              id,
+              'clone_reference_design_1to1',
+              'Cloned reference 1:1 onto canvas (${st.canvasWidth}x${st.canvasHeight}): ${photoFrames.length} exact photo frame(s)${filledUserPhotos > 0 ? ' ($filledUserPhotos filled with user photos)' : ' (ready for 1-tap photo fill)'}, ${cutouts.length} HD transparent cutout layer(s), ${hasRealBg ? 'real reconstructed original background' : 'matching background'}.',
+              createdLayerIds: st.layers.map((l) => l.id).toList(),
+              data: {
+                'canvasWidth': st.canvasWidth,
+                'canvasHeight': st.canvasHeight,
+                'usedOriginalBackground': hasRealBg,
+                'photoFrameCount': photoFrames.length,
+                'cutoutCount': cutouts.length,
+                'filledUserPhotoCount': filledUserPhotos,
+                'photoFrames': photoFrames,
+                'cutouts': cutouts,
+                'nextStepHint':
+                    'The 1:1 design is now live on canvas! If the user asked for no additional modifications, stop and reply concisely in their language. If the user asked to swap a specific quote, sticker, moon, color, or background, edit/replace ONLY that specific layer.',
+              },
+            );
+          } catch (e) {
+            return _err(
+              id,
+              'clone_reference_design_1to1',
+              'Failed to clone reference design: $e',
+            );
+          }
+        },
+      ),
+    );
+
     _add(
       RegisteredTool(
         spec: const AiToolSpec(

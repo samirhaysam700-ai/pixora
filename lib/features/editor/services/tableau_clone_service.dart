@@ -314,7 +314,12 @@ class TableauCloneService {
     bool includePhotoCrops = false,
     bool reconstructBackground = true,
   }) async {
-    final docs = await getApplicationDocumentsDirectory();
+    Directory docs;
+    try {
+      docs = await getApplicationDocumentsDirectory();
+    } catch (_) {
+      docs = Directory.systemTemp;
+    }
     final sessionId = const Uuid().v4().substring(0, 12);
     final outDir = Directory('${docs.path}/warda_deconstruct/$sessionId');
     if (!await outDir.exists()) {
@@ -483,6 +488,7 @@ class TableauCloneService {
             type: LayerType.image,
             isCollageCell: true,
             imagePath: croppedPhoto,
+            fullResImagePath: croppedPhoto,
             imageAspectRatio: wPx / math.max(1.0, hPx),
             x: r.x,
             y: r.y,
@@ -517,6 +523,7 @@ class TableauCloneService {
             type: LayerType.image,
             isCollageCell: false,
             imagePath: path,
+            fullResImagePath: path,
             imageAspectRatio: wPx / math.max(1.0, hPx),
             x: r.x,
             y: r.y,

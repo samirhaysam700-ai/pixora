@@ -935,6 +935,28 @@ class EditorNotifier extends StateNotifier<EditorState> {
     );
   }
 
+  /// Replaces the current page's canvas size, background, and layers with [template]
+  /// in a single undoable commit (used by AI Copilot 1:1 Reference Cloning).
+  void replaceCanvasWithTemplate(TemplateModel template) {
+    final tplLayers = template.layers
+        .map((l) => l.copyWith(id: const Uuid().v4()))
+        .toList();
+
+    _commit(
+      'Clone Reference Design',
+      state.copyWith(
+        canvasWidth: template.width,
+        canvasHeight: template.height,
+        background: template.background,
+        layers: tplLayers,
+        strokes: const [],
+        clearSelection: true,
+        clearInnerCrop: true,
+        clearCollageLayout: true,
+      ),
+    );
+  }
+
   void openProject(ProjectModel project) {
     _undoStack.clear();
     _redoStack.clear();

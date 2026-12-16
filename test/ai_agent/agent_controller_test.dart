@@ -861,5 +861,86 @@ void main() {
         expect(agent.state.messages.last.content.contains('تم تنفيذ المطلوب'), isFalse);
       },
     );
+
+    test(
+      'WardaFreeAiProvider & clone_reference_design_1to1 clone a reference collage 1:1 (even if attached as asset with clone request) and do not re-clone on follow-up edits',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final editor = container.read(editorProvider.notifier);
+        editor.startBlank(name: 'Clone1to1Test', width: 1080, height: 1080);
+
+        // Generate a synthetic starry dark collage with 2 crisp white-bordered photo cards
+        final tmpDir = await Directory.systemTemp.createTemp('warda_clone_test_');
+        addTearDown(() => tmpDir.deleteSync(recursive: true));
+        final canvas = img.Image(width: 400, height: 560);
+        img.fill(canvas, color: img.ColorRgb8(10, 12, 22));
+        img.fillRect(
+          canvas,
+          x1: 36,
+          y1: 60,
+          x2: 184,
+          y2: 240,
+          color: img.ColorRgb8(240, 235, 225),
+        );
+        img.fillRect(
+          canvas,
+          x1: 216,
+          y1: 280,
+          x2: 364,
+          y2: 470,
+          color: img.ColorRgb8(230, 220, 210),
+        );
+        final refFile = File('${tmpDir.path}/ref_collage.png')
+          ..writeAsBytesSync(img.encodePng(canvas));
+
+        final agent = AgentController(
+          editor: editor,
+          registry: ToolRegistry(),
+          persistHistory: false,
+          stepVisualDelay: Duration.zero,
+          providerBuilder: () async => (
+            provider: WardaFreeAiProvider(enableCloudFreeLlm: false),
+            config: const AiProviderConfig(
+              providerKind: AiProviderKind.custom,
+              modelName: WardaFreeAiProvider.builtInModelId,
+              baseUrl: WardaFreeAiProvider.builtInEndpoint,
+              allowImagePreview: false,
+              confirmDestructive: false,
+            ),
+            apiKey: '',
+          ),
+        );
+        addTearDown(agent.dispose);
+
+        // Even when user accidentally attaches the image as `asset` and says "صمم زي الصورة دي",
+        // AgentController + WardaFreeAiProvider automatically route to clone_reference_design_1to1!
+        await agent.sendMessage(
+          'صمم زي الصورة دي بالظبط',
+          isAr: true,
+          attachments: [
+            AiChatAttachment(
+              id: 'att_ref_1',
+              localPath: refFile.path,
+              role: AiAttachmentRole.asset,
+              width: 400,
+              height: 560,
+            ),
+          ],
+        );
+
+        final clonedState = container.read(editorProvider);
+        expect(clonedState.layers.where((l) => l.isCollageCell).length, greaterThanOrEqualTo(2));
+        expect(clonedState.canvasHeight, greaterThan(clonedState.canvasWidth));
+
+        // Follow-up targeted edit in the SAME chat must NOT re-trigger clone_reference_design_1to1!
+        final countBeforeFollowUp = clonedState.layers.length;
+        await agent.sendMessage('غيّر الخلفية لكحلي', isAr: true);
+        final afterFollowUp = container.read(editorProvider);
+        expect(afterFollowUp.layers.length, countBeforeFollowUp);
+        expect(afterFollowUp.background.solidColor, 0xFF0F172A);
+      },
+    );
   });
 }

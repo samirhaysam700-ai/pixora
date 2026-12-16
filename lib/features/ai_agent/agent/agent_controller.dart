@@ -359,7 +359,21 @@ class AgentController extends StateNotifier<AgentState> {
         maxDim: isGitHubModels ? 512 : 1024,
       );
     }
-    for (final att in attachments) {
+    final hasExplicitRef =
+        attachments.any((a) => a.role == AiAttachmentRole.reference);
+    final inferSingleAsRef = !hasExplicitRef &&
+        attachments.length == 1 &&
+        _looksLikeCloneRequest(trimmed);
+    final effectiveAttachments = inferSingleAsRef
+        ? [
+            attachments.first.copyWith(
+              role: AiAttachmentRole.reference,
+              label: isAr ? 'تصميم مرجعي' : 'Reference Design',
+            ),
+          ]
+        : attachments;
+
+    for (final att in effectiveAttachments) {
       final b64 = await AiCreativeStudioService.encodeImageForVision(
         att.localPath,
         maxDim: 1024,
@@ -367,8 +381,8 @@ class AgentController extends StateNotifier<AgentState> {
       if (b64 != null && b64.isNotEmpty) {
         final isRef = att.role == AiAttachmentRole.reference;
         final caption = isRef
-            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): CLONE THIS 1:1! Step 1: call analyze_reference_image to get exact canvas aspect ratio, hex colors & background texture. Step 2: match exact background (solid/gradient/starryNight OR search_pinterest / generate_ai_image(asBackground: true) for textured/illustrated backgrounds). Step 3: copy EVERY photo slot position/tilt/frame, transcribe EVERY Arabic/English phrase VERBATIM in the closest matching Google Font (use search_fonts if needed — auto-downloaded live!). Step 4: hunt/create EVERY missing decoration/tape/floral/sticker via search_picsart -> search_pinterest(removeBackground:true) -> create_custom_sticker -> generate_ai_image(removeBackground:true)!]'
-            : '[User Asset Photo (${att.id}, ${att.width}x${att.height}): Place this photo cleanly inside a framed slot via build_pro_design / arrange_photos_layout / place_attached_image(attachmentId: "${att.id}", ...)]';
+            ? '[Reference Design Image (${att.id}, ${att.width}x${att.height}): CLONE THIS 1:1! STEP 1 (MANDATORY): Call clone_reference_design_1to1(attachmentId: "${att.id}") FIRST! It extracts the real clean background, ALL exact empty photo frames (auto-filling any attached user photos!), and crisp HD transparent cutouts of EVERY Arabic/English quote card, moon, heart & sticker at exact 1:1 positions in under 1 second! STEP 2: ONLY if the user ALSO asked to replace/modify a specific phrase, sticker, moon, color, or background, surgically edit/replace ONLY that specific layer using search_picsart / search_pinterest / add_text — NEVER destroy or hand-rebuild the 1:1 clone!]'
+            : '[User Asset Photo (${att.id}, ${att.width}x${att.height}): Place this photo cleanly inside a framed slot via clone_reference_design_1to1 (auto-fills!) / build_pro_design / arrange_photos_layout / place_attached_image(attachmentId: "${att.id}", ...)]';
         final imgObj = AiVisionImage(base64Jpeg: b64, caption: caption);
         visionImages.add(imgObj);
         if (isRef) referenceVisionImages.add(imgObj);
@@ -386,7 +400,7 @@ class AgentController extends StateNotifier<AgentState> {
       role: AiMessageRole.user,
       content: effectiveText,
       timestamp: DateTime.now(),
-      attachments: attachments,
+      attachments: effectiveAttachments,
       hasAttachedImage: previewB64 != null || visionImages.isNotEmpty,
     );
 
@@ -448,11 +462,15 @@ class AgentController extends StateNotifier<AgentState> {
         );
         final hasVisualThisTurn = pendingTurnCanvasB64 != null ||
             pendingTurnVision.isNotEmpty;
+        final activeRefThisTurn = referenceVisionImages.isNotEmpty ||
+            (_looksLikeCloneRequest(trimmed) &&
+                allSessionAttachments.isNotEmpty);
         final systemPrompt = AiSystemPrompt.build(
           editorStateJson: stateJson,
           isAr: isAr,
           hasImageAttached: hasVisualThisTurn,
           sessionAttachments: allSessionAttachments,
+          activeReferenceInCurrentTurn: activeRefThisTurn,
         );
 
         final turnMessages = isGitHubModels && state.messages.length > 8
@@ -680,6 +698,7 @@ class AgentController extends StateNotifier<AgentState> {
         // - Targeted single-element edits get at most 1 strictly-scoped verification
         //   that FORBIDS touching or rebuilding unrelated existing layers!
         const fullLayoutTools = {
+          'clone_reference_design_1to1',
           'build_pro_design',
           'arrange_photos_layout',
         };
@@ -696,6 +715,9 @@ class AgentController extends StateNotifier<AgentState> {
           'set_layer_frame',
           'set_background',
         };
+        final didExact1to1Clone = results.any(
+          (r) => r.success && r.toolName == 'clone_reference_design_1to1',
+        );
         final didFullLayout = results.any(
           (r) => r.success && fullLayoutTools.contains(r.toolName),
         );
@@ -735,11 +757,13 @@ class AgentController extends StateNotifier<AgentState> {
             final overlapNote = overlapCount > 0
                 ? ' ⚠️ COLLISION ALERT: $overlapCount overlapping pair(s) still exist: ${jsonEncode(liveDiag['overlappingPairs'])}. Separate/resize them cleanly BEFORE replying!'
                 : ' Layout collision check: CLEAN (0 overlaps).';
-            final checkCaption = isReferenceMode
-                ? '[UPDATED CANVAS AFTER YOUR EDITS — Reference Match Check #$visualSelfChecks: Compare side-by-side against the Reference Design Image! Check background texture/color, exact photo slots/tilts/frames, verbatim phrases & matching font, and missing stickers/tape/florals.$overlapNote Fix ANY mismatch before finishing.]'
-                : isFullOrPolishMode
-                    ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Polish Check #$visualSelfChecks: Inspect your rendered canvas honestly!$overlapNote Verify top/bottom quotes are centered (x=0.50) and NOT touching corner stickers, margins are symmetric, and nothing clips off-canvas. Keep all user elements (do not wipe), and fix any remaining overlap or misalignment before replying!]'
-                    : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT:$overlapNote Verify ONLY that the specific edit requested succeeded cleanly without changing unrelated layers. If clean, reply concisely now.]';
+            final checkCaption = didExact1to1Clone
+                ? '[UPDATED CANVAS AFTER 1:1 REFERENCE CLONE: The exact background, empty/filled photo frames, and HD transparent cutouts have been cloned 1:1 onto the canvas! DO NOT move, shrink, delete, or rebuild these 1:1 cloned elements unless the user explicitly asked to change a specific quote, sticker, color, or background, or a major element is clearly missing. If it already satisfies the user request cleanly, stop and reply concisely in their language now!]'
+                : isReferenceMode
+                    ? '[UPDATED CANVAS AFTER YOUR EDITS — Reference Match Check #$visualSelfChecks: Compare side-by-side against the Reference Design Image! Check background texture/color, exact photo slots/tilts/frames, verbatim phrases & matching font, and missing stickers/tape/florals.$overlapNote Fix ANY mismatch before finishing.]'
+                    : isFullOrPolishMode
+                        ? '[UPDATED CANVAS AFTER YOUR EDITS — Visual Polish Check #$visualSelfChecks: Inspect your rendered canvas honestly!$overlapNote Verify top/bottom quotes are centered (x=0.50) and NOT touching corner stickers, margins are symmetric, and nothing clips off-canvas. Keep all user elements (do not wipe), and fix any remaining overlap or misalignment before replying!]'
+                        : '[UPDATED CANVAS AFTER YOUR TARGETED EDIT:$overlapNote Verify ONLY that the specific edit requested succeeded cleanly without changing unrelated layers. If clean, reply concisely now.]';
             pendingTurnVision = [
               AiVisionImage(
                 base64Jpeg: afterB64,
@@ -964,6 +988,46 @@ class AgentController extends StateNotifier<AgentState> {
         attempt++;
       }
     }
+  }
+
+  static bool _looksLikeCloneRequest(String text) {
+    final lower = text.toLowerCase();
+    const keywords = [
+      'زي الصورة',
+      'زي الصوره',
+      'زيه',
+      'زيها',
+      'زي ده',
+      'زي دي',
+      'نفس التصميم',
+      'نفس الصورة',
+      'نفس الصوره',
+      'نفس الشكل',
+      'محاكاة',
+      'محاكاه',
+      'حاك',
+      'قلد',
+      'اعمل زيه',
+      'اعمل زيها',
+      'صمم زيه',
+      'صمم زيها',
+      'شبه ده',
+      'شبه دي',
+      'فكك',
+      'قطعها',
+      'قطّعها',
+      'clone',
+      'recreate',
+      'copy this',
+      'same design',
+      'like this',
+      'deconstruct',
+      'reference',
+    ];
+    for (final kw in keywords) {
+      if (lower.contains(kw)) return true;
+    }
+    return false;
   }
 
   @override

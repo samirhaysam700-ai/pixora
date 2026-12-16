@@ -162,7 +162,56 @@ class WardaFreeAiProvider implements AiProvider {
       return;
     }
 
-    // 2A. REAL FREE CLOUD GPT LLM (Pollinations OpenAI-compatible, ZERO API key!)
+    // 2A. INSTANT 1:1 REFERENCE CLONE SHORT-CIRCUIT (NEVER send reference images to blind text-only Pollinations!)
+    final currentMsgAtts = lastUserMsg?.attachments ?? const <AiChatAttachment>[];
+    final currentMsgHasRef =
+        currentMsgAtts.any((a) => a.role == AiAttachmentRole.reference);
+    final wantsReferenceClone = currentMsgHasRef ||
+        (_looksLikeCloneRequest(userText) && attachments.isNotEmpty);
+    if (wantsReferenceClone) {
+      final keepOrig = _hasAny(userText.toLowerCase(), [
+        'بالصور الأصلية',
+        'بالصور الاصليه',
+        'مع صورها',
+        'خلي الصور',
+        'فكك بالصور',
+        'keep original photos',
+        'keep photos',
+      ]);
+      String refId = '';
+      if (currentMsgHasRef) {
+        refId = currentMsgAtts
+            .firstWhere((a) => a.role == AiAttachmentRole.reference)
+            .id;
+      } else if (attachments.isNotEmpty) {
+        final refAtt = attachments.firstWhere(
+          (a) => a['role'] == 'reference',
+          orElse: () => attachments.first,
+        );
+        refId = (refAtt['attachmentId'] ?? '').toString();
+      }
+      yield AiStreamChunk(
+        textDelta: isAr
+            ? '<plan>\n- تحليل وتفكيك التصميم المرجعي بدقة 1:1\n- استخراج الخلفية الأصلية وإطارات الصور والعبارات والملصقات بدقة HD\n</plan>\n'
+            : '<plan>\n- Analyze & deconstruct reference design 1:1\n- Extract original clean background, exact photo frames & HD cutouts\n</plan>\n',
+        toolCalls: [
+          AiToolCall(
+            id: 'wf_clone1to1_1',
+            name: 'clone_reference_design_1to1',
+            arguments: {
+              if (refId.isNotEmpty) 'attachmentId': refId,
+              'keepOriginalPhotos': keepOrig,
+              'useOriginalBackground': true,
+              'includeCutouts': true,
+            },
+          ),
+        ],
+        isDone: true,
+      );
+      return;
+    }
+
+    // 2B. REAL FREE CLOUD GPT LLM (Pollinations OpenAI-compatible, ZERO API key!)
     // Truly understands ANY natural Arabic/Egyptian/English design request and emits
     // ALL required tool_calls in ONE single shot (avoiding cooldown waste)!
     _pendingCloudReply = null;
@@ -208,11 +257,12 @@ class WardaFreeAiProvider implements AiProvider {
           _cloudCooldownUntil!.difference(DateTime.now()).inSeconds.clamp(1, 60);
     }
 
-    // 2B. Instant Local Fallback Engine (runs when offline or during free cloud 45s cooldown!)
+    // 2C. Instant Local Fallback Engine (runs when offline or during free cloud 45s cooldown!)
     final planResult = _planInitialCalls(
       userText: userText,
       editorState: editorState,
       attachments: attachments,
+      currentMsgHasRef: currentMsgHasRef,
       isAr: isAr,
     );
 
@@ -315,7 +365,7 @@ RULES:
 1. Execute EVERY edit requested in ONE batch inside "tool_calls" (do NOT ask unnecessary questions when clear!).
 2. For targeted edits on an existing canvas, touch ONLY what the user asked — NEVER clear or delete unrelated layers!
 3. For "ظبط التصميم" / fix layout: keep all user layers, fix every overlap in layoutDiagnostics, center top/bottom texts (x=0.50), shrink wide banners overlapping corner stickers (width=0.60).
-4. For reference cloning (attachment role="reference"): call analyze_reference_image first, or build_pro_design with matching style/colors/frames.
+4. For reference cloning (attachment role="reference" or user asks to clone an attached design): ALWAYS call clone_reference_design_1to1 FIRST!
 5. Logical canvas width is 360px. Coordinates x,y are normalized 0.0..1.0. Arabic fonts: Aref Ruqaa, Reem Kufi, Amiri, Cairo, Tajawal, El Messiri, Lalezar, Marhey, Gulzar.
 
 TOOLS:
@@ -349,6 +399,7 @@ TOOLS:
 - create_custom_sticker: {name:str, x:0..1, y:0..1, width:0.1..0.5, elements:[{type:"burst"|"badge"|"crown"|"ribbon"|"heart"|"star"|"circle"|"text", x:50, y:50, w:84, h:84, fillColor:"#HEX", text:str, fontSize:22}]}
 - generate_ai_image: {prompt:str, asBackground:bool, removeBackground:bool, x:0.5, y:0.5, width:0.5}
 - edit_photo_with_ai: {prompt:str, layerId:str, attachmentId:str, replaceInPlace:bool, removeBackground:bool} (Gemini-style generative photo edit: change scene/background of a photo, clothes, lighting, Pixar/anime style, remove people/objects!)
+- clone_reference_design_1to1: {attachmentId:str, keepOriginalPhotos:bool, useOriginalBackground:bool, includeCutouts:bool} (INSTANT 1:1 pixel-accurate design cloner & deconstructor: exact clean background + exact empty/filled photo frames + HD transparent cutouts of all quotes/stickers/moon/hearts!)
 - analyze_reference_image: {}
 - export: {format:"png"|"jpg"|"pdf", quality:95, scale:2, transparent:false}
 
@@ -509,6 +560,31 @@ $compactState
     for (final tr in toolResults) {
       if (!tr.success) continue;
 
+      // 0) Follow-up after clone_reference_design_1to1 -> only apply explicit extra user overrides (if any!)
+      if (tr.toolName == 'clone_reference_design_1to1') {
+        final extraQuote = _extractQuotedText(userText);
+        if (extraQuote != null && extraQuote.isNotEmpty) {
+          calls.add(
+            AiToolCall(
+              id: 'wf_clone_txt_${seq++}',
+              name: 'add_text',
+              arguments: {
+                'text': extraQuote,
+                'x': 0.5,
+                'y': 0.12,
+                'fontFamily': _detectFontFamily(userText) ??
+                    (isAr ? 'Aref Ruqaa' : 'Playfair Display'),
+                'fontSize': 24,
+                'color': _detectColorHex(userText) ?? '#FFFFFF',
+                'hasShadow': true,
+                'alignment': 'center',
+              },
+            ),
+          );
+        }
+        continue;
+      }
+
       // 1) Follow-up after analyze_reference_image -> clone exact canvas size, bg, photos & title
       if (tr.toolName == 'analyze_reference_image') {
         final d = tr.data;
@@ -643,6 +719,7 @@ $compactState
     required String userText,
     required Map<String, dynamic> editorState,
     required List<Map<String, dynamic>> attachments,
+    required bool currentMsgHasRef,
     required bool isAr,
   }) {
     final calls = <AiToolCall>[];
@@ -654,26 +731,43 @@ $compactState
         ? (editorState['layers'] as List).whereType<Map<String, dynamic>>().toList()
         : <Map<String, dynamic>>[];
     final selectedId = editorState['selectedLayerId']?.toString();
-    final hasReference = attachments.any((a) => a['role'] == 'reference');
+    final hasReference = currentMsgHasRef;
     final assetAtts = attachments.where((a) => a['role'] == 'asset').toList();
 
-    // ---- 1. REFERENCE CLONING ----
-    if (hasReference ||
-        (_hasAny(lower, ['محاكاة', 'حاك', 'عايز زيه', 'نفس التصميم', 'clone', 'reference']) &&
-            attachments.isNotEmpty)) {
+    // ---- 1. REFERENCE CLONING (1:1 HD DECONSTRUCTOR) ----
+    if (hasReference || (_looksLikeCloneRequest(userText) && attachments.isNotEmpty)) {
+      final keepOrig = _hasAny(lower, [
+        'بالصور الأصلية',
+        'بالصور الاصليه',
+        'مع صورها',
+        'خلي الصور',
+        'فكك بالصور',
+        'keep original photos',
+        'keep photos',
+      ]);
+      final refAtt = attachments.firstWhere(
+        (a) => a['role'] == 'reference',
+        orElse: () => attachments.first,
+      );
+      final refId = (refAtt['attachmentId'] ?? '').toString();
       calls.add(
         AiToolCall(
           id: 'wf_${seq++}',
-          name: 'analyze_reference_image',
-          arguments: const {},
+          name: 'clone_reference_design_1to1',
+          arguments: {
+            if (refId.isNotEmpty) 'attachmentId': refId,
+            'keepOriginalPhotos': keepOrig,
+            'useOriginalBackground': true,
+            'includeCutouts': true,
+          },
         ),
       );
       bullets.add(isAr
-          ? 'تحليل أبعاد وألوان وخلفية التصميم المرجعي'
-          : 'Analyze reference dimensions, colors & background');
+          ? 'تحليل وتفكيك التصميم المرجعي بدقة 1:1'
+          : 'Analyze & deconstruct reference design 1:1');
       bullets.add(isAr
-          ? 'تطبيق نفس التصميم والإطارات مع صورك بدقة'
-          : 'Recreate layout & frames with your photos');
+          ? 'استخراج الخلفية الأصلية وإطارات الصور والعبارات والملصقات بدقة HD'
+          : 'Extract original background, exact photo frames & HD cutouts');
       return (calls: calls, planBullets: bullets);
     }
 
@@ -1439,10 +1533,72 @@ $compactState
           : 'Could not complete step: ${errList.first.error ?? errList.first.toolName}';
     }
     if (isAr) {
+      final cloneRes = okList
+          .where((r) => r.toolName == 'clone_reference_design_1to1')
+          .toList();
+      if (cloneRes.isNotEmpty) {
+        final d = cloneRes.first.data;
+        final frames = (d['photoFrameCount'] as num?)?.toInt() ?? 0;
+        final cutouts = (d['cutoutCount'] as num?)?.toInt() ?? 0;
+        final filled = (d['filledUserPhotoCount'] as num?)?.toInt() ?? 0;
+        final fillHint = filled > 0
+            ? ' وتعبئة $filled صور من صورك تلقائياً'
+            : ' جاهزة لإضافة صورك بضغطة واحدة';
+        return 'تمت محاكاة التصميم المرجعي 1:1 بدقة HD ✨ ($frames إطارات صور$fillHint + $cutouts عنصر وعبارة مقصوصة بدقة). يمكنك تعديل أي عنصر أو التراجع بضغطة واحدة!';
+      }
       final count = okList.length;
       return 'تم تنفيذ ${count == 1 ? 'التعديل' : '$count تعديلات'} بنجاح عبر **مساعد وردة المجاني ⚡**! يمكنك التراجع بضغطة واحدة أو طلب أي تعديل إضافي.';
     }
+    final cloneRes = okList
+        .where((r) => r.toolName == 'clone_reference_design_1to1')
+        .toList();
+    if (cloneRes.isNotEmpty) {
+      final d = cloneRes.first.data;
+      final frames = (d['photoFrameCount'] as num?)?.toInt() ?? 0;
+      final cutouts = (d['cutoutCount'] as num?)?.toInt() ?? 0;
+      return 'Cloned reference design 1:1 in HD ✨ ($frames photo frame(s) + $cutouts HD cutout element(s)). Every layer is editable and you can undo in one tap!';
+    }
     return 'Completed ${okList.length} edit(s) via **Warda AI Free ⚡**! You can undo everything in one tap or ask for any further adjustment.';
+  }
+
+  static bool _looksLikeCloneRequest(String text) {
+    final lower = text.toLowerCase();
+    const keywords = [
+      'زي الصورة',
+      'زي الصوره',
+      'زيه',
+      'زيها',
+      'زي ده',
+      'زي دي',
+      'نفس التصميم',
+      'نفس الصورة',
+      'نفس الصوره',
+      'نفس الشكل',
+      'محاكاة',
+      'محاكاه',
+      'حاك',
+      'قلد',
+      'اعمل زيه',
+      'اعمل زيها',
+      'صمم زيه',
+      'صمم زيها',
+      'شبه ده',
+      'شبه دي',
+      'فكك',
+      'قطعها',
+      'قطّعها',
+      'clone',
+      'recreate',
+      'copy this',
+      'same design',
+      'like this',
+      'deconstruct',
+      'reference',
+    ];
+    for (final kw in keywords) {
+      if (lower.contains(kw)) return true;
+    }
+    return false;
   }
 
   AiChatMessage? _findLastUserMessage(List<AiChatMessage> messages) {
