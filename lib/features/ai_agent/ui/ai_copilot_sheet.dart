@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -61,9 +62,13 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
   int _attCounter = 0;
   bool _planExpanded = false;
 
+  static const MethodChannel _voiceChannel =
+      MethodChannel('com.pixora.app/voice');
+
   SpeechToText? _speech;
   bool _isListening = false;
   bool _speechSupported = false;
+  String _voiceBaseText = '';
 
   @override
   void initState() {
@@ -100,54 +105,182 @@ class _AiCopilotSheetState extends ConsumerState<AiCopilotSheet> {
     });
   }
 
+  void _applyVoiceText(String spoken) {
+    final trimmed = spoken.trim();
+    if (trimmed.isEmpty || !mounted) return;
+    final combined =
+        _voiceBaseText.isEmpty ? trimmed : '$_voiceBaseText $trimmed';
+    setState(() {
+      _inputCtrl.text = combined;
+      _inputCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: _inputCtrl.text.length),
+      );
+    });
+  }
+
+  Future<String?> _pickBestSpeechLocale(SpeechToText speech, bool isAr) async {
+    try {
+      final locales = await speech.locales();
+      if (locales.isEmpty) return isAr ? 'ar-EG' : 'en-US';
+      final preferred = isAr
+          ? const ['ar_eg', 'ar-eg', 'ar_sa', 'ar-sa', 'ar_ae', 'ar-ae']
+          : const ['en_us', 'en-us', 'en_gb', 'en-gb'];
+      for (final p in preferred) {
+        for (final l in locales) {
+          if (l.localeId.toLowerCase() == p) return l.localeId;
+        }
+      }
+      final prefix = isAr ? 'ar' : 'en';
+      for (final l in locales) {
+        if (l.localeId.toLowerCase().startsWith(prefix)) return l.localeId;
+      }
+      return null; // Let the system use its default installed locale
+    } catch (_) {
+      return isAr ? 'ar-EG' : 'en-US';
+    }
+  }
+
   Future<void> _toggleVoice(bool isAr) async {
     if (!_speechSupported) return;
     if (_isListening) {
-      await _speech?.stop();
+      try {
+        await _speech?.stop();
+      } catch (_) {}
       if (mounted) setState(() => _isListening = false);
       return;
     }
 
-    _speech ??= SpeechToText();
-    final available = await _speech!.initialize(
-      onStatus: (status) {
-        if (status == 'done' || status == 'notListening') {
-          if (mounted) setState(() => _isListening = false);
-        }
-      },
-      onError: (_) {
+    _voiceBaseText = _inputCtrl.text.trim();
+
+    // Primary Android Engine: Native system voice input sheet (RecognizerIntent).
+    // Works reliably on Xiaomi/HyperOS, Samsung, Oppo, Realme & Android 13-15
+    // where headless SpeechRecognizer often hangs or gets blocked in background!
+    if (!kIsWeb && Platform.isAndroid) {
+      setState(() => _isListening = true);
+      try {
+        final spoken = await _voiceChannel.invokeMethod<String>(
+          'startSystemVoiceInput',
+          {
+            'locale': isAr ? 'ar-EG' : 'en-US',
+            'prompt': isAr
+                ? 'تحدث الآن لطلب التعديل...'
+                : 'Speak your edit request...',
+          },
+        );
         if (mounted) setState(() => _isListening = false);
-      },
-    );
-    if (!available || !mounted) {
+        if (spoken != null && spoken.trim().isNotEmpty) {
+          _applyVoiceText(spoken);
+        }
+        return;
+      } on PlatformException {
+        // No system voice activity on this device -> fall back seamlessly to SpeechToText
+        if (mounted) setState(() => _isListening = false);
+      } catch (_) {
+        if (mounted) setState(() => _isListening = false);
+      }
+    }
+
+    // Fallback Android / Primary iOS & macOS Engine: inline SpeechToText
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final granted = await _voiceChannel
+                .invokeMethod<bool>('ensureAudioPermission') ??
+            false;
+        if (!granted) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  isAr
+                      ? 'يرجى السماح بإذن الميكروفون لتشغيل الإدخال الصوتي.'
+                      : 'Please grant microphone permission to use voice input.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+
+      _speech ??= SpeechToText();
+      bool available = _speech!.isAvailable;
+      if (!available) {
+        available = await _speech!.initialize(
+          onStatus: (status) {
+            if (status == 'done' || status == 'notListening') {
+              if (mounted) setState(() => _isListening = false);
+            }
+          },
+          onError: (err) {
+            if (!mounted) return;
+            setState(() => _isListening = false);
+            final msg = err.errorMsg.toLowerCase();
+            if (!msg.contains('no_match') && !msg.contains('cancel')) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    isAr
+                        ? 'تعذّر التقاط الصوت (${err.errorMsg}). تأكد من تثبيت خدمات Google الصوتية والميكروفون.'
+                        : 'Voice recognition error (${err.errorMsg}). Check microphone & Google Speech services.',
+                  ),
+                ),
+              );
+            }
+          },
+        );
+      }
+
+      if (!available || !mounted) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isAr
+                    ? 'التعرف الصوتي غير متاح أو يحتاج إذن الميكروفون.'
+                    : 'Voice input unavailable or microphone permission denied.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
+      final localeId = await _pickBestSpeechLocale(_speech!, isAr);
+      if (!mounted) return;
+
+      setState(() => _isListening = true);
+      await _speech!.listen(
+        localeId: localeId,
+        listenFor: const Duration(seconds: 60),
+        pauseFor: const Duration(seconds: 5),
+        listenOptions: SpeechListenOptions(
+          listenMode: ListenMode.dictation,
+          partialResults: true,
+          cancelOnError: false,
+          autoPunctuation: true,
+        ),
+        onResult: (res) {
+          if (!mounted) return;
+          _applyVoiceText(res.recognizedWords);
+          if (res.finalResult) {
+            setState(() => _isListening = false);
+          }
+        },
+      );
+    } catch (_) {
       if (mounted) {
+        setState(() => _isListening = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               isAr
-                  ? 'التعرف الصوتي غير متاح أو يحتاج إذن الميكروفون.'
-                  : 'Voice input unavailable or microphone permission denied.',
+                  ? 'تعذّر تشغيل الإدخال الصوتي على هذا الجهاز.'
+                  : 'Could not start voice input on this device.',
             ),
           ),
         );
       }
-      return;
     }
-
-    setState(() => _isListening = true);
-    await _speech!.listen(
-      localeId: isAr ? 'ar_EG' : 'en_US',
-      listenOptions: SpeechListenOptions(listenMode: ListenMode.dictation),
-      onResult: (res) {
-        if (!mounted) return;
-        setState(() {
-          _inputCtrl.text = res.recognizedWords;
-          _inputCtrl.selection = TextSelection.fromPosition(
-            TextPosition(offset: _inputCtrl.text.length),
-          );
-        });
-      },
-    );
   }
 
   Future<void> _showAttachMenu(bool isAr, bool isDark) async {

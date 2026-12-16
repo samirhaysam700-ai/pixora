@@ -1,16 +1,23 @@
 package com.pixora.app
 
+import android.Manifest
+import android.app.Activity
 import android.app.DownloadManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -25,6 +32,9 @@ class MainActivity : FlutterActivity() {
         private const val PDF_CHANNEL = "com.pixora.app/pdf"
         private const val FILES_CHANNEL = "com.pixora.app/files"
         private const val ADAWAT_CHANNEL = "com.pixora.app/adawat"
+        private const val VOICE_CHANNEL = "com.pixora.app/voice"
+        private const val REQ_VOICE_INPUT = 49101
+        private const val REQ_RECORD_AUDIO = 49102
         private const val UPDATER_PREFS = "warda_updater_prefs"
         private const val KEY_DL_ID = "bg_dl_id"
         private const val KEY_DL_VERSION = "bg_dl_version"
@@ -33,6 +43,8 @@ class MainActivity : FlutterActivity() {
 
     private var filesChannel: MethodChannel? = null
     private var pendingIncomingFile: Map<String, Any>? = null
+    private var pendingVoiceResult: MethodChannel.Result? = null
+    private var pendingAudioPermResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1107,6 +1119,103 @@ class MainActivity : FlutterActivity() {
 
                 else -> result.notImplemented()
             }
+        }
+
+        // Native Android Voice Input (RecognizerIntent + explicit RECORD_AUDIO permission)
+        // Bypasses MIUI/HyperOS/Android 13-15 background SpeechRecognizer silent hangs!
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            VOICE_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "ensureAudioPermission" -> {
+                    val granted = ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        result.success(true)
+                    } else {
+                        pendingAudioPermResult?.success(false)
+                        pendingAudioPermResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.RECORD_AUDIO),
+                            REQ_RECORD_AUDIO
+                        )
+                    }
+                }
+
+                "startSystemVoiceInput" -> {
+                    val locale = (call.argument<String>("locale") ?: "ar-EG")
+                        .replace('_', '-')
+                    val prompt = call.argument<String>("prompt") ?: "تحدث الآن..."
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    }
+                    if (intent.resolveActivity(packageManager) == null) {
+                        result.error(
+                            "NO_VOICE_ACTIVITY",
+                            "No system speech recognizer activity available",
+                            null
+                        )
+                    } else {
+                        try {
+                            pendingVoiceResult?.success("")
+                            pendingVoiceResult = result
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, REQ_VOICE_INPUT)
+                        } catch (e: ActivityNotFoundException) {
+                            pendingVoiceResult = null
+                            result.error("NO_VOICE_ACTIVITY", e.message, null)
+                        } catch (e: Exception) {
+                            pendingVoiceResult = null
+                            result.error("VOICE_LAUNCH_ERR", e.message, null)
+                        }
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VOICE_INPUT) {
+            val cb = pendingVoiceResult
+            pendingVoiceResult = null
+            if (cb != null) {
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    val matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    cb.success(matches?.firstOrNull()?.trim() ?: "")
+                } else {
+                    cb.success("")
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RECORD_AUDIO) {
+            val cb = pendingAudioPermResult
+            pendingAudioPermResult = null
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            cb?.success(granted)
         }
     }
 }
