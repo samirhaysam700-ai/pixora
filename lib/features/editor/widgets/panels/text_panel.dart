@@ -577,7 +577,17 @@ class _TextPanelState extends ConsumerState<TextPanel> {
               notifier.updateLayer(layer.id, (l) => l.copyWith(hasShadow: !l.hasShadow));
             }),
             _togglePill('Glow', layer.hasGlow, () {
-              notifier.updateLayer(layer.id, (l) => l.copyWith(hasGlow: !l.hasGlow));
+              notifier.updateLayer(
+                layer.id,
+                (l) => l.hasGlow
+                    ? l.copyWith(hasGlow: false, textEffect: 'none')
+                    : l.copyWith(
+                        hasGlow: true,
+                        textEffect: 'neon',
+                        effectColor: 0xFFFFFFFF,
+                        effectIntensity: 0.50,
+                      ),
+              );
             }),
             _togglePill('3D', layer.extrude3d, () {
               notifier.updateLayer(layer.id, (l) => l.copyWith(extrude3d: !l.extrude3d));

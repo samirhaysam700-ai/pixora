@@ -1169,7 +1169,7 @@ class _ContextualPropertiesPanelState
 
     final effects = [
       ('none', s.isAr ? 'بدون' : 'None', Icons.block_rounded, false, 0xFF000000),
-      ('neon', s.isAr ? 'نيون' : 'Neon', Icons.bolt_rounded, true, 0xFFFF2EE6),
+      ('neon', s.isAr ? 'نيون' : 'Neon', Icons.bolt_rounded, true, 0xFFFFFFFF),
       ('shadow', s.isAr ? 'ظل' : 'Shadow', Icons.layers_rounded, true, 0xFF1A1625),
       ('lift', s.isAr ? 'بروز ناعم' : 'Lift', Icons.blur_on_rounded, false, 0xFF000000),
       ('hollow', s.isAr ? 'مفرّغ' : 'Hollow', Icons.text_fields_rounded, false, 0xFF7C3AED),
@@ -1188,6 +1188,7 @@ class _ContextualPropertiesPanelState
     final supportsColor = activeInfo.$4;
 
     const neonPalette = <Color>[
+      Color(0xFFFFFFFF), // Pure White (Default)
       Color(0xFFFF2EE6), // Hot Neon Pink
       Color(0xFF00F0FF), // Electric Cyan
       Color(0xFF7C3AED), // Laser Violet
@@ -1196,7 +1197,6 @@ class _ContextualPropertiesPanelState
       Color(0xFFFF5400), // Neon Orange
       Color(0xFFFF0054), // Laser Crimson
       Color(0xFF3B82F6), // Electric Blue
-      Color(0xFFFFFFFF), // Pure White
       Color(0xFF1A1625), // Deep Ink
     ];
 
@@ -1222,7 +1222,12 @@ class _ContextualPropertiesPanelState
                       hasShadow: fx.$1 == 'shadow',
                       hasGlow: fx.$1 == 'neon',
                       extrude3d: fx.$1 == 'extrude3d',
-                      effectColor: fx.$1 != activeFx && fx.$4 ? fx.$5 : l.effectColor,
+                      effectColor: fx.$1 != activeFx && fx.$4
+                          ? fx.$5
+                          : l.effectColor,
+                      effectIntensity: fx.$1 == 'neon' && fx.$1 != activeFx
+                          ? 0.50
+                          : l.effectIntensity,
                     ),
                   );
                 },
@@ -1499,6 +1504,7 @@ class _ContextualPropertiesPanelState
             (s.isAr ? 'قص وتدوير' : 'Crop', 0),
             (s.isAr ? 'تعديل' : 'Adjust', 1),
             (s.isAr ? 'إطار ومظهر' : 'Style', 2),
+            (s.isAr ? 'تأثير' : 'Effects', 5),
             (s.isAr ? 'تحريك' : 'Nudge', 3),
             (s.isAr ? 'العنصر' : 'Element', 4),
           ],
@@ -1511,6 +1517,15 @@ class _ContextualPropertiesPanelState
           _buildImageAdjustTab(notifier, layer, s)
         else if (_subTab == 2)
           _buildImageStyleTab(context, notifier, layer, s)
+        else if (_subTab == 5)
+          _buildElementEffectsTab(
+            context,
+            notifier,
+            layer,
+            s,
+            isSticker: false,
+            isImage: true,
+          )
         else if (_subTab == 3)
           const NudgePanel()
         else
@@ -2274,6 +2289,7 @@ class _ContextualPropertiesPanelState
     EditorLayer layer,
     AppStrings s, {
     required bool isSticker,
+    bool isImage = false,
   }) {
     final activeFx = layer.textEffect != 'none'
         ? layer.textEffect
@@ -2287,8 +2303,8 @@ class _ContextualPropertiesPanelState
 
     final effects = <(String, String, IconData, bool, int)>[
       ('none', s.isAr ? 'بدون' : 'None', Icons.block_rounded, false, 0xFF000000),
-      ('neon', s.isAr ? 'نيون' : 'Neon', Icons.bolt_rounded, true, 0xFFFF2EE6),
-      if (isSticker)
+      ('neon', s.isAr ? 'نيون' : 'Neon', Icons.bolt_rounded, true, 0xFFFFFFFF),
+      if (isSticker || isImage)
         (
           'stickerOutline',
           s.isAr ? 'إطار ملصق' : 'Outline',
@@ -2326,6 +2342,7 @@ class _ContextualPropertiesPanelState
     final supportsColor = activeInfo.$4;
 
     const fxPalette = <Color>[
+      Color(0xFFFFFFFF),
       Color(0xFFFF2EE6),
       Color(0xFF00F0FF),
       Color(0xFF7C3AED),
@@ -2334,7 +2351,6 @@ class _ContextualPropertiesPanelState
       Color(0xFFFF5400),
       Color(0xFFFF0054),
       Color(0xFF3B82F6),
-      Color(0xFFFFFFFF),
       Color(0xFF1A1625),
     ];
 
@@ -2361,6 +2377,9 @@ class _ContextualPropertiesPanelState
                       extrude3d: fx.$1 == 'extrude3d',
                       effectColor:
                           fx.$1 != activeFx && fx.$4 ? fx.$5 : l.effectColor,
+                      effectIntensity: fx.$1 == 'neon' && fx.$1 != activeFx
+                          ? 0.50
+                          : l.effectIntensity,
                     ),
                   );
                 },

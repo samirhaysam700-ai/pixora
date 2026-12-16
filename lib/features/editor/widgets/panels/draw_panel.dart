@@ -44,7 +44,15 @@ class DrawPanel extends ConsumerWidget {
                     final active = state.activeBrush == b.$1;
                     return GestureDetector(
                       onTap: () {
-                        notifier.setBrush(type: b.$1);
+                        if (b.$1 == BrushType.neonGlow && !active) {
+                          notifier.setBrush(
+                            type: b.$1,
+                            color: 0xFFFFFFFF,
+                            opacity: 0.50,
+                          );
+                        } else {
+                          notifier.setBrush(type: b.$1);
+                        }
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),

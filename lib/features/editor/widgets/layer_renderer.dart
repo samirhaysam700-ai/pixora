@@ -376,38 +376,179 @@ class LayerContentWidget extends StatelessWidget {
         );
     }
 
-    // Drop shadow (on background decoration) + crisp flush foreground border for rect/circle
-    if (hasBorder || layer.hasShadow) {
+    // Crisp flush foreground border for rect/circle
+    if (hasBorder && !isCustomMask) {
       final radiusObj = isCircle ? null : BorderRadius.circular(outerRadius);
       framed = Container(
-        decoration: layer.hasShadow && !isCustomMask
-            ? BoxDecoration(
-                shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
-                borderRadius: radiusObj,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.38),
-                    blurRadius: 16 * canvasScale,
-                    offset: Offset(0, 6 * canvasScale),
-                  ),
-                ],
-              )
-            : null,
-        foregroundDecoration: hasBorder && !isCustomMask
-            ? BoxDecoration(
-                shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
-                borderRadius: radiusObj,
-                border: Border.all(
-                  color: Color(layer.strokeColor!),
-                  width: borderW,
-                ),
-              )
-            : null,
+        foregroundDecoration: BoxDecoration(
+          shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: radiusObj,
+          border: Border.all(
+            color: Color(layer.strokeColor!),
+            width: borderW,
+          ),
+        ),
         child: framed,
       );
     }
 
-    return framed;
+    // Pro Alpha-Aware Image Effects (Neon, Sticker Outline, Shadow, Lift, 3D, Echo, Glitch)
+    // Works seamlessly on BOTH solid framed photos AND transparent PNG cutouts/stickers!
+    final fx = layer.textEffect;
+    final fxColor = Color(layer.effectColor);
+    final intensity = layer.effectIntensity.clamp(0.1, 1.0);
+    final bool isNeon = fx == 'neon' || layer.hasGlow;
+    final bool isShadow = fx == 'shadow' || (fx == 'none' && !isNeon && layer.hasShadow);
+    final bool isLift = fx == 'lift';
+    final bool is3d = fx == 'extrude3d' || layer.extrude3d;
+    final bool isEcho = fx == 'echo';
+    final bool isGlitch = fx == 'glitch';
+    final bool isStickerOutline =
+        fx == 'stickerOutline' || fx == 'doubleOutline';
+
+    if (!isNeon &&
+        !isShadow &&
+        !isLift &&
+        !is3d &&
+        !isEcho &&
+        !isGlitch &&
+        !isStickerOutline) {
+      return framed;
+    }
+
+    Widget tintedSilhouette(Color tint, {double blurSigma = 0.0}) {
+      Widget s = ColorFiltered(
+        colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
+        child: framed,
+      );
+      if (blurSigma > 0.2) {
+        s = ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(
+            sigmaX: blurSigma,
+            sigmaY: blurSigma,
+            tileMode: ui.TileMode.decal,
+          ),
+          child: s,
+        );
+      }
+      return IgnorePointer(child: s);
+    }
+
+    final behind = <Widget>[];
+
+    if (isNeon) {
+      final outerSigma = 22.0 * canvasScale * intensity;
+      final innerSigma = 8.5 * canvasScale * intensity;
+      behind.add(
+        tintedSilhouette(
+          fxColor.withValues(alpha: (0.65 * intensity).clamp(0.12, 0.90)),
+          blurSigma: outerSigma,
+        ),
+      );
+      behind.add(
+        tintedSilhouette(
+          fxColor.withValues(alpha: (0.95 * intensity).clamp(0.20, 1.0)),
+          blurSigma: innerSigma,
+        ),
+      );
+    } else if (isLift) {
+      behind.add(
+        Transform.translate(
+          offset: Offset(0, 7.0 * canvasScale),
+          child: tintedSilhouette(
+            Colors.black.withValues(alpha: (0.38 * intensity).clamp(0.10, 0.55)),
+            blurSigma: 16.0 * canvasScale,
+          ),
+        ),
+      );
+    } else if (isShadow) {
+      final shadowTint = fx == 'shadow' ? fxColor : Colors.black;
+      behind.add(
+        Transform.translate(
+          offset: Offset(4.0 * canvasScale, 5.5 * canvasScale),
+          child: tintedSilhouette(
+            shadowTint.withValues(alpha: (0.65 * intensity).clamp(0.18, 0.85)),
+            blurSigma: 10.0 * canvasScale * (0.5 + intensity * 0.7),
+          ),
+        ),
+      );
+    }
+
+    if (isStickerOutline) {
+      final d = 3.2 * canvasScale * (0.55 + intensity * 1.05);
+      final outlineSilhouette = tintedSilhouette(fxColor);
+      for (final off in [
+        Offset(-d, 0),
+        Offset(d, 0),
+        Offset(0, -d),
+        Offset(0, d),
+        Offset(-d * 0.72, -d * 0.72),
+        Offset(d * 0.72, -d * 0.72),
+        Offset(-d * 0.72, d * 0.72),
+        Offset(d * 0.72, d * 0.72),
+      ]) {
+        behind.add(Transform.translate(offset: off, child: outlineSilhouette));
+      }
+    }
+
+    if (is3d) {
+      final depth = (4 + (intensity * 4)).round();
+      for (int i = depth; i >= 1; i--) {
+        behind.add(
+          Transform.translate(
+            offset: Offset(i * 2.0 * canvasScale, i * 2.2 * canvasScale),
+            child: tintedSilhouette(
+              fxColor.withValues(alpha: (0.85 - i * 0.08).clamp(0.22, 0.88)),
+            ),
+          ),
+        );
+      }
+    }
+
+    if (isEcho) {
+      final step = 7.5 * canvasScale * intensity;
+      behind.add(
+        Transform.translate(
+          offset: Offset(step * 2, step * 2),
+          child: tintedSilhouette(fxColor.withValues(alpha: 0.25)),
+        ),
+      );
+      behind.add(
+        Transform.translate(
+          offset: Offset(step, step),
+          child: tintedSilhouette(fxColor.withValues(alpha: 0.50)),
+        ),
+      );
+    }
+
+    if (isGlitch) {
+      final off = 5.0 * canvasScale * intensity;
+      behind.add(
+        Transform.translate(
+          offset: Offset(-off, -off * 0.2),
+          child: tintedSilhouette(
+            const Color(0xFF00F0FF).withValues(alpha: 0.78),
+          ),
+        ),
+      );
+      behind.add(
+        Transform.translate(
+          offset: Offset(off, off * 0.2),
+          child: tintedSilhouette(
+            const Color(0xFFFF2E93).withValues(alpha: 0.78),
+          ),
+        ),
+      );
+    }
+
+    return Stack(
+      alignment: Alignment.center,
+      clipBehavior: Clip.none,
+      children: [
+        ...behind,
+        framed,
+      ],
+    );
   }
 
   Widget _buildSticker() {

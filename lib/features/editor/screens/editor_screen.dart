@@ -1250,6 +1250,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           onTap: () => _openContextualTab(2),
         ),
         BottomBarToolItem(
+          id: 'img_fx',
+          label: s.isAr ? 'تأثير' : 'Effects',
+          icon: Icons.auto_awesome_rounded,
+          active: isTabActive(5),
+          onTap: () => _openContextualTab(5),
+        ),
+        BottomBarToolItem(
           id: 'img_replace',
           label: s.isAr ? 'استبدال' : 'Replace',
           icon: Icons.photo_library_outlined,

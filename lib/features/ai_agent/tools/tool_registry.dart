@@ -1374,15 +1374,19 @@ class ToolRegistry {
           if (target == null) return _err(id, 'set_shadow', 'Target text layer not found.');
           final en = args['enabled'] as bool;
           final glow = (args['glow'] as bool?) ?? target.hasGlow;
+          final enablingGlow = glow && !target.hasGlow;
           final col = args['effectColor'] != null
               ? ToolValidator.parseHexColor(args['effectColor'])
-              : target.effectColor;
+              : (enablingGlow ? 0xFFFFFFFF : target.effectColor);
+          final intensity = enablingGlow ? 0.50 : target.effectIntensity;
           ctx.editor.updateLayer(
             target.id,
             (l) => l.copyWith(
               hasShadow: en,
               hasGlow: glow,
+              textEffect: glow ? 'neon' : l.textEffect,
               effectColor: col,
+              effectIntensity: intensity,
             ),
             commit: true,
           );
