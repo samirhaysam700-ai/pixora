@@ -1,14 +1,13 @@
 ### بالعربية
+- **ترقية محاكاة التصميم بالذكاء الاصطناعي 1:1 (حتى بدون إرسال أي صور!) (`AI Copilot Reference Clone Pro ✨`)**:
+  - لما تبعت للذكاء الاصطناعي صورة تصميم مرجعي فقط (بدون أي صور من عندك) وتقوله صمم زيها، دلوقتي بيستخدم محرك التحليل البصري لحساب الإحداثيات الدقيقة لكل إطار صورة وعنصر، ويبني **إطارات صور فارغة تفاعلية** (`add_empty_photo_frame` / `emptyFrame: true`) في نفس الأماكن والمقاسات والزوايا والحدود بالظبط جاهزة لإضافة صورك!
+  - لكل عبارة أو ملصق أو قمر أو قلب أو علامة في التصميم المرجعي، الذكاء الاصطناعي بيبحث في **بيكس ارت وبينترست** لحد ما يلاقي العنصر المطابق ويحطه بدقة في مكانه بدون تداخل، ولو ملقاش الجملة كملصق بيكتبها هو بنفسه بالخط العربي المطابق وخلفية البطاقة المناسبة (`backgroundColor`) وبعرض مضبوط 100%!
 - **ثورة في «تفكيك ومحاكاة التصميم 1:1» (للصور وملفات PDF معاً ✨✂️)**:
-  - **استخراج حقيقي 1:1 لكل عناصر التصميم بدقة HD (بدون إيموجي أو نصوص وهمية!)**:
-    - قصّ كل عبارة، مخطوطة عربية، بطاقة كرافت، قمر، قلب، ملصق، أو عنصر في الصورة كـ **طبقة PNG شفافة حقيقية بدقة HD** في نفس مكانها وحجمها بالظبط — تقدر تحركها أو تكبرها أو تحذفها أو تضيف عليها تأثيرات بحرية!
-    - **استخراج الخلفية الأصلية النظيفة للتصميم** (مثل سماء النجوم أو الخلفية المزخرفة) مع إزالة العناصر القديمة منها بسلاسة بدون أي بقايا!
-    - فصل تلقائي دقيق بين **إطارات الصور الحقيقية** (حتى لو لامسها قلب أو ملصق على الزاوية!) وبين **العبارات والبطاقات والملصقات**.
-    - وضعان جاهزان بضغطة واحدة: **«قالب صور فارغ»** (يُبقي الخلفية والعبارات والملصقات الحقيقية ويجعل إطارات الصور فارغة لصورك) أو **«تفكيك كامل (قص الصور) ✂️»** (يقص كل الصور والعناصر لتعديل التصميم بالكامل جزءاً بجزء!).
-  - **دعم كامل لملفات PDF 📄**: ارفع أي ملف PDF (مع اختيار رقم الصفحة إذا كان متعدد الصفحات) لتفكيكه ومحاكاته بنفس الدقة العالية 1:1!
+  - استخراج الخلفية الأصلية النظيفة، وقص كل عبارة ومخطوطة وقمر وقلب وملصق كطبقة PNG شفافة حقيقية بدقة HD، مع وضعين جاهزين («قالب صور فارغ» أو «تفكيك كامل وقص الصور للتعديل») ودعم كامل لملفات **PDF**!
 
 ### English
-- **1:1 Smart Design Deconstructor for Both Images & PDFs (`v2.52.0 ✨✂️`)**:
-  - Real pixel-accurate extraction of every quote card, Arabic calligraphy badge, moon, heart, and sticker as independent **HD transparent PNG layers** at exact 1:1 positions (no fake emojis or placeholder text!).
-  - Reconstructs the **real clean original background** (e.g., starry night, paper, gradient) with all foreground objects seamlessly erased.
-  - Supports **both Gallery Images and PDF files** (with multi-page selector and 2048px HD rendering) plus 1-tap toggle between **Empty Photo-Frames Template** and **Full Editable Deconstruction Mode**.
+- **AI Copilot 1:1 Reference Design Cloning Without User Photos (`v2.52.1 ✨`)**:
+  - `analyze_reference_image` now returns exact Computer-Vision measured `detectedPhotoFrames` and `detectedDecorAndQuoteZones` coordinates.
+  - `build_pro_design` (`emptyFrame: true`) & new `add_empty_photo_frame` tool automatically create interactive empty photo frame slots when cloning a reference design with zero user photos attached.
+  - Upgraded `add_text`, `build_pro_design.texts` (`backgroundColor`, `widthPct`, `hasGlow`), and `search_picsart` (`backgroundsOnly`) so the AI actively hunts stickers/moons/hearts/phrases across Picsart & Pinterest and falls back cleanly to exact verbatim styled Arabic/English typography with zero overlaps!
+- **Includes v2.52.0 1:1 HD Smart Design Deconstructor for Images & PDFs**.

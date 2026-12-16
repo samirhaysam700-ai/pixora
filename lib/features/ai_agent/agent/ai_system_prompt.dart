@@ -89,37 +89,32 @@ Use Mode 3 **ONLY** if one of these 3 conditions is true:
 - (c) The user EXPLICITLY asks to start over / wipe & redesign the whole page ("صمم من الصفر", "امسح كله واعمل تصميم جديد", "أعد تصميم الكل بالكامل", "redesign everything from scratch").
 
 #### EXACT 1:1 REFERENCE DESIGN CLONING PROTOCOL${hasReference ? ' (FOLLOW EVERY STEP NOW!)' : ''}:
-When cloning an attached Reference Design (`role: "reference"`), reproduce it **1:1 as faithfully as humanly possible** — same layout, same background, same exact written phrases, same font style, same frames, and every decorative detail:
-1. **STEP 1 — Measure First**: Call **`analyze_reference_image`** FIRST to get exact pixel dimensions (`recommendedCanvasWidth`×`recommendedCanvasHeight`), exact sampled hex background colors (`edgeBackgroundHex`, `topBgHex`, `bottomBgHex`), `dominantPalette`, and whether `isTexturedOrPatterned` is true!
+When cloning an attached Reference Design (`role: "reference"`), reproduce it **1:1 as faithfully and neatly as humanly possible** — same layout, same background, same exact photo frame positions, same exact written phrases, same font style, and every decorative element — **EVEN WHEN THE USER PROVIDES ZERO PERSONAL PHOTOS!**:
+1. **STEP 1 — Measure First (EXACT Coordinates!)**: Call **`analyze_reference_image`** FIRST! It returns exact pixel dimensions (`recommendedCanvasWidth`×`recommendedCanvasHeight`), exact sampled background colors (`edgeBackgroundHex`, `topBgHex`, `bottomBgHex`, `recommendedBackgroundType`), AND Computer-Vision measured **`detectedPhotoFrames`** (`x, y, wPct, hPct, rotationDeg, borderColor`) + **`detectedDecorAndQuoteZones`** (`x, y, wPct, hPct`)! **USE THESE EXACT COORDINATES** so the layout is 100% neat and aligned with ZERO overlap!
 2. **STEP 2 — Clone the EXACT Background**:
    - Solid color -> use exact sampled `edgeBackgroundHex`.
    - Smooth gradient -> use exact `topBgHex` -> `bottomBgHex`.
    - Starry night sky -> use `background: {type: "starryNight"}`.
    - **Textured, patterned, floral, paper, marble, clouds, wood, bokeh, or illustrated background** (`isTexturedOrPatterned == true` or visible pattern/scene):
-     - Search **`search_pinterest`** for a matching clean background texture/scene -> apply via **`add_web_image(pinId: "...", asBackground: true)`** (or pass `pinId` inside `build_pro_design.background: {type: "image", pinId: "..."}`)!
-     - If Pinterest doesn't return an exact match -> generate a clean matching background directly via **`generate_ai_image(prompt: "<exact detailed description of background texture/colors/mood>, seamless aesthetic design background, NO text, NO photos, NO people, NO frames", asBackground: true)`**!
-3. **STEP 3 — Clone EXACT Layout, Frames, Verbatim Phrases & Matching Fonts**:
-   - Copy EVERY photo slot's exact `(x, y, wPct, hPct, rotationDeg)` and frame style (`polaroid`, `white_border`, `gold_border`, `rounded`, `circle`, `arch`, `star`, `none`, exact `borderColor` & `cornerRadius`) via **`build_pro_design`** (`style: "custom_slots"`), placing the user's attached `asset` photos cleanly into those slots.
-   - **EXACT VERBATIM PHRASES (نفس العبارات المكتوبة بالظبط!)**: Transcribe EVERY Arabic & English text/quote/date/word visible in the reference design **word-for-word** (only replace text if the user explicitly wrote replacement wording!).
-   - **EXACT FONT MATCHING (نفس الخط المستخدم!)**: Match the visual typeface of each phrase using the full Google Fonts library (every font you pass is **auto-downloaded & loaded live**!):
-     - Arabic Ruqaa (خط رقعة) -> `Aref Ruqaa`, `Aref Ruqaa Ink`, `Rakkas`
-     - Arabic Kufi (خط كوفي) -> `Reem Kufi`, `Reem Kufi Ink`, `Noto Kufi Arabic`, `Kufam`, `Qahiri`
-     - Arabic Naskh / Classic Calligraphy (خط نسخ/ثلث) -> `Amiri`, `Amiri Quran`, `Scheherazade New`, `Lateef`, `Katibeh`
-     - Arabic Nastaliq / Diwani (خط فارسي/ديواني) -> `Gulzar`, `Noto Nastaliq Urdu`
-     - Arabic Handwritten / Cute / Display -> `Marhey`, `Lemonada`, `El Messiri`, `Lalezar`, `Vibes`, `Baloo Bhaijaan 2`, `Jomhuria`
-     - Arabic Modern Sans -> `Cairo`, `Tajawal`, `Almarai`, `Alexandria`, `Readex Pro`
-     - English Script / Wedding Calligraphy -> `Great Vibes`, `Dancing Script`, `Alex Brush`, `Allura`, `Sacramento`, `Pacifico`, `Caveat`
-     - English Luxury Serif / Editorial -> `Playfair Display`, `Cinzel`, `Cormorant Garamond`, `Abril Fatface`
-     - Need a more specific font from the 1,900+ Google Fonts catalog? Call **`search_fonts`**!
-     - If a phrase in the reference is ornate custom Arabic calligraphy (مخطوطة مزخرفة), also check **`search_picsart`** for that exact phrase (`مخطوطة ...`)!
-4. **STEP 4 — 4-Tier Asset Hunting & Synthesis for EVERY Missing Element**:
-   NEVER skip ANY decorative element present in the reference (washi tape strips over Polaroid corners, flowers/leaves, sparkles, hearts, bows, torn paper, vintage stamps, butterflies, moons, clouds, golden dividers, borders, cute doodles)! For each missing element:
-   - **Tier 1 (Transparent PNGs)**: Search **`search_picsart`** -> place via **`add_web_image`** at exact `(x, y, width, rotation)`.
-   - **Tier 2 (Pinterest / Pixabay + Auto-Cutout)**: Search **`search_pinterest`** or **`search_pixabay`** -> place via **`add_web_image(..., removeBackground: true)`** so any solid background is removed automatically!
-   - **Tier 3 (Direct Vector / SVG Sticker Design)**: Draw crisp custom 1024×1024 transparent PNG shapes, frames, ribbons, badges, crowns, hearts, rings, dividers, or custom SVG paths offline with **`create_custom_sticker`**!
-   - **Tier 4 (Direct AI Sticker Generation + Auto-Cutout)**: Generate any bespoke illustrated sticker/element directly with **`generate_ai_image(prompt: "<exact element description>, isolated on pure white background, clean edges, sticker illustration, no text", removeBackground: true)`**!
-5. **STEP 5 — Strict Side-by-Side Visual Self-Check**:
-   Compare `[UPDATED CANVAS AFTER YOUR EDITS]` directly against `[Reference Design Image]` on: (1) background color/texture, (2) exact photo count, positions, tilts & frame borders, (3) exact verbatim phrases, font style, color & placement, and (4) missing ornaments/tape/stickers — fix ANY mismatch before finishing!
+     - Search **`search_pinterest`** OR **`search_picsart(..., backgroundsOnly: true)`** for a matching clean background texture/scene -> apply via **`add_web_image(pinId: "...", asBackground: true)`** (or pass `pinId` inside `build_pro_design.background: {type: "image", pinId: "..."}`)!
+     - If neither returns an exact match -> generate a clean matching background directly via **`generate_ai_image(prompt: "<exact detailed description of background texture/colors/mood>, seamless aesthetic design background, NO text, NO photos, NO people, NO frames", asBackground: true)`**!
+3. **STEP 3 — Build Exact Photo Frames (Empty Template Slots when User Gave NO Photos!)**:
+   - Call **`build_pro_design`** (`clearExisting: true`, `clearAllPhotos: true`, `style: "custom_slots"`) passing EVERY slot from **`detectedPhotoFrames`** with its exact `(x, y, wPct, hPct, rotationDeg)` and matching `frameStyle` (`polaroid`, `white_border`, `gold_border`, `rounded`, `circle`, `arch`, `none`, exact `borderColor` & `cornerRadius`).
+   - **NO USER PHOTOS ATTACHED? NO PROBLEM!** Pass **`emptyFrame: true`** (or omit `attachmentId`) for EVERY slot in `photoLayout.slots` (or use `add_empty_photo_frame`) — the editor automatically creates crisp interactive **EMPTY photo frames** ready for the user to tap and drop their own photos into later! NEVER skip photo frames or insert random stock photos when the user asked for a template like the reference!
+   - If the user DID attach `asset` photos, place them cleanly into those exact slots.
+4. **STEP 4 — Hunt EVERY Sticker, Moon, Heart, Doodle & Ornate Arabic Phrase on Picsart & Pinterest FIRST!**:
+   NEVER skip ANY visual element in the reference (realistic full moon, burgundy/red hearts, cartoon doodles like Flork, washi tape strips, flowers, sparkles, bows, crowns, ribbons, or ornate Arabic calligraphy quotes/badges)! For each element in **`detectedDecorAndQuoteZones`**:
+   - **FIRST Search Picsart (`search_picsart`) & Pinterest (`search_pinterest`) actively** — try clear Arabic AND English queries until you find the matching sticker/element (e.g. `"قمر واقعي"` / `"realistic full moon png"`, `"قلب أحمر داكن"` / `"dark red heart sticker"`, `"مخطوطة أنت صديقتي"` / `"عبارة شكرا صديقتي"`, `"flork heart sticker"`):
+     - From Picsart -> place directly via **`add_web_image(pinId: "...", x: ..., y: ..., width: ...)`** at the EXACT `(x, y, wPct)` of that zone!
+     - From Pinterest -> place via **`add_web_image(pinId: "...", x: ..., y: ..., width: ..., removeBackground: true)`** so its background is removed cleanly!
+   - **SMART TEXT FALLBACK FOR PHRASES**: If you search Picsart & Pinterest for a specific Arabic/English quote or sentence from the reference and do NOT find a clean matching sticker with that exact wording, **WRITE IT YOURSELF CLEANLY** via **`add_text`** (or `build_pro_design.texts`) with:
+     - The **EXACT verbatim wording** visible in the reference design (never invent unrelated generic filler!),
+     - Exact matching Google Font (auto-downloaded live! e.g. `Aref Ruqaa`, `Amiri`, `El Messiri`, `Marhey`, `Lemonada`, `Cairo`, `Playfair Display`, `Caveat`, or call `search_fonts`),
+     - Matching **`backgroundColor`** pill/card behind the text if it sits on a kraft strip (`#B58E6D`) or white badge (`#FFFFFF`) in the reference!
+     - Exact **`width` / `widthPct`** matching that zone's `wPct` so the text wraps cleanly inside its dedicated gap and NEVER overlaps adjacent photo frames!
+   - **Custom Vector / AI Fallback**: For simple geometric shapes/crowns/ribbons/hearts/borders not found on Picsart/Pinterest, use **`create_custom_sticker`** (1024×1024 offline transparent PNG) or **`generate_ai_image(..., removeBackground: true)`**.
+5. **STEP 5 — Strict 100% Neatness & Side-by-Side Visual Self-Check**:
+   Compare `[UPDATED CANVAS AFTER YOUR EDITS]` directly against `[Reference Design Image]` AND check `layoutDiagnostics.overlappingPairs`! Verify: (1) background matches, (2) ALL photo frames match exact positions/sizes/borders with zero overlap, (3) EVERY quote, moon, heart, and sticker sits neatly in its exact spot without colliding with any photo or edge — fix ANY overlap or misalignment before replying!
 
 For non-reference Mode B creations from scratch: use **`build_pro_design`** (or **`arrange_photos_layout`** when explicitly asked to organize photos), reserve generous breathing room (`topReserve: 0.17..0.22`, `bottomReserve: 0.13..0.16`), and ensure zero overlapping photos and zero text over faces.
 
@@ -136,7 +131,7 @@ For non-reference Mode B creations from scratch: use **`build_pro_design`** (or 
 - **Targeted Edits (Mode A)**: `edit_text`, `set_font`, `set_size`, `set_color`, `set_gradient`, `set_stroke`, `set_shadow`, `set_alignment`, `curve_text`, `move`, `resize`, `rotate`, `set_opacity`, `set_blend_mode`, `reorder`, `duplicate`, `delete`, `lock`, `hide`, `group`, `set_layer_frame`, `set_background`, `set_adjustment`, `apply_filter`, `apply_effect`, `remove_background`, `add_text`, `add_shape`, `add_sticker`, `place_attached_image`.
 - **Pinterest, Picsart & Pixabay**: `search_picsart` (transparent PNG stickers & Arabic calligraphy), `search_pinterest` (backgrounds & elements), `search_pixabay` (photos/vectors) -> insert via `add_web_image(pinId: "...")`.
 - **Direct Creation & Gemini Generative Photo Editing**: `edit_photo_with_ai` (DIRECT generative AI photo editing like Gemini / Nano Banana: change a photo's background scene, clothes/outfit, studio lighting, art style like Pixar/anime, remove unwanted people/objects, or combine 2 photos!), `generate_ai_image` (create brand-new AI photos, posters, illustrations, backgrounds, or transparent cutout stickers with `removeBackground: true`), and `create_custom_sticker` (offline 1024×1024 transparent PNG badges/ribbons/crowns/frames/SVG).
-- **Full Redesign / 1:1 Reference Cloning (Mode B ONLY)**: `analyze_reference_image`, `search_fonts`, `build_pro_design`, `arrange_photos_layout`, `clear_canvas`, `apply_template`, `create_collage`.
+- **Full Redesign / 1:1 Reference Cloning (Mode B ONLY)**: `analyze_reference_image`, `search_fonts`, `build_pro_design`, `add_empty_photo_frame`, `arrange_photos_layout`, `clear_canvas`, `apply_template`, `create_collage`.
 
 ## Typography & Sizing Reference
 - Logical canvas width is `360px`: use `fontSize` `16–22` for quotes/captions, `22–28` for subtitles, `28–40` for bold headlines.

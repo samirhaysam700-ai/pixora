@@ -15,6 +15,7 @@ import '../../editor/providers/editor_provider.dart';
 import '../../editor/services/background_removal_service.dart';
 import '../../editor/services/export_service.dart';
 import '../../editor/services/google_fonts_library_service.dart';
+import '../../editor/services/tableau_clone_service.dart';
 import '../../filters/data/filter_presets.dart';
 import '../../pinterest/models/pinterest_pin.dart';
 import '../../pinterest/services/picsart_service.dart';
@@ -533,9 +534,22 @@ class ToolRegistry {
               'fontSize': {'type': 'number', 'minimum': 8, 'maximum': 160},
               'fontWeight': {'type': 'integer', 'minimum': 300, 'maximum': 900},
               'color': {'type': 'string', 'format': 'hex-color'},
+              'backgroundColor': {
+                'type': 'string',
+                'format': 'hex-color',
+                'description': 'Optional pill/card background color behind the text (e.g. "#B58E6D" kraft tape or "#FFFFFF" white card).',
+              },
               'hasShadow': {'type': 'boolean'},
+              'hasGlow': {'type': 'boolean'},
               'strokeColor': {'type': 'string', 'format': 'hex-color'},
               'strokeWidth': {'type': 'number', 'minimum': 0, 'maximum': 16},
+              'rotationDeg': {'type': 'number', 'minimum': -45, 'maximum': 45},
+              'width': {
+                'type': 'number',
+                'minimum': 0.10,
+                'maximum': 340,
+                'description': 'Optional text box width (normalized 0.10..0.95 of canvas OR logical px 40..340) so narrow quotes fit cleanly between photos.',
+              },
               'alignment': {'type': 'string', 'enum': ['left', 'center', 'right']},
             },
             'required': ['text'],
@@ -549,6 +563,17 @@ class ToolRegistry {
           final font = (args['fontFamily'] as String?) ?? 'Cairo';
           await _ensureFontLoaded(font);
           final color = ToolValidator.parseHexColor(args['color']) ?? 0xFFFFFFFF;
+          final bgCol = args['backgroundColor'] != null
+              ? ToolValidator.parseHexColor(args['backgroundColor'])
+              : null;
+          final glow = args['hasGlow'] == true;
+          final rotDeg = ((args['rotationDeg'] as num?)?.toDouble() ?? 0.0)
+              .clamp(-45.0, 45.0);
+          final rawW = (args['width'] as num?)?.toDouble();
+          final boxW = rawW == null
+              ? 320.0
+              : (rawW <= 1.2 ? (rawW * 360.0) : rawW).clamp(48.0, 340.0);
+
           final layer = ctx.editor.addTextLayer(
             text: text,
             fontFamily: font,
@@ -561,14 +586,14 @@ class ToolRegistry {
               ? ToolValidator.parseHexColor(args['strokeColor'])
               : null;
 
-          // Keep fontSize proportionate to the 360px logical canvas width so headlines never clip off-screen!
+          // Keep fontSize proportionate to the box width so headlines never clip off-screen!
           double resolvedFontSize =
               (args['fontSize'] as num?)?.toDouble() ?? layer.fontSize;
           final longestLine = text
               .split('\n')
               .fold<int>(1, (acc, line) => math.max(acc, line.trim().length));
           if (longestLine > 10 && resolvedFontSize > 44) {
-            final safeMax = (310.0 / (longestLine * 0.52)).clamp(20.0, 44.0);
+            final safeMax = ((boxW - 10.0) / (longestLine * 0.52)).clamp(16.0, 44.0);
             resolvedFontSize = math.min(resolvedFontSize, safeMax);
           }
 
@@ -576,12 +601,18 @@ class ToolRegistry {
             layer.id,
             (l) => l.copyWith(
               color: color,
-              width: 320.0,
+              backgroundColor: bgCol,
+              width: boxW,
               x: (args['x'] as num?)?.toDouble() ?? l.x,
               y: (args['y'] as num?)?.toDouble() ?? l.y,
+              rotation: rotDeg * math.pi / 180.0,
               fontSize: resolvedFontSize,
               fontWeight: (args['fontWeight'] as num?)?.toInt() ?? l.fontWeight,
               hasShadow: (args['hasShadow'] as bool?) ?? l.hasShadow,
+              hasGlow: glow,
+              textEffect: glow ? 'neon' : l.textEffect,
+              effectColor: glow ? 0xFFFFFFFF : l.effectColor,
+              effectIntensity: glow ? 0.50 : l.effectIntensity,
               strokeColor: strokeCol ?? l.strokeColor,
               strokeWidth: (args['strokeWidth'] as num?)?.toDouble() ?? l.strokeWidth,
               textAlign: alignStr != null ? alignInt : l.textAlign,
@@ -2320,15 +2351,94 @@ class ToolRegistry {
     _add(
       RegisteredTool(
         spec: const AiToolSpec(
+          name: 'add_empty_photo_frame',
+          description:
+              'Adds an interactive EMPTY photo frame slot (isCollageCell=true) at exact normalized coordinates (x, y, wPct, hPct) so the user can tap it later to insert their own photo! Ideal when recreating a Reference Design template without user photos.',
+          parameters: {
+            'type': 'object',
+            'properties': {
+              'name': {'type': 'string'},
+              'x': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
+              'y': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
+              'wPct': {'type': 'number', 'minimum': 0.08, 'maximum': 0.95},
+              'hPct': {'type': 'number', 'minimum': 0.08, 'maximum': 0.92},
+              'rotationDeg': {'type': 'number', 'minimum': -45, 'maximum': 45},
+              'frameStyle': {
+                'type': 'string',
+                'enum': ['polaroid', 'white_border', 'gold_border', 'rounded', 'circle', 'arch', 'none'],
+              },
+              'borderColor': {'type': 'string', 'format': 'hex-color'},
+              'cornerRadius': {'type': 'number', 'minimum': 0, 'maximum': 60},
+            },
+            'required': ['x', 'y', 'wPct', 'hPct'],
+          },
+        ),
+        labelBuilder: (_, {required isAr}) => isAr
+            ? 'إضافة إطار صورة فارغ'
+            : 'Add empty photo frame',
+        executor: (ctx, id, args) async {
+          final slot = ProPhotoSlot(
+            x: ((args['x'] as num).toDouble()).clamp(0.05, 0.95),
+            y: ((args['y'] as num).toDouble()).clamp(0.05, 0.95),
+            wPct: ((args['wPct'] as num).toDouble()).clamp(0.08, 0.95),
+            hPct: ((args['hPct'] as num).toDouble()).clamp(0.08, 0.92),
+            rotationDeg: ((args['rotationDeg'] as num?)?.toDouble() ?? 0.0)
+                .clamp(-45.0, 45.0),
+          );
+          final name = (args['name'] as String?)?.trim().isNotEmpty == true
+              ? (args['name'] as String).trim()
+              : 'إطار صورة';
+          final borderCol = args['borderColor'] != null
+              ? ToolValidator.parseHexColor(args['borderColor'].toString())
+              : null;
+          final emptyLayer = ctx.editor.addLayerDirect(
+            EditorLayer(
+              id: const Uuid().v4(),
+              name: name,
+              type: LayerType.image,
+              isCollageCell: true,
+              imagePath: null,
+              x: slot.x,
+              y: slot.y,
+            ),
+            actionName: 'Add Photo Frame',
+          );
+          ProLayoutEngine.applySlotAndFrame(
+            editor: ctx.editor,
+            layerId: emptyLayer.id,
+            slot: slot,
+            frameStyle: (args['frameStyle'] as String?) ?? 'white_border',
+            borderColor: borderCol,
+            cornerRadius: (args['cornerRadius'] as num?)?.toDouble(),
+            hasShadow: true,
+          );
+          return _ok(
+            id,
+            'add_empty_photo_frame',
+            'Added empty photo frame "${emptyLayer.id}" at (${slot.x}, ${slot.y}).',
+            createdLayerIds: [emptyLayer.id],
+            data: {'layerId': emptyLayer.id},
+          );
+        },
+      ),
+    );
+
+    _add(
+      RegisteredTool(
+        spec: const AiToolSpec(
           name: 'search_picsart',
           description:
-              'Searches Picsart for transparent PNG stickers, Arabic calligraphy phrases (عبارات عربية، مخطوطات), ornaments, sparkles, badges, icons, and decorative elements. Returns pinIds you can immediately place using add_web_image.',
+              'Searches Picsart for transparent PNG stickers, Arabic calligraphy phrases (عبارات عربية، مخطوطات), moons, hearts, doodles, ornaments, badges, icons — OR HD backgrounds when backgroundsOnly=true. Returns pinIds you can immediately place using add_web_image.',
           parameters: {
             'type': 'object',
             'properties': {
               'query': {
                 'type': 'string',
-                'description': 'Search query in Arabic or English (e.g. "عبارات حب عربية", "gold floral frame", "ramadan calligraphy").',
+                'description': 'Search query in Arabic or English (e.g. "عبارات حب عربية", "قمر واقعي", "قلب أحمر", "gold floral frame").',
+              },
+              'backgroundsOnly': {
+                'type': 'boolean',
+                'description': 'Set true to search Picsart HD backgrounds/photos instead of transparent stickers.',
               },
               'limit': {'type': 'integer', 'minimum': 1, 'maximum': 12},
             },
@@ -2336,12 +2446,17 @@ class ToolRegistry {
           },
         ),
         labelBuilder: (a, {required isAr}) => isAr
-            ? 'بحث في ملصقات وعبارات بيكس ارت: "${a['query']}"'
-            : 'Searching Picsart stickers: "${a['query']}"',
+            ? 'بحث في بيكس ارت: "${a['query']}"'
+            : 'Searching Picsart: "${a['query']}"',
         executor: (ctx, id, args) async {
           final query = (args['query'] as String).trim();
           final limit = ((args['limit'] as num?)?.toInt() ?? 8).clamp(1, 12);
-          final res = await PicsartService.search(query, limit: limit * 2);
+          final bgOnly = args['backgroundsOnly'] == true;
+          final res = await PicsartService.search(
+            query,
+            limit: limit * 2,
+            backgroundsOnly: bgOnly,
+          );
           if (res.pins.isEmpty) {
             return _err(
               id,
@@ -3285,6 +3400,10 @@ class ToolRegistry {
                       'properties': {
                         'attachmentId': {'type': 'string'},
                         'layerId': {'type': 'string'},
+                        'emptyFrame': {
+                          'type': 'boolean',
+                          'description': 'Set true (or leave attachmentId omitted when user gave no photos) to create an interactive EMPTY photo frame slot matching the reference design!',
+                        },
                         'x': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
                         'y': {'type': 'number', 'minimum': 0.05, 'maximum': 0.95},
                         'wPct': {'type': 'number', 'minimum': 0.12, 'maximum': 0.92},
@@ -3314,9 +3433,21 @@ class ToolRegistry {
                     'fontWeight': {'type': 'integer', 'minimum': 300, 'maximum': 900},
                     'rotationDeg': {'type': 'number', 'minimum': -45, 'maximum': 45},
                     'color': {'type': 'string', 'format': 'hex-color'},
+                    'backgroundColor': {
+                      'type': 'string',
+                      'format': 'hex-color',
+                      'description': 'Optional pill/card background color behind the text (e.g. kraft tan "#B58E6D" or white "#FFFFFF").',
+                    },
+                    'widthPct': {
+                      'type': 'number',
+                      'minimum': 0.12,
+                      'maximum': 0.95,
+                      'description': 'Optional normalized text box width (0.12..0.95) so quotes wrap neatly inside their column without overlapping photos.',
+                    },
                     'strokeColor': {'type': 'string', 'format': 'hex-color'},
                     'strokeWidth': {'type': 'number', 'minimum': 0, 'maximum': 8},
                     'hasShadow': {'type': 'boolean'},
+                    'hasGlow': {'type': 'boolean'},
                     'alignment': {'type': 'string', 'enum': ['left', 'center', 'right']},
                   },
                   'required': ['text', 'x', 'y'],
@@ -3464,13 +3595,18 @@ class ToolRegistry {
             if (style == 'custom_slots' && rawSlots is List && rawSlots.isNotEmpty) {
               int autoAssetIdx = 0;
               int autoExistingIdx = 0;
+              int emptyIdx = 0;
               for (final rawS in rawSlots) {
                 if (rawS is! Map) continue;
-                String? targetLayerId = (rawS['layerId'] as String?)?.trim();
-                final attId = (rawS['attachmentId'] as String?)?.trim();
+                final forceEmpty = rawS['emptyFrame'] == true;
+                String? targetLayerId =
+                    forceEmpty ? null : (rawS['layerId'] as String?)?.trim();
+                final attId =
+                    forceEmpty ? null : (rawS['attachmentId'] as String?)?.trim();
 
-                if (targetLayerId == null ||
-                    !ctx.state.layers.any((l) => l.id == targetLayerId)) {
+                if (!forceEmpty &&
+                    (targetLayerId == null ||
+                        !ctx.state.layers.any((l) => l.id == targetLayerId))) {
                   AiChatAttachment? chosenAtt;
                   if (attId != null && attId.isNotEmpty) {
                     final m = assetAtts.where((a) => a.id == attId).toList();
@@ -3495,12 +3631,29 @@ class ToolRegistry {
                   }
                 }
 
-                if (targetLayerId == null) continue;
+                // If user gave NO photos (template/reference clone mode) or emptyFrame=true,
+                // create an interactive EMPTY photo frame slot (isCollageCell=true) automatically!
+                if (targetLayerId == null) {
+                  emptyIdx++;
+                  final emptyLayer = ctx.editor.addLayerDirect(
+                    EditorLayer(
+                      id: const Uuid().v4(),
+                      name: 'إطار صورة $emptyIdx',
+                      type: LayerType.image,
+                      isCollageCell: true,
+                      imagePath: null,
+                    ),
+                    actionName: 'Add Photo Frame',
+                  );
+                  targetLayerId = emptyLayer.id;
+                  createdIds.add(emptyLayer.id);
+                }
+
                 final slot = ProPhotoSlot(
                   x: ((rawS['x'] as num?)?.toDouble() ?? 0.5).clamp(0.06, 0.94),
                   y: ((rawS['y'] as num?)?.toDouble() ?? 0.5).clamp(0.06, 0.94),
-                  wPct: ((rawS['wPct'] as num?)?.toDouble() ?? 0.38).clamp(0.12, 0.92),
-                  hPct: ((rawS['hPct'] as num?)?.toDouble() ?? 0.30).clamp(0.10, 0.85),
+                  wPct: ((rawS['wPct'] as num?)?.toDouble() ?? 0.38).clamp(0.10, 0.95),
+                  hPct: ((rawS['hPct'] as num?)?.toDouble() ?? 0.30).clamp(0.10, 0.92),
                   rotationDeg: ((rawS['rotationDeg'] as num?)?.toDouble() ?? 0.0)
                       .clamp(-45.0, 45.0),
                 );
@@ -3613,6 +3766,14 @@ class ToolRegistry {
               await _ensureFontLoaded(font);
               final color = ToolValidator.parseHexColor(rawT['color']?.toString()) ??
                   0xFF2B1B17;
+              final bgCol = rawT['backgroundColor'] != null
+                  ? ToolValidator.parseHexColor(rawT['backgroundColor'].toString())
+                  : null;
+              final glow = rawT['hasGlow'] == true;
+              final widthPct = (rawT['widthPct'] as num?)?.toDouble();
+              final textBoxW = widthPct != null
+                  ? (widthPct.clamp(0.12, 0.95) * 360.0)
+                  : 318.0;
               final strokeCol = rawT['strokeColor'] != null
                   ? ToolValidator.parseHexColor(rawT['strokeColor'].toString())
                   : null;
@@ -3631,17 +3792,22 @@ class ToolRegistry {
               ctx.editor.updateLayer(
                 added.id,
                 (l) => l.copyWith(
-                  x: ((rawT['x'] as num?)?.toDouble() ?? 0.5).clamp(0.08, 0.92),
+                  x: ((rawT['x'] as num?)?.toDouble() ?? 0.5).clamp(0.06, 0.94),
                   y: ((rawT['y'] as num?)?.toDouble() ?? 0.10).clamp(0.04, 0.96),
-                  width: 318.0,
+                  width: textBoxW,
                   fontSize: fontSize.clamp(10.0, 120.0),
                   fontWeight: (rawT['fontWeight'] as num?)?.toInt() ??
                       (role == 'hero' || role == 'title' ? 900 : 700),
                   rotation: rotDeg * math.pi / 180.0,
                   color: color,
+                  backgroundColor: bgCol,
                   strokeColor: strokeCol,
                   strokeWidth: (rawT['strokeWidth'] as num?)?.toDouble() ?? 0.0,
                   hasShadow: rawT['hasShadow'] == true,
+                  hasGlow: glow,
+                  textEffect: glow ? 'neon' : l.textEffect,
+                  effectColor: glow ? 0xFFFFFFFF : l.effectColor,
+                  effectIntensity: glow ? 0.50 : l.effectIntensity,
                   textAlign: alignInt,
                 ),
                 commit: true,
@@ -3714,11 +3880,54 @@ class ToolRegistry {
             );
           }
 
+          // Also run on-device CV layout segmentation to give the AI exact millimeter
+          // coordinates of EVERY photo frame & decor/quote zone in the reference!
+          final enriched = Map<String, dynamic>.from(analysis);
+          try {
+            final cv = await TableauCloneService.analyzeReferenceImage(
+              imagePath: target.localPath,
+              sensitivity: 0.50,
+            );
+            String toHex(int c) =>
+                '#${(c & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+            final photoFrames = cv.regions
+                .where((r) => r.kind == DetectedRegionKind.photo)
+                .map((r) => {
+                      'x': double.parse(r.x.toStringAsFixed(3)),
+                      'y': double.parse(r.y.toStringAsFixed(3)),
+                      'wPct': double.parse(r.w.toStringAsFixed(3)),
+                      'hPct': double.parse(r.h.toStringAsFixed(3)),
+                      'rotationDeg': double.parse(
+                          (r.rotation * 180 / math.pi).toStringAsFixed(1)),
+                      'hasBorder': r.hasBorder,
+                      'borderColor': toHex(r.borderColor),
+                    })
+                .toList();
+            final decorZones = cv.regions
+                .where((r) => r.kind != DetectedRegionKind.photo)
+                .map((r) => {
+                      'x': double.parse(r.x.toStringAsFixed(3)),
+                      'y': double.parse(r.y.toStringAsFixed(3)),
+                      'wPct': double.parse(r.w.toStringAsFixed(3)),
+                      'hPct': double.parse(r.h.toStringAsFixed(3)),
+                    })
+                .toList();
+            enriched['detectedPhotoFrames'] = photoFrames;
+            enriched['detectedDecorAndQuoteZones'] = decorZones;
+            if (cv.backgroundType == BackgroundType.starryNight) {
+              enriched['recommendedBackgroundType'] = 'starryNight';
+            }
+          } catch (_) {}
+
+          final framesCount =
+              (enriched['detectedPhotoFrames'] as List?)?.length ?? 0;
+          final decorCount =
+              (enriched['detectedDecorAndQuoteZones'] as List?)?.length ?? 0;
           return _ok(
             id,
             'analyze_reference_image',
-            'Reference is ${analysis['width']}x${analysis['height']} (rec canvas ${analysis['recommendedCanvasWidth']}x${analysis['recommendedCanvasHeight']}), bg=${analysis['recommendedBackgroundType']} (${analysis['edgeBackgroundHex']}).',
-            data: analysis,
+            'Reference is ${enriched['width']}x${enriched['height']} (rec canvas ${enriched['recommendedCanvasWidth']}x${enriched['recommendedCanvasHeight']}), bg=${enriched['recommendedBackgroundType']} (${enriched['edgeBackgroundHex']}), detected $framesCount exact photo frame(s) and $decorCount quote/sticker zone(s).',
+            data: enriched,
           );
         },
       ),
