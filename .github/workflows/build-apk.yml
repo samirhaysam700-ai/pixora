@@ -311,16 +311,17 @@ jobs:
               "patches": [],
           }
 
-          # Find up to 2 previous distinct releases to build verified WDP1 delta patches from!
+          # Find up to 10 previous distinct releases to build verified WDP1 delta patches from!
+          # Keeps delta updates working even if a user skipped several releases in a row.
           proc = subprocess.run(
-              ["gh", "release", "list", "--limit", "5", "--json", "tagName"],
+              ["gh", "release", "list", "--limit", "15", "--json", "tagName"],
               capture_output=True, text=True, check=False
           )
           prev_tags = []
           if proc.returncode == 0 and proc.stdout.strip():
               for item in json.loads(proc.stdout):
                   t = item.get("tagName", "")
-                  if t and t != tag and len(prev_tags) < 2:
+                  if t and t != tag and len(prev_tags) < 10:
                       prev_tags.append(t)
 
           for pt in prev_tags:

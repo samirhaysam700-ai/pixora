@@ -1,0 +1,118 @@
+name: Backfill Smart Delta Patches (WDP1)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: 'Target release tag (e.g. v2.51.0)'
+        required: true
+        type: string
+      prev_count:
+        description: 'Number of previous releases to generate WDP1 patches from'
+        required: false
+        default: '10'
+        type: string
+
+jobs:
+  backfill-delta:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate & Upload WDP1 Delta Patches for Last N Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ inputs.target_tag }}
+          PREV_COUNT: ${{ inputs.prev_count }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bsdiff
+          mkdir -p target_apk prev_apks upload_ready
+          gh release download "$TARGET_TAG" -p "*.apk" -D target_apk --clobber
+          NEW_APK=$(find target_apk -name "*.apk" | head -n 1)
+          if [ -z "$NEW_APK" ]; then
+            echo "Target APK not found in release $TARGET_TAG" >&2
+            exit 1
+          fi
+          export NEW_APK
+
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+
+          tag = os.environ["TARGET_TAG"].strip()
+          ver_name = tag.lstrip("vV")
+          prev_limit = int(os.environ.get("PREV_COUNT", "10") or "10")
+          new_apk = os.environ["NEW_APK"]
+          new_size = os.path.getsize(new_apk)
+          with open(new_apk, "rb") as f:
+              h = hashlib.sha256()
+              for c in iter(lambda: f.read(65536), b""):
+                  h.update(c)
+              new_sha = h.hexdigest()
+
+          manifest = {
+              "format": "WDP1",
+              "targetVersion": ver_name,
+              "targetSha256": new_sha,
+              "targetSize": new_size,
+              "patches": [],
+          }
+
+          proc = subprocess.run(
+              ["gh", "release", "list", "--limit", str(prev_limit + 5), "--json", "tagName"],
+              capture_output=True, text=True, check=False
+          )
+          prev_tags = []
+          if proc.returncode == 0 and proc.stdout.strip():
+              for item in json.loads(proc.stdout):
+                  t = item.get("tagName", "")
+                  if t and t != tag and len(prev_tags) < prev_limit:
+                      prev_tags.append(t)
+
+          for pt in prev_tags:
+              prev_ver = pt.lstrip("vV")
+              out_dir = f"prev_apks/{pt}"
+              os.makedirs(out_dir, exist_ok=True)
+              dl = subprocess.run(
+                  ["gh", "release", "download", pt, "-p", "*.apk", "-D", out_dir, "--clobber"],
+                  capture_output=True, text=True, check=False
+              )
+              if dl.returncode != 0:
+                  print(f"Skipping delta from {pt}: download failed")
+                  continue
+              apks = [os.path.join(out_dir, x) for x in os.listdir(out_dir) if x.endswith(".apk")]
+              if not apks:
+                  continue
+              old_apk = apks[0]
+              with open(old_apk, "rb") as f:
+                  oh = hashlib.sha256()
+                  for c in iter(lambda: f.read(65536), b""):
+                      oh.update(c)
+                  old_sha = oh.hexdigest()
+
+              patch_name = f"warda-delta-v{prev_ver}-to-v{ver_name}.wdp1"
+              patch_path = os.path.join("upload_ready", patch_name)
+              res = subprocess.run(
+                  ["python3", ".github/scripts/make_wdp1_patch.py", old_apk, new_apk, patch_path],
+                  check=False
+              )
+              if res.returncode == 0 and os.path.exists(patch_path):
+                  psize = os.path.getsize(patch_path)
+                  if psize < int(new_size * 0.80):
+                      manifest["patches"].append({
+                          "fromVersion": prev_ver,
+                          "fromSha256": old_sha,
+                          "patchFile": patch_name,
+                          "patchSize": psize,
+                      })
+                  else:
+                      os.remove(patch_path)
+
+          with open("upload_ready/warda-delta-manifest.json", "w", encoding="utf-8") as mf:
+              json.dump(manifest, mf, indent=2)
+          print("Backfilled delta manifest:", json.dumps(manifest, indent=2))
+          PY
+
+          gh release upload "$TARGET_TAG" upload_ready/* --clobber
