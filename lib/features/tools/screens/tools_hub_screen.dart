@@ -128,14 +128,8 @@ class ToolsHubScreen extends ConsumerWidget {
 
   Future<void> _pickTableauToClone(BuildContext context, WidgetRef ref) async {
     try {
-      final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-      if (picked == null || !context.mounted) return;
       final isAr = AppStrings.of(context).isAr;
-      final tpl = await Navigator.of(context).push<TemplateModel>(
-        MaterialPageRoute(
-          builder: (_) => TableauCloneScreen(imagePath: picked.path),
-        ),
-      );
+      final tpl = await TableauCloneScreen.pickSourceAndOpen(context);
       if (tpl == null || !context.mounted) return;
       ref.read(editorProvider.notifier).startFromTemplate(tpl, isAr: isAr);
       Navigator.push(
@@ -145,7 +139,7 @@ class ToolsHubScreen extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open image: $e')),
+          SnackBar(content: Text('Could not open file: $e')),
         );
       }
     }
@@ -474,8 +468,8 @@ class ToolsHubScreen extends ConsumerWidget {
                 onTap: () => _pickPhotoAndFlatten(context, ref),
               ),
               _ToolCardData(
-                title: isAr ? 'محاكاة تابلوه من صورة' : 'Clone Tableau Layout',
-                subtitle: isAr ? 'تحويل لقالب إطارات فارغ' : 'Extract Empty Frames',
+                title: isAr ? 'تفكيك ومحاكاة تصميم 1:1' : '1:1 Design Deconstructor',
+                subtitle: isAr ? 'قص عناصر صورة أو PDF للتعديل' : 'Extract Image/PDF Elements',
                 icon: Icons.dashboard_customize_rounded,
                 gradient: const [Color(0xFFF59E0B), Color(0xFFEC4899)],
                 onTap: () => _pickTableauToClone(context, ref),

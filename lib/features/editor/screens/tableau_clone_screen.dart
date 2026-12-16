@@ -1,12 +1,16 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../pdf/services/pdf_native_service.dart';
 import '../../templates/models/template_model.dart';
 import '../models/background_state.dart';
 import '../providers/custom_assets_provider.dart';
@@ -30,6 +34,251 @@ class TableauCloneScreen extends ConsumerStatefulWidget {
     required this.imagePath,
   });
 
+  /// Lets the user pick EITHER a Gallery Image OR a PDF file (with page picker
+  /// for multi-page PDFs), renders PDF pages at crisp 2048px HD, and opens the
+  /// 1:1 Smart Design Deconstructor!
+  static Future<TemplateModel?> pickSourceAndOpen(BuildContext context) async {
+    final s = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final source = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.cardSurface(isDark),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.borderSubtle(isDark),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                s.isAr
+                    ? 'تفكيك ومحاكاة تصميم 1:1 ✨'
+                    : '1:1 Smart Design Deconstructor ✨',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.textPrimary(isDark),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                s.isAr
+                    ? 'اختر صورة تصميم أو ملف PDF لتقطيع عناصره (الصور، العبارات، الملصقات، والخلفية) بدقة عالية'
+                    : 'Pick a design image or PDF to extract photos, quotes, stickers & clean background',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted(isDark),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => Navigator.of(ctx).pop('image'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 16, horizontal: 12),
+                        decoration: BoxDecoration(
+                          gradient: AppColors.primaryGradient,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          children: [
+                            const Icon(Icons.photo_library_rounded,
+                                color: Colors.white, size: 28),
+                            const SizedBox(height: 8),
+                            Text(
+                              s.isAr ? 'صورة من المعرض' : 'Gallery Image',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => Navigator.of(ctx).pop('pdf'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 16, horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.chipFill(isDark),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: AppColors.primaryViolet.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            const Icon(Icons.picture_as_pdf_rounded,
+                                color: Color(0xFFEF4444), size: 28),
+                            const SizedBox(height: 8),
+                            Text(
+                              s.isAr ? 'ملف PDF' : 'PDF Document',
+                              style: TextStyle(
+                                color: AppColors.textPrimary(isDark),
+                                fontWeight: FontWeight.w900,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (source == null || !context.mounted) return null;
+
+    String? imagePath;
+    if (source == 'image') {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 2400,
+        maxHeight: 2400,
+      );
+      imagePath = picked?.path;
+    } else if (source == 'pdf') {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+      );
+      final pdfPath = res?.files.single.path;
+      if (pdfPath == null || !context.mounted) return null;
+
+      final info = await PdfNativeService.getPdfInfo(pdfPath);
+      if (!context.mounted) return null;
+      if (info.pageCount <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              s.isAr ? 'تعذر قراءة صفحات ملف PDF' : 'Could not read PDF pages',
+            ),
+          ),
+        );
+        return null;
+      }
+
+      int pageIndex = 0;
+      if (info.pageCount > 1) {
+        final chosen = await showModalBottomSheet<int>(
+          context: context,
+          backgroundColor: AppColors.cardSurface(isDark),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+          ),
+          builder: (ctx) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.isAr
+                        ? 'اختر رقم الصفحة للتفكيك (${info.pageCount} صفحات)'
+                        : 'Select PDF Page to Deconstruct (${info.pageCount} pages)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.textPrimary(isDark),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 4,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 1.4,
+                      ),
+                      itemCount: info.pageCount,
+                      itemBuilder: (_, idx) => InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => Navigator.of(ctx).pop(idx),
+                        child: Container(
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: AppColors.chipFill(isDark),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color:
+                                  AppColors.primaryViolet.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Text(
+                            '${idx + 1}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 15,
+                              color: AppColors.textPrimary(isDark),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        if (chosen == null || !context.mounted) return null;
+        pageIndex = chosen;
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      final outPng =
+          '${tempDir.path}/warda_pdf_clone_${const Uuid().v4().substring(0, 8)}.png';
+      final rendered = await PdfNativeService.renderPage(
+        path: pdfPath,
+        pageIndex: pageIndex,
+        targetWidth: 2048,
+        outPath: outPng,
+      );
+      imagePath = rendered.path;
+    }
+
+    if (imagePath == null || !context.mounted) return null;
+    final resolvedPath = imagePath;
+    return Navigator.of(context).push<TemplateModel>(
+      MaterialPageRoute(
+        builder: (_) => TableauCloneScreen(imagePath: resolvedPath),
+      ),
+    );
+  }
+
   @override
   ConsumerState<TableauCloneScreen> createState() => _TableauCloneScreenState();
 }
@@ -39,6 +288,7 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
   final TextEditingController _nameCtrl = TextEditingController();
 
   bool _analyzing = true;
+  bool _extracting = false;
   String? _error;
   TableauAnalysisResult? _analysis;
   List<DetectedTableauRegion> _regions = [];
@@ -48,6 +298,8 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
   bool _includeTexts = true;
   bool _includeDecor = true;
   bool _forceWhiteBorders = true;
+  bool _keepOriginalPhotos = false; // false = empty photo frames + real cutouts; true = full editable clone!
+  bool _useOriginalBg = true; // true = real clean extracted background from the design!
   bool _saveToMyTemplates = true;
   bool _previewEmptyMode = false;
   BackgroundType _bgTypeOverride = BackgroundType.solid;
@@ -276,25 +528,51 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
 
   Future<void> _convertAndReturn() async {
     final analysis = _analysis;
-    if (analysis == null) return;
+    if (analysis == null || _extracting) return;
 
-    final tpl = TableauCloneService.buildEmptyTemplate(
-      analysis: analysis,
-      regions: _regions,
-      titleAr: _nameCtrl.text,
-      includePhotos: _includePhotos,
-      includeTexts: _includeTexts,
-      includeDecor: _includeDecor,
-      forceWhiteBorders: _forceWhiteBorders,
-      backgroundTypeOverride: _bgTypeOverride,
-    );
+    setState(() {
+      _extracting = true;
+      _error = null;
+    });
 
-    if (_saveToMyTemplates) {
-      await ref.read(customAssetsProvider.notifier).saveCustomTemplate(tpl);
-    }
+    try {
+      final extracted = await TableauCloneService.deconstructDesignAssets(
+        imagePath: widget.imagePath,
+        regions: _regions,
+        sensitivity: _sensitivity,
+        includePhotoCrops: _keepOriginalPhotos,
+        reconstructBackground: _useOriginalBg,
+      );
 
-    if (mounted) {
-      Navigator.of(context).pop<TemplateModel>(tpl);
+      final tpl = TableauCloneService.buildEmptyTemplate(
+        analysis: analysis,
+        regions: _regions,
+        titleAr: _nameCtrl.text,
+        includePhotos: _includePhotos,
+        includeTexts: _includeTexts,
+        includeDecor: _includeDecor,
+        forceWhiteBorders: _forceWhiteBorders,
+        backgroundTypeOverride: _bgTypeOverride,
+        cleanBgPath: extracted.cleanBgPath,
+        cutoutPaths: extracted.cutoutPaths,
+        keepOriginalPhotos: _keepOriginalPhotos,
+        useOriginalBackground: _useOriginalBg,
+      );
+
+      if (_saveToMyTemplates) {
+        await ref.read(customAssetsProvider.notifier).saveCustomTemplate(tpl);
+      }
+
+      if (mounted) {
+        Navigator.of(context).pop<TemplateModel>(tpl);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _extracting = false;
+          _error = e.toString();
+        });
+      }
     }
   }
 
@@ -305,13 +583,14 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
 
     final photoCount =
         _regions.where((r) => r.kind == DetectedRegionKind.photo).length;
-    final textCount =
-        _regions.where((r) => r.kind == DetectedRegionKind.text).length;
-    final decorCount = _regions
+    final cutoutCount = _regions
         .where((r) =>
+            r.kind == DetectedRegionKind.cutout ||
             r.kind == DetectedRegionKind.heart ||
             r.kind == DetectedRegionKind.moon)
         .length;
+    final textCount =
+        _regions.where((r) => r.kind == DetectedRegionKind.text).length;
 
     DetectedTableauRegion? selectedRegion;
     if (_selectedRegionId != null) {
@@ -354,8 +633,8 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                         children: [
                           Text(
                             s.isAr
-                                ? 'محاكاة تابلوه من صورة'
-                                : 'Clone Photo-Board Layout',
+                                ? 'تفكيك ومحاكاة التصميم 1:1'
+                                : '1:1 Design Deconstructor',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 14.5,
@@ -365,8 +644,8 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                           if (!_analyzing && _analysis != null)
                             Text(
                               s.isAr
-                                  ? 'اسحب وعدّل أي إطار قبل التحويل • $photoCount صور • $textCount نص'
-                                  : 'Drag/resize boxes freely • $photoCount photos • $textCount texts',
+                                  ? '$photoCount إطارات صور • $cutoutCount عناصر وعبارات مقصوصة HD'
+                                  : '$photoCount photo frames • $cutoutCount HD cutouts',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.85),
                                 fontSize: 10.5,
@@ -403,7 +682,7 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                     ),
                     const SizedBox(width: 4),
                     GestureDetector(
-                      onTap: (_analyzing || _analysis == null)
+                      onTap: (_analyzing || _extracting || _analysis == null)
                           ? null
                           : _convertAndReturn,
                       child: Container(
@@ -423,7 +702,9 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              s.isAr ? 'تأكيد القالب' : 'Confirm',
+                              _keepOriginalPhotos
+                                  ? (s.isAr ? 'تفكيك الآن' : 'Deconstruct')
+                                  : (s.isAr ? 'تأكيد القالب' : 'Confirm'),
                               style: const TextStyle(
                                 color: AppColors.primaryViolet,
                                 fontWeight: FontWeight.w900,
@@ -496,6 +777,7 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                           child: LayoutBuilder(
                             builder: (_, box) {
                               int pIdx = 0;
+                              int cIdx = 0;
                               int tIdx = 0;
                               final visibleRegions = _regions.where((r) {
                                 if (r.kind == DetectedRegionKind.photo &&
@@ -506,7 +788,8 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                                     !_includeTexts) {
                                   return false;
                                 }
-                                if ((r.kind == DetectedRegionKind.heart ||
+                                if ((r.kind == DetectedRegionKind.cutout ||
+                                        r.kind == DetectedRegionKind.heart ||
                                         r.kind == DetectedRegionKind.moon) &&
                                     !_includeDecor) {
                                   return false;
@@ -546,6 +829,7 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                                     for (final r in visibleRegions) {
                                       final lbl = switch (r.kind) {
                                         DetectedRegionKind.photo => s.isAr ? 'صورة ${++pIdx}' : 'Pic ${++pIdx}',
+                                        DetectedRegionKind.cutout => s.isAr ? 'عنصر ${++cIdx}' : 'Cut ${++cIdx}',
                                         DetectedRegionKind.text => s.isAr ? 'نص ${++tIdx}' : 'Text ${++tIdx}',
                                         DetectedRegionKind.heart => '❤️',
                                         DetectedRegionKind.moon => '🌕',
@@ -610,15 +894,15 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                   ),
                 ),
 
-                // Analyzing spinner
-                if (_analyzing)
+                // Analyzing / Extracting HD cutouts spinner
+                if (_analyzing || _extracting)
                   Positioned.fill(
                     child: Container(
-                      color: Colors.black.withValues(alpha: 0.45),
+                      color: Colors.black.withValues(alpha: 0.52),
                       child: Center(
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 16),
+                              horizontal: 22, vertical: 18),
                           decoration: BoxDecoration(
                             color: AppColors.cardSurface(isDark),
                             borderRadius: BorderRadius.circular(18),
@@ -629,9 +913,14 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                               const CircularProgressIndicator(),
                               const SizedBox(height: 12),
                               Text(
-                                s.isAr
-                                    ? 'جاري تحليل أماكن الصور والنصوص بدقة...'
-                                    : 'Analyzing frames & text layout...',
+                                _extracting
+                                    ? (s.isAr
+                                        ? 'جاري قص العناصر والعبارات بدقة HD وتجهيز التصميم 1:1...'
+                                        : 'Cropping HD cutouts & reconstructing clean background...')
+                                    : (s.isAr
+                                        ? 'جاري تحليل أماكن الصور والعبارات والملصقات بدقة...'
+                                        : 'Analyzing photos, quotes & stickers...'),
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w800,
@@ -717,6 +1006,31 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                     child: Row(
                       children: [
                         _toggleChip(
+                          Icons.content_cut_rounded,
+                          _keepOriginalPhotos
+                              ? (s.isAr
+                                  ? 'تفكيك كامل (قص الصور) ✓'
+                                  : 'Full Cutout Mode ✓')
+                              : (s.isAr
+                                  ? 'قالب صور فارغ ✓'
+                                  : 'Empty Frames Mode ✓'),
+                          _keepOriginalPhotos,
+                          isDark,
+                          () => setState(() =>
+                              _keepOriginalPhotos = !_keepOriginalPhotos),
+                        ),
+                        const SizedBox(width: 6),
+                        _toggleChip(
+                          Icons.wallpaper_rounded,
+                          _useOriginalBg
+                              ? (s.isAr ? 'الخلفية الأصلية ✨' : 'Original BG ✨')
+                              : (s.isAr ? 'خلفية سادة/نجوم' : 'Generated BG'),
+                          _useOriginalBg,
+                          isDark,
+                          () => setState(() => _useOriginalBg = !_useOriginalBg),
+                        ),
+                        const SizedBox(width: 6),
+                        _toggleChip(
                           Icons.add_box_outlined,
                           _drawFrameMode
                               ? (s.isAr ? 'إلغاء الرسم' : 'Cancel')
@@ -746,20 +1060,24 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                         ),
                         const SizedBox(width: 6),
                         _toggleChip(
-                          Icons.text_fields_rounded,
-                          s.isAr ? 'النصوص ($textCount)' : 'Texts ($textCount)',
-                          _includeTexts,
-                          isDark,
-                          () => setState(() => _includeTexts = !_includeTexts),
-                        ),
-                        const SizedBox(width: 6),
-                        _toggleChip(
-                          Icons.favorite_outline_rounded,
-                          s.isAr ? 'زينة ($decorCount)' : 'Decor ($decorCount)',
+                          Icons.auto_awesome_mosaic_rounded,
+                          s.isAr
+                              ? 'عناصر وعبارات ($cutoutCount)'
+                              : 'Cutouts ($cutoutCount)',
                           _includeDecor,
                           isDark,
                           () => setState(() => _includeDecor = !_includeDecor),
                         ),
+                        if (textCount > 0) ...[
+                          const SizedBox(width: 6),
+                          _toggleChip(
+                            Icons.text_fields_rounded,
+                            s.isAr ? 'نصوص ($textCount)' : 'Texts ($textCount)',
+                            _includeTexts,
+                            isDark,
+                            () => setState(() => _includeTexts = !_includeTexts),
+                          ),
+                        ],
                         const SizedBox(width: 6),
                         _toggleChip(
                           Icons.border_outer_rounded,
@@ -768,21 +1086,6 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
                           isDark,
                           () => setState(
                               () => _forceWhiteBorders = !_forceWhiteBorders),
-                        ),
-                        const SizedBox(width: 6),
-                        _toggleChip(
-                          Icons.auto_awesome_rounded,
-                          _bgTypeOverride == BackgroundType.starryNight
-                              ? (s.isAr ? 'سماء النجوم ✓' : 'Starry ✓')
-                              : (s.isAr ? 'خلفية النجوم' : 'Starry BG'),
-                          _bgTypeOverride == BackgroundType.starryNight,
-                          isDark,
-                          () => setState(() {
-                            _bgTypeOverride =
-                                _bgTypeOverride == BackgroundType.starryNight
-                                    ? BackgroundType.solid
-                                    : BackgroundType.starryNight;
-                          }),
                         ),
                         const SizedBox(width: 6),
                         _toggleChip(
@@ -899,24 +1202,24 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _miniPill(
-                  s.isAr ? 'صورة' : 'Photo',
+                  s.isAr ? 'إطار صورة' : 'Photo',
                   sel.kind == DetectedRegionKind.photo,
                   const Color(0xFF9333EA),
                   () => _updateRegionKind(sel.id, DetectedRegionKind.photo),
                 ),
                 const SizedBox(width: 5),
                 _miniPill(
-                  s.isAr ? 'نص' : 'Text',
-                  sel.kind == DetectedRegionKind.text,
-                  const Color(0xFF00D2B8),
-                  () => _updateRegionKind(sel.id, DetectedRegionKind.text),
+                  s.isAr ? 'عنصر مقصوص ✂️' : 'Cutout ✂️',
+                  sel.kind == DetectedRegionKind.cutout,
+                  const Color(0xFFEC4899),
+                  () => _updateRegionKind(sel.id, DetectedRegionKind.cutout),
                 ),
                 const SizedBox(width: 5),
                 _miniPill(
-                  '❤️',
-                  sel.kind == DetectedRegionKind.heart,
-                  const Color(0xFFFF3B5C),
-                  () => _updateRegionKind(sel.id, DetectedRegionKind.heart),
+                  s.isAr ? 'نص مكتوب' : 'Text',
+                  sel.kind == DetectedRegionKind.text,
+                  const Color(0xFF00D2B8),
+                  () => _updateRegionKind(sel.id, DetectedRegionKind.text),
                 ),
                 const SizedBox(width: 6),
                 _miniIconPill(
@@ -991,6 +1294,8 @@ class _TableauCloneScreenState extends ConsumerState<TableauCloneScreen> {
     switch (r.kind) {
       case DetectedRegionKind.photo:
         accent = const Color(0xFF9333EA);
+      case DetectedRegionKind.cutout:
+        accent = const Color(0xFFEC4899);
       case DetectedRegionKind.text:
         accent = const Color(0xFF00D2B8);
       case DetectedRegionKind.heart:

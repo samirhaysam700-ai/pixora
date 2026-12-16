@@ -35,25 +35,14 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
     if (_picking) return;
     setState(() => _picking = true);
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 2048,
-        maxHeight: 2048,
-      );
-      if (picked == null || !mounted) return;
-      final cloned = await Navigator.of(context).push<TemplateModel>(
-        MaterialPageRoute(
-          builder: (_) => TableauCloneScreen(imagePath: picked.path),
-        ),
-      );
+      final cloned = await TableauCloneScreen.pickSourceAndOpen(context);
       if (cloned != null && mounted) {
         ref.read(editorProvider.notifier).applyTemplateToCurrent(cloned);
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not analyze image: $e')),
+          SnackBar(content: Text('Could not analyze file: $e')),
         );
       }
     } finally {
@@ -143,7 +132,7 @@ class _TemplatesPickerPanelState extends ConsumerState<TemplatesPickerPanel> {
                       ),
                       const SizedBox(width: 5),
                       Text(
-                        s.isAr ? 'محاكاة من صورة ✨' : 'Clone Photo ✨',
+                        s.isAr ? 'تفكيك/محاكاة (صورة/PDF) ✨' : 'Clone Image/PDF ✨',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 11,

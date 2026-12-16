@@ -642,6 +642,42 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
 
+                "deconstructTableauAssets" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outputDir = call.argument<String>("outputDir")
+                    val sensitivity = call.argument<Double>("sensitivity") ?: 0.5
+                    val includePhotoCrops = call.argument<Boolean>("includePhotoCrops") ?: false
+                    val reconstructBackground = call.argument<Boolean>("reconstructBackground") ?: true
+                    @Suppress("UNCHECKED_CAST")
+                    val rawRegions = (call.argument<List<Any>>("regions") ?: emptyList())
+                        .mapNotNull { it as? Map<String, Any?> }
+                    if (imagePath.isNullOrBlank() || outputDir.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing imagePath or outputDir", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val out = TableauAnalyzerHelper.deconstructAssets(
+                                imagePath = imagePath,
+                                regions = rawRegions,
+                                outputDir = outputDir,
+                                sensitivity = sensitivity,
+                                includePhotoCrops = includePhotoCrops,
+                                reconstructBackground = reconstructBackground
+                            )
+                            runOnUiThread { result.success(out) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error(
+                                    "DECONSTRUCT_FAILED",
+                                    e.message ?: "Asset deconstruction failed",
+                                    null
+                                )
+                            }
+                        }
+                    }.start()
+                }
+
                 "upscaleImageOnnx" -> {
                     val imagePath = call.argument<String>("imagePath")
                     val modelPath = call.argument<String>("modelPath")

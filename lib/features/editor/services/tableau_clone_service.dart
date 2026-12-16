@@ -5,13 +5,14 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../templates/models/template_model.dart';
 import '../models/background_state.dart';
 import '../models/editor_layer.dart';
 
-enum DetectedRegionKind { photo, text, heart, moon }
+enum DetectedRegionKind { photo, cutout, text, heart, moon }
 
 class DetectedTableauRegion {
   final String id;
@@ -138,6 +139,7 @@ class TableauCloneService {
       if (raw is! Map) continue;
       final kindStr = (raw['kind'] as String?) ?? 'photo';
       final kind = switch (kindStr) {
+        'cutout' => DetectedRegionKind.cutout,
         'text' => DetectedRegionKind.text,
         'heart' => DetectedRegionKind.heart,
         'moon' => DetectedRegionKind.moon,
@@ -301,8 +303,107 @@ class TableauCloneService {
     );
   }
 
-  /// Converts the analyzed/user-tuned regions into a ready-to-use empty photo-frame
-  /// [TemplateModel] matching the exact proportions, borders, tilt angles, quotes & backdrop!
+  /// Extracts crisp HD transparent PNG cutouts for every detected non-photo element
+  /// (Arabic/English quote cards, calligraphy badges, moon, hearts, stickers) plus
+  /// optionally the photo crops AND a clean reconstructed copy of the original background!
+  static Future<({String? cleanBgPath, Map<String, String> cutoutPaths})>
+      deconstructDesignAssets({
+    required String imagePath,
+    required List<DetectedTableauRegion> regions,
+    double sensitivity = 0.50,
+    bool includePhotoCrops = false,
+    bool reconstructBackground = true,
+  }) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final sessionId = const Uuid().v4().substring(0, 12);
+    final outDir = Directory('${docs.path}/warda_deconstruct/$sessionId');
+    if (!await outDir.exists()) {
+      await outDir.create(recursive: true);
+    }
+
+    if (!kIsWeb && Platform.isAndroid) {
+      final rawRegions = regions
+          .map(
+            (r) => {
+              'id': r.id,
+              'kind': r.kind.name,
+              'x': r.x,
+              'y': r.y,
+              'w': r.w,
+              'h': r.h,
+              'rotation': r.rotation,
+            },
+          )
+          .toList();
+
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'deconstructTableauAssets',
+        {
+          'imagePath': imagePath,
+          'outputDir': outDir.path,
+          'sensitivity': sensitivity,
+          'includePhotoCrops': includePhotoCrops,
+          'reconstructBackground': reconstructBackground,
+          'regions': rawRegions,
+        },
+      );
+      if (res != null) {
+        final cleanBg = res['cleanBgPath'] as String?;
+        final rawMap = res['cutouts'] as Map<dynamic, dynamic>? ?? const {};
+        final map = <String, String>{};
+        rawMap.forEach((k, v) {
+          if (k is String && v is String && v.isNotEmpty) {
+            map[k] = v;
+          }
+        });
+        return (cleanBgPath: cleanBg, cutoutPaths: map);
+      }
+    }
+
+    // Pure-Dart fallback for Windows/Desktop/iOS
+    final rawBytes = await File(imagePath).readAsBytes();
+    final regionSpecs = regions
+        .map((r) => (
+              id: r.id,
+              kind: r.kind.name,
+              x: r.x,
+              y: r.y,
+              w: r.w,
+              h: r.h,
+            ))
+        .toList();
+    final outPathStr = outDir.path;
+    final map = await Isolate.run(() {
+      final dec = img.decodeImage(rawBytes);
+      if (dec == null) return <String, String>{};
+      final oriented = img.bakeOrientation(dec);
+      final ow = oriented.width;
+      final oh = oriented.height;
+      final out = <String, String>{};
+      int idx = 0;
+      for (final r in regionSpecs) {
+        if (r.kind == 'photo' && !includePhotoCrops) continue;
+        if (r.kind == 'text') continue;
+        final x0 = ((r.x - r.w * 0.5) * ow).round().clamp(0, ow - 1);
+        final y0 = ((r.y - r.h * 0.5) * oh).round().clamp(0, oh - 1);
+        final cw = (r.w * ow).round().clamp(4, ow - x0);
+        final ch = (r.h * oh).round().clamp(4, oh - y0);
+        final cropped = img.copyCrop(oriented, x: x0, y: y0, width: cw, height: ch);
+        final file = File('$outPathStr/el_${idx++}.png');
+        file.writeAsBytesSync(img.encodePng(cropped));
+        out[r.id] = file.path;
+      }
+      return out;
+    });
+    return (cleanBgPath: null, cutoutPaths: map);
+  }
+
+  /// Converts the analyzed/user-tuned regions into a 1:1 deconstructed [TemplateModel]:
+  /// - Preserves the REAL clean original background when [useOriginalBackground] is true
+  /// - Preserves EVERY quote card, calligraphy badge, moon, heart & sticker as crisp HD
+  ///   transparent PNG cutout layers (`DetectedRegionKind.cutout`) at exact 1:1 positions!
+  /// - Turns photo frames into either empty interactive slots (Template mode) OR pre-filled
+  ///   cropped original photos (Full Edit / Deconstruct mode when [keepOriginalPhotos] is true)!
   static TemplateModel buildEmptyTemplate({
     required TableauAnalysisResult analysis,
     required List<DetectedTableauRegion> regions,
@@ -312,6 +413,10 @@ class TableauCloneService {
     required bool includeDecor,
     required bool forceWhiteBorders,
     required BackgroundType backgroundTypeOverride,
+    String? cleanBgPath,
+    Map<String, String> cutoutPaths = const {},
+    bool keepOriginalPhotos = false,
+    bool useOriginalBackground = true,
   }) {
     final ratio = analysis.sourceWidth / math.max(1, analysis.sourceHeight);
     int canvasW;
@@ -337,46 +442,96 @@ class TableauCloneService {
     const double refW = 360.0;
     final double refH = refW / (canvasW / canvasH);
 
-    final bg = BackgroundState(
-      type: backgroundTypeOverride,
-      solidColor: backgroundTypeOverride == BackgroundType.starryNight
-          ? 0xFF06060A
-          : analysis.backgroundColor,
-      gradientColors: analysis.gradientColors,
-      gradientAngle: 90.0,
-    );
+    final hasCleanRealBg = useOriginalBackground &&
+        cleanBgPath != null &&
+        cleanBgPath.isNotEmpty &&
+        File(cleanBgPath).existsSync();
+
+    final bg = hasCleanRealBg
+        ? BackgroundState(
+            type: BackgroundType.image,
+            imagePath: cleanBgPath,
+            solidColor: analysis.backgroundColor,
+            gradientColors: analysis.gradientColors,
+          )
+        : BackgroundState(
+            type: backgroundTypeOverride,
+            solidColor: backgroundTypeOverride == BackgroundType.starryNight
+                ? 0xFF06060A
+                : analysis.backgroundColor,
+            gradientColors: analysis.gradientColors,
+            gradientAngle: 90.0,
+          );
 
     final layers = <EditorLayer>[];
     int photoNum = 0;
+    int cutoutNum = 0;
     int textNum = 0;
 
-    // 1. Empty interactive Photo Frames first (bottom z-order)
+    // 1. Photo Frames (bottom z-order: empty template slots OR cropped original photos!)
     if (includePhotos) {
       for (final r in regions.where((e) => e.kind == DetectedRegionKind.photo)) {
         photoNum++;
-        final useBorder = forceWhiteBorders || r.hasBorder;
+        final useBorder = !keepOriginalPhotos && (forceWhiteBorders || r.hasBorder);
+        final croppedPhoto = keepOriginalPhotos ? cutoutPaths[r.id] : null;
+        final wPx = (r.w * refW).clamp(32.0, refW * 0.98);
+        final hPx = (r.h * refH).clamp(32.0, refH * 0.98);
         layers.add(
           EditorLayer(
             id: const Uuid().v4(),
             name: 'إطار صورة $photoNum',
             type: LayerType.image,
             isCollageCell: true,
-            imagePath: null,
+            imagePath: croppedPhoto,
+            imageAspectRatio: wPx / math.max(1.0, hPx),
             x: r.x,
             y: r.y,
-            width: (r.w * refW).clamp(32.0, refW * 0.95),
-            height: (r.h * refH).clamp(32.0, refH * 0.95),
+            width: wPx,
+            height: hPx,
             rotation: r.rotation,
-            cornerRadius: r.rotation.abs() > 0.02 ? 2.5 : 4.0,
+            cornerRadius: keepOriginalPhotos
+                ? 3.0
+                : (r.rotation.abs() > 0.02 ? 2.5 : 4.5),
             strokeColor: useBorder ? r.borderColor : null,
             strokeWidth: useBorder ? (r.borderWidth > 0 ? r.borderWidth : 3.5) : 0.0,
-            hasShadow: true,
+            hasShadow: !keepOriginalPhotos,
           ),
         );
       }
     }
 
-    // 2. Moon / circular accent stickers
+    // 2. Real HD Transparent Cutouts (exact quotes, calligraphy badges, moon, hearts, stickers!)
+    if (includeDecor) {
+      for (final r in regions.where((e) => e.kind == DetectedRegionKind.cutout)) {
+        final path = cutoutPaths[r.id];
+        if (path == null || path.isEmpty) continue;
+        cutoutNum++;
+        // Match the slight padding used during transparent cutout extraction
+        final padFrac = 0.008;
+        final wPx = ((r.w + padFrac) * refW).clamp(16.0, refW * 0.98);
+        final hPx = ((r.h + padFrac) * refH).clamp(14.0, refH * 0.98);
+        layers.add(
+          EditorLayer(
+            id: const Uuid().v4(),
+            name: 'عنصر مقصوص $cutoutNum',
+            type: LayerType.image,
+            isCollageCell: false,
+            imagePath: path,
+            imageAspectRatio: wPx / math.max(1.0, hPx),
+            x: r.x,
+            y: r.y,
+            width: wPx,
+            height: hPx,
+            rotation: r.rotation,
+            cornerRadius: 0.0,
+            strokeWidth: 0.0,
+            hasShadow: false,
+          ),
+        );
+      }
+    }
+
+    // 3. Optional Moon / Heart Stickers (if user explicitly switched a box to emoji decor)
     if (includeDecor) {
       for (final r in regions.where((e) => e.kind == DetectedRegionKind.moon)) {
         final sz = (math.min(r.w * refW, r.h * refH) * 0.92).clamp(36.0, 90.0);
@@ -391,14 +546,14 @@ class TableauCloneService {
             fontSize: sz,
             hasGlow: true,
             textEffect: 'neon',
-            effectColor: 0xFFE2E8F0,
-            effectIntensity: 0.6,
+            effectColor: 0xFFFFFFFF,
+            effectIntensity: 0.50,
           ),
         );
       }
     }
 
-    // 3. Editable Arabic Text / Quote Placeholders
+    // 4. Optional Editable Typed Text (only if user explicitly switches a box to editable text!)
     if (includeTexts) {
       const sampleQuotes = [
         'اكتب عبارتك هنا',
@@ -428,14 +583,14 @@ class TableauCloneService {
             backgroundColor: r.bgColor,
             hasGlow: !isLightBg && r.color == 0xFFFFFFFF,
             textEffect: (!isLightBg && r.color == 0xFFFFFFFF) ? 'neon' : 'none',
-            effectColor: 0x99FFFFFF,
-            effectIntensity: 0.4,
+            effectColor: 0xFFFFFFFF,
+            effectIntensity: 0.50,
           ),
         );
       }
     }
 
-    // 4. Decorative Hearts
+    // 5. Optional Decorative Hearts (if user explicitly switched a box to heart sticker)
     if (includeDecor) {
       for (final r in regions.where((e) => e.kind == DetectedRegionKind.heart)) {
         final sz = (math.min(r.w * refW, r.h * refH) * 0.9).clamp(13.0, 24.0);
@@ -449,15 +604,17 @@ class TableauCloneService {
             y: r.y,
             fontSize: sz,
             hasGlow: true,
-            effectColor: 0xFFFF2E55,
-            effectIntensity: 0.4,
+            effectColor: 0xFFFFFFFF,
+            effectIntensity: 0.50,
           ),
         );
       }
     }
 
     final cleanTitle = titleAr.trim().isEmpty
-        ? 'تابلوه مخصص ($photoNum صور)'
+        ? (keepOriginalPhotos
+            ? 'تصميم مفكك ($photoNum صور • $cutoutNum عنصر)'
+            : 'قالب محاكاة ($photoNum صور • $cutoutNum عنصر)')
         : titleAr.trim();
 
     return TemplateModel(

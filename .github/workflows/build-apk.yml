@@ -291,7 +291,7 @@ jobs:
           echo "New APK v${VER_NAME}: size=${NEW_SIZE} bytes, sha256=${NEW_SHA}"
 
           python3 - <<'PY'
-          import hashlib, json, os, subprocess
+          import concurrent.futures, hashlib, json, os, subprocess
 
           ver_name = os.environ["VER_NAME"]
           tag = f"v{ver_name}"
@@ -324,7 +324,7 @@ jobs:
                   if t and t != tag and len(prev_tags) < 10:
                       prev_tags.append(t)
 
-          for pt in prev_tags:
+          def build_one(pt):
               prev_ver = pt.lstrip("vV")
               out_dir = f"prev_apks/{pt}"
               os.makedirs(out_dir, exist_ok=True)
@@ -334,10 +334,10 @@ jobs:
               )
               if dl.returncode != 0:
                   print(f"Skipping delta from {pt}: download failed")
-                  continue
+                  return None
               apks = [os.path.join(out_dir, x) for x in os.listdir(out_dir) if x.endswith(".apk")]
               if not apks:
-                  continue
+                  return None
               old_apk = apks[0]
               with open(old_apk, "rb") as f:
                   oh = hashlib.sha256()
@@ -355,15 +355,21 @@ jobs:
                   psize = os.path.getsize(patch_path)
                   # Only publish delta if it genuinely saves at least 20% over full APK
                   if psize < int(new_size * 0.80):
-                      manifest["patches"].append({
+                      return {
                           "fromVersion": prev_ver,
                           "fromSha256": old_sha,
                           "patchFile": patch_name,
                           "patchSize": psize,
-                      })
+                      }
                   else:
                       print(f"Delta {patch_name} ({psize}) >= 80% of full APK ({new_size}); omitting.")
                       os.remove(patch_path)
+              return None
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              for entry in pool.map(build_one, prev_tags):
+                  if entry:
+                      manifest["patches"].append(entry)
 
           with open("upload_ready/warda-delta-manifest.json", "w", encoding="utf-8") as mf:
               json.dump(manifest, mf, indent=2)
