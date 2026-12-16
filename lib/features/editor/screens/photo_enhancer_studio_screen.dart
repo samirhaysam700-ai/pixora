@@ -47,6 +47,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
   bool _gpenReady = false;
 
   bool _busy = false;
+  int _activeRunId = 0;
   String? _busyMessage;
   String? _busySubtext;
   double? _busyProgress;
@@ -83,9 +84,30 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   @override
   void dispose() {
+    _activeRunId++;
     ImageEnhancerService.cancelAll();
     _zoomCtrl.dispose();
     super.dispose();
+  }
+
+  void _cancelActiveOperation(AppStrings s) {
+    _activeRunId++;
+    ImageEnhancerService.cancelAll();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _busyMessage = null;
+      _busySubtext = null;
+      _busyProgress = null;
+    });
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 1400),
+        content: Text(s.isAr ? 'تم إلغاء العملية ✓' : 'Cancelled ✓'),
+      ),
+    );
   }
 
   Future<void> _loadSourceMeta() async {
@@ -123,6 +145,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
     required AppStrings s,
   }) async {
     if (_busy) return;
+    final runId = ++_activeRunId;
     setState(() {
       _busy = true;
       _busyProgress = null;
@@ -144,19 +167,18 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         // 1. Ensure Real-ESRGAN 4x (4.6 MB) is ready
         if (!await ImageEnhancerService.isModelReady(
             UpscaleAiModel.realesrganX4)) {
-          if (mounted) {
-            setState(() {
-              _busyMessage = s.isAr
-                  ? 'تحميل محرك رفع الدقة 4× (1/2 • مرة واحدة)...'
-                  : 'Downloading 4× Super-Res (1/2 • one-time)...';
-              _busyProgress = 0.0;
-              _busySubtext = '4.6 MB';
-            });
-          }
+          if (!mounted || runId != _activeRunId) return;
+          setState(() {
+            _busyMessage = s.isAr
+                ? 'تحميل محرك رفع الدقة 4× (1/2 • مرة واحدة)...'
+                : 'Downloading 4× Super-Res (1/2 • one-time)...';
+            _busyProgress = 0.0;
+            _busySubtext = '4.6 MB';
+          });
           esrganPath = await ImageEnhancerService.ensureModelDownloaded(
             UpscaleAiModel.realesrganX4,
             onProgress: (p, rec, tot) {
-              if (!mounted) return;
+              if (!mounted || runId != _activeRunId) return;
               final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
               final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
               setState(() {
@@ -165,31 +187,32 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
               });
             },
           );
-          if (mounted) setState(() => _esrganReady = true);
+          if (!mounted || runId != _activeRunId) return;
+          setState(() => _esrganReady = true);
         } else {
           esrganPath = await ImageEnhancerService.ensureModelDownloaded(
             UpscaleAiModel.realesrganX4,
           );
         }
+        if (!mounted || runId != _activeRunId) return;
 
         // 2. Ensure GPEN-BFR-256 Face Restoration AI (72.3 MB) is ready
         if (!await ImageEnhancerService.isModelReady(
             UpscaleAiModel.gpenFace256)) {
-          if (mounted) {
-            setState(() {
-              _busyMessage = s.isAr
-                  ? 'تحميل محرك ترميم الوجوه والملامح GPEN AI (2/2 • مرة واحدة)...'
-                  : 'Downloading GPEN Face AI (2/2 • one-time)...';
-              _busyProgress = 0.0;
-              _busySubtext = s.isAr
-                  ? '72 ميجا • يُحفظ للأبد ويعمل بعدها بدون نت'
-                  : '72 MB • Saved forever for 100% offline use';
-            });
-          }
+          if (!mounted || runId != _activeRunId) return;
+          setState(() {
+            _busyMessage = s.isAr
+                ? 'تحميل محرك ترميم الوجوه والملامح GPEN AI (2/2 • مرة واحدة)...'
+                : 'Downloading GPEN Face AI (2/2 • one-time)...';
+            _busyProgress = 0.0;
+            _busySubtext = s.isAr
+                ? '72 ميجا • يُحفظ للأبد ويعمل بعدها بدون نت'
+                : '72 MB • Saved forever for 100% offline use';
+          });
           gpenPath = await ImageEnhancerService.ensureModelDownloaded(
             UpscaleAiModel.gpenFace256,
             onProgress: (p, rec, tot) {
-              if (!mounted) return;
+              if (!mounted || runId != _activeRunId) return;
               final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
               final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
               setState(() {
@@ -198,7 +221,8 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
               });
             },
           );
-          if (mounted) setState(() => _gpenReady = true);
+          if (!mounted || runId != _activeRunId) return;
+          setState(() => _gpenReady = true);
         } else {
           gpenPath = await ImageEnhancerService.ensureModelDownloaded(
             UpscaleAiModel.gpenFace256,
@@ -206,14 +230,14 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         }
       }
 
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       final res = await ImageEnhancerService.runPrintAndFaceRestoration(
         imagePath: _workingInputPath,
         gpenModelPath: gpenPath,
         esrganModelPath: esrganPath,
         restorePrintColors: true,
         onStageProgress: (p, stage) {
-          if (!mounted) return;
+          if (!mounted || runId != _activeRunId) return;
           final msg = switch (stage) {
             'upscaling' => s.isAr
                 ? '1/3 جاري رفع دقة الصورة 4× بالذكاء الاصطناعي...'
@@ -234,7 +258,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         },
       );
 
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       setState(() {
         _result = res;
         _aiBasePath = res.outPath;
@@ -257,7 +281,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         );
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       if (!e.toString().contains('Cancelled')) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -271,7 +295,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && runId == _activeRunId) {
         setState(() {
           _busy = false;
           _busyMessage = null;
@@ -284,6 +308,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
   Future<void> _runAiUpscale(UpscaleAiModel model, AppStrings s) async {
     if (_busy) return;
+    final runId = ++_activeRunId;
     final isX4 = model == UpscaleAiModel.realesrganX4;
 
     setState(() {
@@ -301,31 +326,30 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
 
     try {
       final ready = await ImageEnhancerService.isModelReady(model);
+      if (!mounted || runId != _activeRunId) return;
       String modelPath;
       if (!ready) {
-        if (mounted) {
-          setState(() {
-            _busyMessage = isX4
-                ? (s.isAr
-                    ? 'جاري تحميل محرك Real-ESRGAN 4× (مرة واحدة)...'
-                    : 'Downloading Real-ESRGAN 4× model (one-time)...')
-                : (s.isAr
-                    ? 'جاري تحميل محرك RealPLKSR 2× (مرة واحدة)...'
-                    : 'Downloading RealPLKSR 2× model (one-time)...');
-            _busyProgress = 0.0;
-            _busySubtext = isX4
-                ? (s.isAr
-                    ? '4.6 ميجا فقط • يعمل بعدها بدون نت للأبد'
-                    : 'Only 4.6 MB • 100% offline forever after')
-                : (s.isAr
-                    ? '28 ميجا • يُحفظ على هاتفك ويعمل بدون نت'
-                    : '28 MB • Saved permanently for offline use');
-          });
-        }
+        setState(() {
+          _busyMessage = isX4
+              ? (s.isAr
+                  ? 'جاري تحميل محرك Real-ESRGAN 4× (مرة واحدة)...'
+                  : 'Downloading Real-ESRGAN 4× model (one-time)...')
+              : (s.isAr
+                  ? 'جاري تحميل محرك RealPLKSR 2× (مرة واحدة)...'
+                  : 'Downloading RealPLKSR 2× model (one-time)...');
+          _busyProgress = 0.0;
+          _busySubtext = isX4
+              ? (s.isAr
+                  ? '4.6 ميجا فقط • يعمل بعدها بدون نت للأبد'
+                  : 'Only 4.6 MB • 100% offline forever after')
+              : (s.isAr
+                  ? '28 ميجا • يُحفظ على هاتفك ويعمل بدون نت'
+                  : '28 MB • Saved permanently for offline use');
+        });
         modelPath = await ImageEnhancerService.ensureModelDownloaded(
           model,
           onProgress: (p, rec, tot) {
-            if (!mounted) return;
+            if (!mounted || runId != _activeRunId) return;
             final rMb = (rec / (1024 * 1024)).toStringAsFixed(1);
             final tMb = (tot / (1024 * 1024)).toStringAsFixed(1);
             setState(() {
@@ -334,20 +358,19 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
             });
           },
         );
-        if (mounted) {
-          setState(() {
-            if (isX4) {
-              _esrganReady = true;
-            } else {
-              _plksrReady = true;
-            }
-          });
-        }
+        if (!mounted || runId != _activeRunId) return;
+        setState(() {
+          if (isX4) {
+            _esrganReady = true;
+          } else {
+            _plksrReady = true;
+          }
+        });
       } else {
         modelPath = await ImageEnhancerService.ensureModelDownloaded(model);
       }
 
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       setState(() {
         _busyMessage = isX4
             ? (s.isAr
@@ -369,7 +392,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         autoTone: _autoTone * 0.6,
         vibrance: _vibrance * 0.7,
         onProgress: (p, done, total) {
-          if (!mounted) return;
+          if (!mounted || runId != _activeRunId) return;
           setState(() {
             _busyProgress = p;
             _busySubtext = s.isAr
@@ -379,7 +402,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         },
       );
 
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       // Clear Flutter image cache for path if reused
       setState(() {
         _result = res;
@@ -390,7 +413,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         _splitPos = 0.5;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       final msg = e.toString();
       if (!msg.contains('Cancelled')) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -405,7 +428,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && runId == _activeRunId) {
         setState(() {
           _busy = false;
           _busyMessage = null;
@@ -422,6 +445,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
     bool reuseAiBase = false,
   }) async {
     if (_busy) return;
+    final runId = ++_activeRunId;
     setState(() {
       _busy = true;
       _busyProgress = null;
@@ -444,7 +468,7 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         autoTone: _autoTone,
         vibrance: _vibrance,
       );
-      if (!mounted) return;
+      if (!mounted || runId != _activeRunId) return;
       setState(() {
         _result = res;
         if (!reuseAiBase) {
@@ -457,16 +481,18 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
         }
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && runId == _activeRunId && !e.toString().contains('Cancelled')) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Enhance failed: $e')),
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && runId == _activeRunId) {
         setState(() {
           _busy = false;
           _busyMessage = null;
+          _busySubtext = null;
+          _busyProgress = null;
         });
       }
     }
@@ -903,10 +929,23 @@ class _PhotoEnhancerStudioScreenState extends State<PhotoEnhancerStudioScreen> {
                                 ),
                               ],
                               const SizedBox(height: 12),
-                              TextButton(
-                                onPressed: () =>
-                                    ImageEnhancerService.cancelAll(),
-                                child: Text(
+                              OutlinedButton.icon(
+                                onPressed: () => _cancelActiveOperation(s),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.danger,
+                                  side: BorderSide(
+                                    color: AppColors.danger.withValues(alpha: 0.55),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                label: Text(
                                   s.isAr ? 'إلغاء' : 'Cancel',
                                   style: const TextStyle(
                                     color: AppColors.danger,

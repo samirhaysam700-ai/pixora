@@ -10,6 +10,7 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.FloatBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -41,10 +42,15 @@ object ImageEnhancerHelper {
     private var cachedModelPath: String? = null
     @Volatile
     var cancelRequested: Boolean = false
+    private val activeJobId = AtomicInteger(0)
 
     fun cancelActive() {
         cancelRequested = true
+        activeJobId.incrementAndGet()
     }
+
+    private fun isJobCancelled(jobId: Int): Boolean =
+        cancelRequested || activeJobId.get() != jobId
 
     private fun getOrCreateSession(modelPath: String): OrtSession {
         synchronized(onnxLock) {
@@ -90,11 +96,16 @@ object ImageEnhancerHelper {
         onSuccess: (EnhanceOutcome) -> Unit,
         onError: (String) -> Unit
     ) {
+        val jobId = activeJobId.incrementAndGet()
         cancelRequested = false
         Thread {
             var srcBmp: Bitmap? = null
             var outBmp: Bitmap? = null
             try {
+                if (isJobCancelled(jobId)) {
+                    onError("Cancelled")
+                    return@Thread
+                }
                 val modelFile = File(modelPath)
                 if (!modelFile.exists() || modelFile.length() < 2 * 1024 * 1024) {
                     onError("AI upscale model file missing or incomplete")
@@ -134,6 +145,10 @@ object ImageEnhancerHelper {
                 val totalTiles = max(1, tilesX * tilesY)
 
                 val session = getOrCreateSession(modelPath)
+                if (isJobCancelled(jobId)) {
+                    onError("Cancelled")
+                    return@Thread
+                }
                 val env = OrtEnvironment.getEnvironment()
                 val inputName = session.inputNames.iterator().next()
                 val outputName = session.outputNames.iterator().next()
@@ -155,7 +170,7 @@ object ImageEnhancerHelper {
                     val coreY = ty * step
                     val coreH = min(step, inH - coreY)
                     for (tx in 0 until tilesX) {
-                        if (cancelRequested) {
+                        if (isJobCancelled(jobId)) {
                             onError("Cancelled")
                             return@Thread
                         }
@@ -188,6 +203,11 @@ object ImageEnhancerHelper {
                                     }
                             }
 
+                        if (isJobCancelled(jobId)) {
+                            onError("Cancelled")
+                            return@Thread
+                        }
+
                         // Copy ONLY the trimmed core region -> 100% seamless stitching!
                         val outOverlap = overlap * scale
                         val dstCoreW = coreW * scale
@@ -216,9 +236,19 @@ object ImageEnhancerHelper {
                     }
                 }
 
+                if (isJobCancelled(jobId)) {
+                    onError("Cancelled")
+                    return@Thread
+                }
+
                 // Preserve transparent alpha cleanly if source was a cutout PNG
                 if (hasAlpha) {
                     applyUpscaledAlpha(inPixels, inW, inH, outPixels, outW, outH)
+                }
+
+                if (isJobCancelled(jobId)) {
+                    onError("Cancelled")
+                    return@Thread
                 }
 
                 // Optional subtle studio finish (auto-tone / clarity / vibrance / denoise)
@@ -232,6 +262,11 @@ object ImageEnhancerHelper {
                         clarity = clarity,
                         vibrance = vibrance
                     )
+                }
+
+                if (isJobCancelled(jobId)) {
+                    onError("Cancelled")
+                    return@Thread
                 }
 
                 val finalBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
